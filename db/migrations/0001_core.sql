@@ -46,12 +46,28 @@ create table project (
     -- silently skipping the project (ADR-0006).
     drive_folder_id text        not null unique,
 
+    -- Where generated spreadsheets are written: a subfolder of the folder
+    -- above, created on first use. A subfolder rather than a separate folder
+    -- because a separate one is a second grant to remember, and forgetting it
+    -- produces exactly the half-visible state ADR-0006 warns about — the
+    -- subfolder inherits access. Stored by ID, not name, for the same reason
+    -- photos are (ADR-0007): names change, IDs don't.
+    output_drive_folder_id text,
+
     -- "HMF" / "FTH" / "MR6" — the canonical key from lib.riser_model.
     -- Deliberately text, not an enum: riser models are registered in code and
     -- adding one should not require a migration.
     riser_model     text        not null,
 
     autonomy        autonomy    not null default 'assisted',
+
+    -- Reconcile bookkeeping. The change token is the load-bearing one: it
+    -- lets a pass ask Drive "what changed since?" instead of re-listing the
+    -- project. Without it we rebuild the O(everything) scan ADR-0007 exists
+    -- to eliminate, just over HTTP instead of syscalls.
+    last_reconciled_at timestamptz,
+    drive_change_token text,
+    reconcile_error    text,
 
     created_at      timestamptz not null default now(),
     archived_at     timestamptz
@@ -186,6 +202,28 @@ create table extraction (
 
 create index on extraction (photo_id, version desc);
 
+-- Version numbers are assigned here rather than by callers. Every caller
+-- computing max(version)+1 correctly is N chances to get it wrong; doing it
+-- once is one. The unique constraint above remains the backstop — two
+-- concurrent inserts can still collide, and the application should retry that
+-- rather than assume it cannot happen.
+create or replace function assign_extraction_version()
+returns trigger
+language plpgsql
+as $$
+begin
+    if new.version is null then
+        select coalesce(max(version), 0) + 1 into new.version
+        from extraction where photo_id = new.photo_id;
+    end if;
+    return new;
+end;
+$$;
+
+create trigger extraction_version
+    before insert on extraction
+    for each row execute function assign_extraction_version();
+
 -- Append-only. Findings are an inspection record; correcting one means adding
 -- a version, never rewriting history.
 create rule extraction_no_update as on update to extraction do instead nothing;
@@ -253,7 +291,11 @@ create table claim (
     joint_id    uuid primary key references joint(id) on delete cascade,
     operator_id uuid not null references auth.users(id) on delete cascade,
     claimed_at  timestamptz not null default now(),
-    expires_at  timestamptz not null
+
+    -- A shift, refreshed while the operator is active. Some TTL is required
+    -- or an abandoned claim blocks a joint indefinitely; a shift is the
+    -- domain-natural unit for work that is organised in shifts.
+    expires_at  timestamptz not null default (now() + interval '8 hours')
 );
 
 
@@ -302,6 +344,18 @@ create rule audit_no_delete as on delete to audit_entry do instead nothing;
 -- Access follows project membership. Enforcing it here rather than in
 -- application code means a missed check in a handler cannot leak another
 -- project's inspection data.
+--
+-- EVERY POLICY BELOW IS SELECT-ONLY, DELIBERATELY. With row-level security
+-- enabled and no insert/update/delete policy, those commands are denied to
+-- signed-in users; all writes go through the backend, which holds the service
+-- key and bypasses RLS.
+--
+-- This is not an omission to fill in later. Letting a browser write directly
+-- through Supabase's client would bypass the audit trail — and ADR-0008 makes
+-- that trail the one thing in this database that cannot be rebuilt from
+-- Drive. Every write also carries domain logic (version assignment, audit
+-- entries, sheet generation) that has to run somewhere the client can't skip.
+-- Adding write policies here would quietly make the audit trail optional.
 
 alter table project       enable row level security;
 alter table project_member enable row level security;
