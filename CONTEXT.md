@@ -1,0 +1,165 @@
+# Riser Inspection System
+
+Riser joints are photographed offshore with their condition painted onto
+them in inspector shorthand. This system reads those photos, interprets the
+notation, and produces the inspection spreadsheets — and uploads them to
+Merit.
+
+## Language
+
+### Identity
+
+**Joint**:
+One riser joint — the physical unit that gets inspected, and the unit of
+output. Photographed from several angles; produces up to three sheets.
+_Avoid_: pipe, section, tube
+
+**Short number**:
+The identifier painted on a joint. Names the joint's output folder and
+appears in every generated filename. This is the number an inspector
+writes on steel, and the number the vision model reads back off a photo.
+_Avoid_: joint id, joint number
+
+**Serial number**:
+The manufacturer's full identifier for a joint, held in the project's
+joint dictionary and used to match the joint in Merit. Because serials are
+long, writing the short number in a sheet's serial field is accepted
+practice — so that field usually carries a short number, not a serial.
+_Avoid_: serial no, part number
+
+### People and projects
+
+**Project**:
+A body of inspection work with its own joints, configuration and output —
+typically one rig or one client campaign. Joints belong to exactly one
+project.
+_Avoid_: job, campaign, site
+
+**Inspector**:
+The person who assessed a joint and painted their initials on it. A
+property of the steel, recorded in the photo.
+_Avoid_: user, operator, surveyor
+
+**Operator**:
+The person using the system — reviewing findings, approving sheets,
+uploading. A different role from **Inspector**, though usually the same
+people: an inspector marks the joint offshore, an operator accepts the
+digital record. Both are recorded, because "who assessed it" and "who
+approved the record" are different questions.
+_Avoid_: user, reviewer, inspector
+
+**Claim**:
+An operator's declaration that they are working a given joint, so two
+people don't process the same one. Advisory, not a lock.
+_Avoid_: lock, reservation, assignment
+
+**Audit trail**:
+The permanent record of how a joint's inspection record came to look the
+way it does: what the vision model first reported, every subsequent change
+and who made it, and exactly what was sent to Merit. Append-only — entries
+are never edited or removed.
+_Avoid_: history, log, trace
+
+### Autonomy
+
+How much a project's work the system completes without a person. Set per
+project, because a new rig and a well-understood one warrant different
+levels of trust.
+
+**Assisted**:
+The system extracts and produces draft sheets on its own; an operator
+reviews and approves before anything reaches Merit. The default.
+_Avoid_: semi-automatic, manual
+
+**Autonomous**:
+Clean joints go all the way to Merit untouched; only joints carrying
+warnings are queued for an operator. Earned per project by evidence, not
+assumed.
+_Avoid_: automatic, unattended, full-auto
+
+### The two models
+
+These are unrelated things that share a word. Always qualify which.
+
+**Riser model**:
+The joint type being inspected — HMF, FT-H, MR6. Determines the notation
+vocabulary, the sheet layout, and how clauses route to cells.
+_Avoid_: bare "model", riser type, joint model
+
+**Vision model**:
+The multimodal model that reads a photo. Every riser model's photos go to
+the same vision model; only the instructions differ.
+_Avoid_: bare "model", the AI, LLM
+
+### Inspection
+
+**Finding**:
+One observation about a single component of a joint. Its condition is the
+worst of its clauses'.
+_Avoid_: defect, issue, observation
+
+**Damage clause**:
+One statement within a finding: what the damage is, where on the component
+it sits, and how bad. A finding can hold several.
+_Avoid_: damage, defect entry
+
+**Component**:
+A named part of a joint that is rated separately — main tube, choke line,
+kill line, and so on.
+_Avoid_: part, item, element
+
+**Folded component**:
+A component whose findings are recorded on another component's row rather
+than on one of its own. Folding is a reporting convention and implies
+nothing about the physical part: the seal sub can be removed from the main
+tube and the flange is a separate part, yet both are folded onto the main
+tube. The lifting tool profile is folded too, but keeps its own fields and
+the positions the inspector marked; the flange and seal sub collapse to a
+single position.
+_Avoid_: pseudo-component, sub-component
+
+**Riser hardware**:
+The name of a *group* of components — threaded inserts, spirolox,
+anti-rotation key, thrust collar, locking collar. Not itself a component,
+so its members are not folded into it; they belong to it. Shown on a side
+sheet as one summary row covering the whole group.
+_Avoid_: RH component, riser hardware component
+
+**Condition**:
+The severity rating carried by a clause, from none through to fail. A
+finding's and a photo's condition are derived from clauses, never recorded
+independently.
+_Avoid_: severity, grade, score
+
+**Missing**:
+A component that belongs on this joint but is not on it — it came off or
+was removed. A defect, and rated at the top of the scale.
+_Avoid_: absent, not installed, gone
+
+**Not installed**:
+A component this joint was never built with, because of its design. Not a
+defect and carries no rating at all — distinct from **Missing**, which is
+one.
+_Avoid_: missing, absent, N/A
+
+**Not inspected**:
+A component the inspector marked nothing about, so nothing is known about
+it. Rated at the top of the scale so that silence never reads as
+acceptable; it is a prompt to go and look, not a defect.
+_Avoid_: unknown, unrated, skipped
+
+### Output
+
+**Extraction**:
+What the vision model produced for one photo, once interpreted: the joint's
+short number, RFID presence, photo type, inspector signature, and findings.
+_Avoid_: result, parse, reading
+
+**Fill**:
+The mapping from a joint's findings onto specific spreadsheet cells, before
+anything is written to disk.
+_Avoid_: cell map, output data
+
+**Sheet**:
+One generated spreadsheet for a joint. A joint yields up to three.
+_Avoid_: report, workbook, file

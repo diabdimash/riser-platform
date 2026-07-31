@@ -1,0 +1,56 @@
+# Riser inspection platform
+
+Hosted service that reads photographs of riser joints, interprets the
+inspector shorthand painted on them, produces the inspection spreadsheets, and
+uploads them to Merit.
+
+New development. The previous single-user application runs elsewhere and is not
+migrated from; see `riser_extractor_v09` for that codebase.
+
+## Layout
+
+```
+lib/            the domain core, carried over unchanged
+  notation.py     inspector-shorthand grammar
+  fill.py         findings to spreadsheet cells, routing rules
+  riser_model.py  front door to a riser model (spec + configs + routing)
+  joint.py        process_joint — a joint's extractions to written sheets
+  vision.py       the seam to the vision model
+  merit/          Merit API client
+db/migrations/  database schema
+docs/adr/       architectural decisions
+tests/          41 tests, no UI, no network, no API key required
+CONTEXT.md      domain glossary — read this first
+```
+
+## What carried over, and what did not
+
+The domain core is the product and is reused as-is: the notation grammar, the
+routing rules, the per-model vocabulary and cell layouts, and the Merit client.
+It is portable because it was made UI-free and injectable first — `process_joint`
+returns data rather than messages, and the vision model sits behind a seam.
+
+Left behind deliberately: the NiceGUI interface (built for a local single-user
+app) and the filesystem-inference status layer, which derived state by walking
+Drive folders. The database replaces the latter — that walk is the reason
+loading a project used to stall for minutes (ADR-0007).
+
+## Start here
+
+1. `CONTEXT.md` — the vocabulary. Terms are used precisely and the glossary
+   wins over any code that disagrees with it.
+2. `docs/adr/` — why the system is shaped the way it is. `0005`–`0010` cover
+   this platform; `0001`–`0004` cover the domain and predate it.
+3. `db/migrations/0001_core.sql` — the schema, which encodes most of the
+   domain decisions in one readable place.
+
+## Running the tests
+
+```bash
+pip install -r requirements.txt
+python -m pytest -q
+```
+
+The suite needs no database, no network and no API key: the vision model is
+faked through the seam described in ADR-0005, and the fill and notation layers
+are pure.
