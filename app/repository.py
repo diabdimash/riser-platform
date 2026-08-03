@@ -1,0 +1,285 @@
+"""The seam to the database.
+
+Same shape as the vision-model seam in ``lib/vision.py`` and for the same
+reason: the service layer should be exercisable without the real thing behind
+it. There, the real adapter talks to the vision API and a fake returns canned text.
+Here, the real adapter talks to Postgres and a fake keeps rows in dictionaries.
+
+What lives behind this interface is *persistence only*. Decisions — which
+sheets a joint should produce, whether findings are complete, what counts as a
+change — belong in the domain layer, not here. A repository method that starts
+making judgements is a sign the judgement is in the wrong place.
+
+The records below are deliberately plain: they carry what the service needs to
+make decisions, not every column in the schema. A row's full shape is the
+schema's business.
+"""
+
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
+from typing import Optional, Protocol
+
+
+# ---------------------------------------------------------------------------
+# Records
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Project:
+    id: str
+    name: str
+    riser_model: str
+    autonomy: str = "assisted"
+
+
+@dataclass(frozen=True)
+class Joint:
+    id: str
+    project_id: str
+    short_number: str
+    serial_number: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class Photo:
+    id: str
+    joint_id: str
+    filename: Optional[str] = None
+    drive_file_id: Optional[str] = None
+    type: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class ExtractionRecord:
+    """One version of a photo's findings.
+
+    ``source`` is 'vision_model' or 'operator'. Versions are assigned by the
+    database, so this carries whatever came back rather than what was asked
+    for.
+    """
+    id: str
+    photo_id: str
+    version: int
+    source: str
+    findings: dict
+    photo_type: Optional[str] = None
+    raw_response: Optional[str] = None
+    operator_id: Optional[str] = None
+    vision_model: Optional[str] = None
+    created_at: Optional[datetime] = None
+
+
+@dataclass(frozen=True)
+class SheetRecord:
+    id: str
+    joint_id: str
+    type: str
+    content_hash: str
+    built_from: list = field(default_factory=list)
+    generated_by: str = "system"
+
+
+class Repository(Protocol):
+    """Everything the service layer needs to persist or read back."""
+
+    # -- projects and joints ------------------------------------------------
+
+    def get_project(self, project_id: str) -> Optional[Project]:
+        ...
+
+    def get_or_create_joint(self, project_id: str, short_number: str) -> Joint:
+        """Joints appear when their first photo does, so this is upsert-shaped.
+
+        A joint may also be created ahead of time by loading a project's joint
+        dictionary — in which case this finds the existing row and leaves its
+        serial number alone.
+        """
+        ...
+
+    # -- photos and findings ------------------------------------------------
+
+    def add_photo(
+        self,
+        joint_id: str,
+        filename: Optional[str] = None,
+        drive_file_id: Optional[str] = None,
+    ) -> Photo:
+        ...
+
+    def add_extraction(
+        self,
+        photo_id: str,
+        source: str,
+        findings: dict,
+        photo_type: Optional[str] = None,
+        raw_response: Optional[str] = None,
+        operator_id: Optional[str] = None,
+        vision_model: Optional[str] = None,
+    ) -> ExtractionRecord:
+        """Append a version. Never updates an existing one — see ADR-0008."""
+        ...
+
+    def latest_extractions(self, joint_id: str) -> dict:
+        """``{photo_type: ExtractionRecord}`` — the current findings per angle.
+
+        Only the highest version of each photo, and only photos whose type is
+        known. A joint with two BOX photos keeps the most recently extracted
+        one, which matches what the old application did.
+        """
+        ...
+
+    # -- output -------------------------------------------------------------
+
+    def add_sheet(
+        self,
+        joint_id: str,
+        sheet_type: str,
+        content_hash: str,
+        built_from: list,
+        generated_by: str = "system",
+        generator_id: Optional[str] = None,
+    ) -> SheetRecord:
+        ...
+
+    def add_audit(
+        self,
+        event: str,
+        actor: str,
+        project_id: Optional[str] = None,
+        joint_id: Optional[str] = None,
+        operator_id: Optional[str] = None,
+        detail: Optional[dict] = None,
+    ) -> None:
+        """Record something that happened. Append-only; never fails silently
+        in a way that loses the entry — see ADR-0008."""
+        ...
+
+
+# ---------------------------------------------------------------------------
+# In-memory implementation
+# ---------------------------------------------------------------------------
+
+class InMemoryRepository:
+    """Keeps everything in dictionaries. Used by the tests.
+
+    Mirrors the behaviour the schema enforces — version numbering per photo,
+    append-only extractions and audit entries — so a test that passes here is
+    testing the same rules Postgres would apply. Where the two could drift,
+    the schema is right and this is wrong.
+    """
+
+    def __init__(self):
+        self.projects: dict = {}
+        self.joints: dict = {}
+        self.photos: dict = {}
+        self.extractions: list = []
+        self.sheets: list = []
+        self.audit: list = []
+        self._n = 0
+
+    def _id(self, prefix: str) -> str:
+        self._n += 1
+        return f"{prefix}-{self._n}"
+
+    # -- test setup ---------------------------------------------------------
+
+    def create_project(self, name: str, riser_model: str, autonomy: str = "assisted") -> Project:
+        p = Project(self._id("proj"), name, riser_model, autonomy)
+        self.projects[p.id] = p
+        return p
+
+    # -- Repository ---------------------------------------------------------
+
+    def get_project(self, project_id):
+        return self.projects.get(project_id)
+
+    def get_or_create_joint(self, project_id, short_number):
+        for j in self.joints.values():
+            if j.project_id == project_id and j.short_number == short_number:
+                return j
+        j = Joint(self._id("joint"), project_id, short_number)
+        self.joints[j.id] = j
+        return j
+
+    def add_photo(self, joint_id, filename=None, drive_file_id=None):
+        if drive_file_id is not None:
+            for existing in self.photos.values():
+                if existing.drive_file_id == drive_file_id:
+                    return existing          # unique(drive_file_id)
+        p = Photo(self._id("photo"), joint_id, filename, drive_file_id)
+        self.photos[p.id] = p
+        return p
+
+    def add_extraction(self, photo_id, source, findings, photo_type=None,
+                       raw_response=None, operator_id=None, vision_model=None):
+        prior = [e for e in self.extractions if e.photo_id == photo_id]
+        rec = ExtractionRecord(
+            id=self._id("ext"),
+            photo_id=photo_id,
+            version=max((e.version for e in prior), default=0) + 1,
+            source=source,
+            # Deep-copied on the way in, because Postgres serialises JSONB on
+            # write: once a row is stored, a caller mutating the dict it passed
+            # cannot reach it. Storing the caller's object by reference would
+            # let an edit reach back and rewrite history that is supposed to be
+            # append-only — the fake would permit what the database forbids,
+            # and tests would pass against behaviour production doesn't have.
+            findings=copy.deepcopy(findings),
+            photo_type=photo_type,
+            raw_response=raw_response,
+            operator_id=operator_id,
+            vision_model=vision_model,
+            created_at=datetime.now(timezone.utc),
+        )
+        self.extractions.append(rec)
+        # The photo's type is settled by its first successful extraction.
+        photo = self.photos[photo_id]
+        if photo.type is None and photo_type:
+            self.photos[photo_id] = Photo(
+                photo.id, photo.joint_id, photo.filename,
+                photo.drive_file_id, photo_type,
+            )
+        return self._detach(rec)
+
+    def latest_extractions(self, joint_id):
+        photo_ids = {p.id for p in self.photos.values() if p.joint_id == joint_id}
+        latest: dict = {}
+        for rec in self.extractions:
+            if rec.photo_id not in photo_ids or not rec.photo_type:
+                continue
+            held = latest.get(rec.photo_type)
+            if held is None or rec.version > held.version or held.photo_id != rec.photo_id:
+                latest[rec.photo_type] = rec
+        return {ptype: self._detach(rec) for ptype, rec in latest.items()}
+
+    @staticmethod
+    def _detach(rec: ExtractionRecord) -> ExtractionRecord:
+        """Hand back a copy, so mutating what you read can't reach storage.
+
+        The other half of the JSONB behaviour above: a real query deserialises
+        into fresh objects, so nothing a caller does to a result touches the
+        row it came from.
+        """
+        return replace(rec, findings=copy.deepcopy(rec.findings))
+
+    def add_sheet(self, joint_id, sheet_type, content_hash, built_from,
+                  generated_by="system", generator_id=None):
+        s = SheetRecord(self._id("sheet"), joint_id, sheet_type,
+                        content_hash, list(built_from), generated_by)
+        self.sheets.append(s)
+        return s
+
+    def add_audit(self, event, actor, project_id=None, joint_id=None,
+                  operator_id=None, detail=None):
+        self.audit.append({
+            "event": event,
+            "actor": actor,
+            "project_id": project_id,
+            "joint_id": joint_id,
+            "operator_id": operator_id,
+            "detail": detail or {},
+            "occurred_at": datetime.now(timezone.utc),
+        })

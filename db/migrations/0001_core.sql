@@ -117,12 +117,18 @@ create table photo (
     id            uuid primary key default gen_random_uuid(),
     joint_id      uuid not null references joint(id) on delete cascade,
 
-    -- IDENTITY DECISION: a photo is identified by its Drive file ID, not by
-    -- path or filename. Drive IDs are stable across renames and moves, so a
-    -- renamed photo stays the same photo and a replaced one is genuinely new.
-    -- Path-and-mtime cannot tell those apart, and getting this wrong is only
-    -- discoverable long after the old Drive state is gone (ADR-0007).
-    drive_file_id text not null unique,
+    -- IDENTITY DECISION: a photo that came from Drive is identified by its
+    -- Drive file ID, not by path or filename. Drive IDs are stable across
+    -- renames and moves, so a renamed photo stays the same photo and a
+    -- replaced one is genuinely new. Path-and-mtime cannot tell those apart,
+    -- and getting this wrong is only discoverable long after the old Drive
+    -- state is gone (ADR-0007).
+    --
+    -- Nullable, because not every photo comes from Drive: one uploaded
+    -- directly has no Drive identity until it is filed there, and may never
+    -- acquire one. Uniqueness still holds for the rows that have a value —
+    -- Postgres does not treat NULLs as equal.
+    drive_file_id text unique,
 
     filename      text,
 

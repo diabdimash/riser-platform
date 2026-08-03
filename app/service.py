@@ -1,0 +1,207 @@
+"""The service layer: what happens when a photo arrives, and when sheets are asked for.
+
+This is the headless core of the platform. It knows nothing about HTTP and
+nothing about Drive — it takes an image, a repository, and a vision extractor,
+and it produces stored findings and generated spreadsheets. Everything it
+depends on arrives as a parameter, which is why the tests can drive the whole
+path with no database, no network and no API key.
+
+The two entry points mirror the two halves of the workflow the old application
+had, and keep them separate for the same reason: extraction happens per photo
+as photos arrive, generation happens per joint once enough of them have. Fusing
+them would destroy the incremental "extract, review, generate" flow.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+from lib.extraction import extract_from_image
+from lib.joint import process_joint
+from lib.riser_model import IncompleteRiserModel, UnknownRiserModel, get_riser_model
+
+from .repository import Repository
+from .serialization import extraction_from_dict, extraction_to_dict
+
+
+class ProjectNotFound(Exception):
+    """Raised when a project id doesn't resolve. Distinct from a project that
+    exists but has nothing in it."""
+
+
+@dataclass
+class GeneratedSheet:
+    """A spreadsheet that was produced, with the bytes still in hand.
+
+    ``process_joint`` writes to a directory, so the bytes are read back here.
+    Phase 2 will hand these to Drive; for now they are returned to the caller.
+    The hash travels with them because it is what makes an upload provable
+    later (ADR-0010's sibling requirement in ADR-0008).
+    """
+    sheet_type: str
+    filename: str
+    content: bytes
+    content_hash: str
+    cell_count: int
+
+
+@dataclass
+class GenerationResult:
+    written: list
+    errors: list
+
+
+def _hash(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# Extraction — one photo at a time
+# ---------------------------------------------------------------------------
+
+def extract_photo(
+    repo: Repository,
+    extractor,
+    project_id: str,
+    short_number: str,
+    image,
+    filename: Optional[str] = None,
+    drive_file_id: Optional[str] = None,
+    api_key: str = "",
+):
+    """Run the vision model on one photo and record what it said.
+
+    Returns the stored :class:`ExtractionRecord`. The photo's type comes from
+    the extraction rather than from the filename — the type is painted on the
+    joint, and reading it off a filename is how photos end up on the wrong
+    sheet.
+
+    A photo whose extraction fails is still recorded, with the failure in the
+    audit trail: knowing a photo was seen and could not be read is a different
+    state from never having seen it, and the reconcile pass needs to tell them
+    apart to avoid retrying forever.
+    """
+    project = repo.get_project(project_id)
+    if project is None:
+        raise ProjectNotFound(project_id)
+
+    joint = repo.get_or_create_joint(project_id, short_number)
+    photo = repo.add_photo(joint.id, filename=filename, drive_file_id=drive_file_id)
+
+    extraction = extract_from_image(
+        image, api_key, project.riser_model, extractor=extractor
+    )
+
+    record = repo.add_extraction(
+        photo_id=photo.id,
+        source="vision_model",
+        findings=extraction_to_dict(extraction),
+        photo_type=(extraction.photo_type or "").upper() or None,
+        raw_response=extraction.raw_json,
+        vision_model=getattr(extractor, "model_id", None),
+    )
+
+    repo.add_audit(
+        event="photo.extracted",
+        actor="system",
+        project_id=project_id,
+        joint_id=joint.id,
+        detail={
+            "photo_id": photo.id,
+            "filename": filename,
+            "photo_type": record.photo_type,
+            "finding_count": len(extraction.findings or []),
+            "warnings": len(extraction.warnings or []),
+        },
+    )
+    return record
+
+
+# ---------------------------------------------------------------------------
+# Generation — one joint at a time
+# ---------------------------------------------------------------------------
+
+def generate_sheets(
+    repo: Repository,
+    project_id: str,
+    short_number: str,
+    operator_id: Optional[str] = None,
+) -> GenerationResult:
+    """Build a joint's spreadsheets from the findings currently on record.
+
+    Uses the latest version of each photo's findings, so an operator's edits
+    are picked up without anything having to tell this function they happened.
+
+    Generation runs unattended (ADR-0009), so ``operator_id`` is optional: when
+    absent the work is attributed to the system, and the resulting sheets carry
+    no approval. A generated sheet is not evidence that anyone accepted it.
+    """
+    project = repo.get_project(project_id)
+    if project is None:
+        raise ProjectNotFound(project_id)
+
+    joint = repo.get_or_create_joint(project_id, short_number)
+    stored = repo.latest_extractions(joint.id)
+
+    if not stored:
+        return GenerationResult(written=[], errors=["No findings recorded for this joint."])
+
+    # An unusable riser model is a joint-level failure — no sheet can be built
+    # without it — and is reported rather than raised, matching process_joint's
+    # own contract.
+    try:
+        get_riser_model(project.riser_model)
+    except (UnknownRiserModel, IncompleteRiserModel) as e:
+        return GenerationResult(written=[], errors=[f"Riser model: {e}"])
+
+    by_type = {ptype: extraction_from_dict(rec.findings) for ptype, rec in stored.items()}
+    built_from = [
+        {"photo_type": ptype, "extraction_id": rec.id, "version": rec.version}
+        for ptype, rec in sorted(stored.items())
+    ]
+
+    # process_joint writes files, so it gets a scratch directory and the bytes
+    # are read back. Phase 2 replaces this with a Drive destination; the
+    # boundary stays here so that change touches one function.
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        result = process_joint(by_type, project.riser_model, out, short_number)
+
+        produced = []
+        for written in result.written:
+            content = written.path.read_bytes()
+            digest = _hash(content)
+            repo.add_sheet(
+                joint_id=joint.id,
+                sheet_type=written.sheet_type,
+                content_hash=digest,
+                built_from=built_from,
+                generated_by="operator" if operator_id else "system",
+                generator_id=operator_id,
+            )
+            produced.append(GeneratedSheet(
+                sheet_type=written.sheet_type,
+                filename=written.filename,
+                content=content,
+                content_hash=digest,
+                cell_count=written.cell_count,
+            ))
+
+    repo.add_audit(
+        event="sheets.generated",
+        actor="operator" if operator_id else "system",
+        project_id=project_id,
+        joint_id=joint.id,
+        operator_id=operator_id,
+        detail={
+            "written": [s.sheet_type for s in produced],
+            "errors": result.errors,
+            "built_from": built_from,
+        },
+    )
+
+    return GenerationResult(written=produced, errors=result.errors)
