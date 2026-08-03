@@ -1,0 +1,245 @@
+"""The real Drive adapter, on top of Google's API client.
+
+Satisfies the ``Drive`` protocol in ``app/drive.py``. Everything the reconcile
+pass depends on is exercised against ``FakeDrive`` in the tests; this is the
+transport, and the notes below are the parts that are easy to get wrong and
+hard to notice.
+
+UNVERIFIED: written without Google credentials to test against. The call
+shapes follow Drive API v3, but expect to fix something on first contact.
+Scopes, shared-drive flags, and the change-stream loop are the likely spots.
+"""
+
+from __future__ import annotations
+
+import io
+import os
+from typing import Optional
+
+from .drive import ChangePage, DriveChange, DriveFile
+
+# Read and write: the service account discovers photos and files generated
+# spreadsheets back into the project folder.
+SCOPES = ["https://www.googleapis.com/auth/drive"]
+
+# Everything the reconcile pass reads off a file. Drive returns a minimal set
+# unless fields are named explicitly, so an omission here shows up as a
+# mysteriously empty attribute rather than an error.
+FILE_FIELDS = "id, name, mimeType, parents, modifiedTime, trashed, md5Checksum, version"
+
+
+def _to_file(payload: dict) -> DriveFile:
+    """Map Drive's JSON onto our record.
+
+    THE CONTENT MARKER IS ``md5Checksum``, NOT ``version``. Drive's ``version``
+    is documented as increasing on *every* server-side change including ones
+    invisible to the user — renaming a file bumps it. Using it here would make
+    a rename indistinguishable from a replacement, which is precisely the
+    distinction ADR-0007's identity decision exists to preserve, and would
+    silently re-run the vision model over unchanged photos.
+
+    ``md5Checksum`` moves only when the bytes move. It is absent for
+    Google-native formats (Docs, Sheets), which have no fixed bytes — those are
+    never photos, so falling back to ``version`` for them costs nothing.
+    """
+    return DriveFile(
+        id=payload["id"],
+        name=payload.get("name", ""),
+        mime_type=payload.get("mimeType", ""),
+        parents=tuple(payload.get("parents") or ()),
+        modified_time=payload.get("modifiedTime"),
+        version=payload.get("md5Checksum") or payload.get("version"),
+        trashed=bool(payload.get("trashed")),
+    )
+
+
+class GoogleDrive:
+    def __init__(self, service, drive_id: Optional[str] = None):
+        """``drive_id`` is set when the project lives on a Shared Drive.
+
+        It scopes the change stream to that drive. Without it, changes are
+        those of the service account's own My Drive, which for a shared folder
+        is the wrong stream and comes back quietly empty.
+        """
+        self._svc = service
+        self._drive_id = drive_id
+
+    @classmethod
+    def from_env(cls) -> "GoogleDrive":
+        from google.oauth2 import service_account
+        from googleapiclient.discovery import build
+
+        path = os.environ.get("GOOGLE_SERVICE_ACCOUNT_FILE")
+        if not path:
+            raise RuntimeError("GOOGLE_SERVICE_ACCOUNT_FILE is not set.")
+
+        creds = service_account.Credentials.from_service_account_file(
+            path, scopes=SCOPES
+        )
+        # cache_discovery=False: the default on-disk discovery cache warns and
+        # misbehaves in containers with no writable home directory.
+        service = build("drive", "v3", credentials=creds, cache_discovery=False)
+        return cls(service, drive_id=os.environ.get("GOOGLE_SHARED_DRIVE_ID"))
+
+    # -- shared-drive flags -------------------------------------------------
+    #
+    # These must be on EVERY call. A folder on a Shared Drive is invisible
+    # without them — the API returns an empty list rather than an error, so the
+    # failure looks like "the project has no joints" instead of like a
+    # permissions problem.
+
+    @property
+    def _shared(self) -> dict:
+        params = {"supportsAllDrives": True, "includeItemsFromAllDrives": True}
+        if self._drive_id:
+            params.update(driveId=self._drive_id, corpora="drive")
+        return params
+
+    # -- Drive --------------------------------------------------------------
+
+    def get_start_token(self) -> str:
+        params = {"supportsAllDrives": True}
+        if self._drive_id:
+            params["driveId"] = self._drive_id
+        return self._svc.changes().getStartPageToken(**params).execute()[
+            "startPageToken"
+        ]
+
+    def list_children(self, folder_id: str) -> list:
+        """Immediate children of a folder, following pagination.
+
+        Drive caps a page at 1000; a joint folder never approaches that, but a
+        project folder with thousands of joints does — and a missed page is a
+        silently half-synced project.
+        """
+        out, token = [], None
+        while True:
+            resp = self._svc.files().list(
+                q=f"'{folder_id}' in parents and trashed = false",
+                fields=f"nextPageToken, files({FILE_FIELDS})",
+                pageSize=1000,
+                pageToken=token,
+                **self._shared,
+            ).execute()
+            out.extend(_to_file(f) for f in resp.get("files", []))
+            token = resp.get("nextPageToken")
+            if not token:
+                return out
+
+    def list_changes(self, token: str) -> ChangePage:
+        """Drain the change stream from ``token``.
+
+        Drive returns ``nextPageToken`` while more pages remain and
+        ``newStartPageToken`` only on the last one. Returning the former as the
+        stored token would replay the same window forever; returning nothing
+        would lose the stream's position. Both are quiet failures, so the loop
+        runs to the end and keeps the final token.
+        """
+        changes: list = []
+        page = token
+        while True:
+            resp = self._svc.changes().list(
+                pageToken=page,
+                fields=(
+                    "nextPageToken, newStartPageToken, "
+                    f"changes(fileId, removed, file({FILE_FIELDS}))"
+                ),
+                pageSize=1000,
+                includeRemoved=True,
+                **self._shared,
+            ).execute()
+
+            for entry in resp.get("changes", []):
+                payload = entry.get("file")
+                # A trashed file is gone from our point of view: it stops
+                # appearing in listings, so treating it as present would leave
+                # the database describing something no operator can see.
+                removed = bool(entry.get("removed")) or bool(
+                    payload and payload.get("trashed")
+                )
+                changes.append(DriveChange(
+                    file_id=entry["fileId"],
+                    removed=removed,
+                    file=_to_file(payload) if payload and not removed else None,
+                ))
+
+            if resp.get("nextPageToken"):
+                page = resp["nextPageToken"]
+                continue
+            return ChangePage(changes=changes,
+                              next_token=resp.get("newStartPageToken", page))
+
+    def download(self, file_id: str) -> bytes:
+        from googleapiclient.http import MediaIoBaseDownload
+
+        buf = io.BytesIO()
+        request = self._svc.files().get_media(fileId=file_id,
+                                              supportsAllDrives=True)
+        downloader = MediaIoBaseDownload(buf, request)
+        done = False
+        while not done:
+            _status, done = downloader.next_chunk()
+        return buf.getvalue()
+
+    def create_folder(self, parent_id: str, name: str) -> str:
+        """Find a subfolder by name, creating it if absent.
+
+        Drive permits duplicate names in one folder, so this looks first —
+        otherwise a second run creates a second ``spreadsheets`` folder and
+        output starts landing in two places.
+        """
+        existing = self._svc.files().list(
+            q=(f"'{parent_id}' in parents and name = '{name}' "
+               "and mimeType = 'application/vnd.google-apps.folder' "
+               "and trashed = false"),
+            fields="files(id)",
+            pageSize=1,
+            **self._shared,
+        ).execute().get("files", [])
+        if existing:
+            return existing[0]["id"]
+
+        created = self._svc.files().create(
+            body={
+                "name": name,
+                "mimeType": "application/vnd.google-apps.folder",
+                "parents": [parent_id],
+            },
+            fields="id",
+            supportsAllDrives=True,
+        ).execute()
+        return created["id"]
+
+    def upload(self, parent_id: str, name: str, content: bytes,
+               mime_type: str = "application/octet-stream") -> str:
+        """Create the file, or replace the contents of one already there.
+
+        Replacing rather than adding matters: regenerating a joint's sheets
+        should leave one spreadsheet per type, not accumulate a new copy each
+        run. Updating in place also keeps the file id stable, so anything
+        already pointing at it keeps working.
+        """
+        from googleapiclient.http import MediaIoBaseUpload
+
+        media = MediaIoBaseUpload(io.BytesIO(content), mimetype=mime_type,
+                                  resumable=False)
+
+        existing = self._svc.files().list(
+            q=f"'{parent_id}' in parents and name = '{name}' and trashed = false",
+            fields="files(id)",
+            pageSize=1,
+            **self._shared,
+        ).execute().get("files", [])
+
+        if existing:
+            updated = self._svc.files().update(
+                fileId=existing[0]["id"], media_body=media, fields="id",
+                supportsAllDrives=True,
+            ).execute()
+            return updated["id"]
+
+        created = self._svc.files().create(
+            body={"name": name, "parents": [parent_id]},
+            media_body=media, fields="id", supportsAllDrives=True,
+        ).execute()
+        return created["id"]
