@@ -1,0 +1,216 @@
+"""The real repository: plain SQL against Postgres.
+
+No ORM, deliberately. The schema carries behaviour an ORM would hide — version
+numbers assigned by a trigger, rules that make update and delete no-ops on the
+append-only tables, row-level security. Code that reads as ordinary object
+mutation while the database quietly refuses it is worse than code that shows
+the statement being run. The SQL here is meant to be read next to
+``db/migrations/0001_core.sql``.
+
+This connects as the service role, which bypasses row-level security. That is
+intended and is the only way unattended work reaches every project (ADR-0006);
+it is also why every write goes through this layer rather than through a
+browser.
+
+UNVERIFIED: there was no Postgres available when this was written. The
+statements match the schema by inspection only. Expect to fix something the
+first time it runs.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Optional
+
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
+
+from .repository import (
+    ExtractionRecord,
+    Joint,
+    Photo,
+    Project,
+    SheetRecord,
+)
+
+
+class PostgresRepository:
+    def __init__(self, pool: ConnectionPool):
+        self._pool = pool
+
+    @classmethod
+    def from_env(cls) -> "PostgresRepository":
+        dsn = os.environ.get("DATABASE_URL")
+        if not dsn:
+            raise RuntimeError("DATABASE_URL is not set.")
+        return cls(ConnectionPool(dsn, min_size=1, max_size=10, open=True))
+
+    # -- projects and joints ------------------------------------------------
+
+    def get_project(self, project_id: str) -> Optional[Project]:
+        with self._pool.connection() as con:
+            row = con.execute(
+                "select id, name, riser_model, autonomy "
+                "from project where id = %s and archived_at is null",
+                (project_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return Project(str(row[0]), row[1], row[2], row[3])
+
+    def get_or_create_joint(self, project_id: str, short_number: str) -> Joint:
+        # Upsert rather than select-then-insert: two photos of the same joint
+        # arriving together would otherwise race, and the unique constraint
+        # would turn that into an error instead of the obvious outcome.
+        # do update (not do nothing) so the row is returned either way.
+        with self._pool.connection() as con:
+            row = con.execute(
+                """
+                insert into joint (project_id, short_number)
+                values (%s, %s)
+                on conflict (project_id, short_number)
+                    do update set short_number = excluded.short_number
+                returning id, project_id, short_number, serial_number
+                """,
+                (project_id, short_number),
+            ).fetchone()
+        return Joint(str(row[0]), str(row[1]), row[2], row[3])
+
+    # -- photos and findings ------------------------------------------------
+
+    def add_photo(self, joint_id, filename=None, drive_file_id=None) -> Photo:
+        with self._pool.connection() as con:
+            if drive_file_id is not None:
+                row = con.execute(
+                    """
+                    insert into photo (joint_id, filename, drive_file_id)
+                    values (%s, %s, %s)
+                    on conflict (drive_file_id)
+                        do update set joint_id = photo.joint_id
+                    returning id, joint_id, filename, drive_file_id, type
+                    """,
+                    (joint_id, filename, drive_file_id),
+                ).fetchone()
+            else:
+                # No Drive identity: every upload is a new photo. There is
+                # nothing to deduplicate against, and treating two uploads of
+                # the same file as one would be a guess.
+                row = con.execute(
+                    """
+                    insert into photo (joint_id, filename)
+                    values (%s, %s)
+                    returning id, joint_id, filename, drive_file_id, type
+                    """,
+                    (joint_id, filename),
+                ).fetchone()
+        return Photo(str(row[0]), str(row[1]), row[2], row[3], row[4])
+
+    def add_extraction(self, photo_id, source, findings, photo_type=None,
+                       raw_response=None, operator_id=None,
+                       vision_model=None) -> ExtractionRecord:
+        findings_list = (findings or {}).get("findings") or []
+        conditions = [
+            f.get("condition") for f in findings_list
+            if isinstance(f.get("condition"), int)
+        ]
+        summary = {
+            "finding_count": len(findings_list),
+            "max_condition": max(conditions) if conditions else None,
+            "warning_count": len((findings or {}).get("warnings") or []),
+        }
+
+        with self._pool.connection() as con:
+            # version is omitted: the trigger assigns it. A collision under
+            # concurrency raises a unique violation, which the caller should
+            # retry rather than assume away.
+            row = con.execute(
+                """
+                insert into extraction (
+                    photo_id, source, operator_id, findings, raw_response,
+                    finding_count, max_condition, warning_count, vision_model
+                ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                returning id, version, created_at
+                """,
+                (photo_id, source, operator_id, Jsonb(findings), raw_response,
+                 summary["finding_count"], summary["max_condition"],
+                 summary["warning_count"], vision_model),
+            ).fetchone()
+
+            # The photo's type is settled by its first extraction that
+            # determines one; later versions don't move it.
+            if photo_type:
+                con.execute(
+                    "update photo set type = %s::photo_type "
+                    "where id = %s and type is null",
+                    (photo_type, photo_id),
+                )
+
+        return ExtractionRecord(
+            id=str(row[0]), photo_id=str(photo_id), version=row[1],
+            source=source, findings=findings, photo_type=photo_type,
+            raw_response=raw_response, operator_id=operator_id,
+            vision_model=vision_model, created_at=row[2],
+        )
+
+    def latest_extractions(self, joint_id) -> dict:
+        # One row per photo type: the most recent extraction of that type.
+        # Ordering by created_at rather than version means an operator's edit
+        # wins over the model's original for the same photo, which is the
+        # point, and the newest photo wins when a joint has two of a type.
+        with self._pool.connection() as con:
+            rows = con.execute(
+                """
+                select distinct on (p.type)
+                       e.id, e.photo_id, e.version, e.source, e.findings,
+                       p.type::text, e.raw_response, e.operator_id,
+                       e.vision_model, e.created_at
+                from extraction e
+                join photo p on p.id = e.photo_id
+                where p.joint_id = %s
+                  and p.type is not null
+                  and p.removed_at is null
+                order by p.type, e.created_at desc, e.version desc
+                """,
+                (joint_id,),
+            ).fetchall()
+
+        return {
+            r[5]: ExtractionRecord(
+                id=str(r[0]), photo_id=str(r[1]), version=r[2], source=r[3],
+                findings=r[4], photo_type=r[5], raw_response=r[6],
+                operator_id=str(r[7]) if r[7] else None,
+                vision_model=r[8], created_at=r[9],
+            )
+            for r in rows
+        }
+
+    # -- output -------------------------------------------------------------
+
+    def add_sheet(self, joint_id, sheet_type, content_hash, built_from,
+                  generated_by="system", generator_id=None) -> SheetRecord:
+        with self._pool.connection() as con:
+            row = con.execute(
+                """
+                insert into sheet (joint_id, type, content_hash, built_from,
+                                   generated_by, generator_id)
+                values (%s, %s::sheet_type, %s, %s, %s::actor_type, %s)
+                returning id
+                """,
+                (joint_id, sheet_type, content_hash, Jsonb(built_from),
+                 generated_by, generator_id),
+            ).fetchone()
+        return SheetRecord(str(row[0]), str(joint_id), sheet_type,
+                           content_hash, list(built_from), generated_by)
+
+    def add_audit(self, event, actor, project_id=None, joint_id=None,
+                  operator_id=None, detail=None) -> None:
+        with self._pool.connection() as con:
+            con.execute(
+                """
+                insert into audit_entry (project_id, joint_id, event, actor,
+                                         operator_id, detail)
+                values (%s, %s, %s, %s::actor_type, %s, %s)
+                """,
+                (project_id, joint_id, event, actor, operator_id,
+                 Jsonb(detail or {})),
+            )
