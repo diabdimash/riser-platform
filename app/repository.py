@@ -122,6 +122,48 @@ class Repository(Protocol):
         """Append a version. Never updates an existing one — see ADR-0008."""
         ...
 
+    # -- reconcile ----------------------------------------------------------
+
+    def get_photo_by_drive_id(self, drive_file_id: str) -> Optional[Photo]:
+        """The photo a Drive file corresponds to, if we have seen it.
+
+        This is the lookup that makes the identity decision pay: a renamed
+        file still finds its row, because the id did not change.
+        """
+        ...
+
+    def set_photo_drive_state(
+        self,
+        photo_id: str,
+        drive_version: Optional[str] = None,
+        filename: Optional[str] = None,
+        removed: bool = False,
+    ) -> None:
+        """Record what Drive now says about a photo we already know."""
+        ...
+
+    def set_project_sync(
+        self,
+        project_id: str,
+        drive_change_token: Optional[str],
+        error: Optional[str] = None,
+    ) -> None:
+        ...
+
+    def pending_extraction(self, project_id: str) -> list:
+        """Photo ids in this project with no findings on record.
+
+        The work queue, and deliberately a question about *state* rather than
+        about recent events. A queue accumulated from reconcile results would
+        lose any photo whose discovery pass crashed, or whose extraction failed
+        after being dequeued — and nothing would ever mention it again, because
+        an unchanged file produces no further change events.
+
+        Asking what lacks findings has no such gap: a photo stays in the answer
+        until it actually has some.
+        """
+        ...
+
     def latest_extractions(self, joint_id: str) -> dict:
         """``{photo_type: ExtractionRecord}`` — the current findings per angle.
 
@@ -175,9 +217,12 @@ class InMemoryRepository:
         self.projects: dict = {}
         self.joints: dict = {}
         self.photos: dict = {}
+        self.photo_versions: dict = {}   # photo_id -> drive_version
+        self.removed_photos: set = set()
         self.extractions: list = []
         self.sheets: list = []
         self.audit: list = []
+        self.sync: dict = {}             # project_id -> change token + status
         self._n = 0
 
     def _id(self, prefix: str) -> str:
@@ -264,6 +309,44 @@ class InMemoryRepository:
         row it came from.
         """
         return replace(rec, findings=copy.deepcopy(rec.findings))
+
+    # -- reconcile ----------------------------------------------------------
+
+    def get_photo_by_drive_id(self, drive_file_id):
+        for p in self.photos.values():
+            if p.drive_file_id == drive_file_id:
+                return p
+        return None
+
+    def set_photo_drive_state(self, photo_id, drive_version=None,
+                              filename=None, removed=False):
+        p = self.photos[photo_id]
+        self.photos[photo_id] = replace(
+            p, filename=filename if filename is not None else p.filename
+        )
+        self.photo_versions[photo_id] = (
+            drive_version if drive_version is not None
+            else self.photo_versions.get(photo_id)
+        )
+        if removed:
+            self.removed_photos.add(photo_id)
+
+    def set_project_sync(self, project_id, drive_change_token, error=None):
+        self.sync[project_id] = {
+            "drive_change_token": drive_change_token,
+            "error": error,
+            "at": datetime.now(timezone.utc),
+        }
+
+    def pending_extraction(self, project_id):
+        joint_ids = {j.id for j in self.joints.values() if j.project_id == project_id}
+        extracted = {e.photo_id for e in self.extractions}
+        return [
+            p.id for p in self.photos.values()
+            if p.joint_id in joint_ids
+            and p.id not in extracted
+            and p.id not in self.removed_photos
+        ]
 
     def add_sheet(self, joint_id, sheet_type, content_hash, built_from,
                   generated_by="system", generator_id=None):

@@ -184,6 +184,67 @@ class PostgresRepository:
             for r in rows
         }
 
+    # -- reconcile ----------------------------------------------------------
+
+    def get_photo_by_drive_id(self, drive_file_id) -> Optional[Photo]:
+        with self._pool.connection() as con:
+            row = con.execute(
+                "select id, joint_id, filename, drive_file_id, type::text "
+                "from photo where drive_file_id = %s",
+                (drive_file_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return Photo(str(row[0]), str(row[1]), row[2], row[3], row[4])
+
+    def set_photo_drive_state(self, photo_id, drive_version=None,
+                              filename=None, removed=False) -> None:
+        with self._pool.connection() as con:
+            con.execute(
+                """
+                update photo set
+                    drive_version = coalesce(%s, drive_version),
+                    filename      = coalesce(%s, filename),
+                    removed_at    = case when %s then now() else removed_at end
+                where id = %s
+                """,
+                (drive_version, filename, removed, photo_id),
+            )
+
+    def set_project_sync(self, project_id, drive_change_token,
+                         error=None) -> None:
+        with self._pool.connection() as con:
+            con.execute(
+                """
+                update project set
+                    drive_change_token = %s,
+                    last_reconciled_at = now(),
+                    reconcile_error    = %s
+                where id = %s
+                """,
+                (drive_change_token, error, project_id),
+            )
+
+    def pending_extraction(self, project_id) -> list:
+        # State, not events: a photo is here because it has no findings, so a
+        # crashed pass or a failed extraction cannot lose it.
+        with self._pool.connection() as con:
+            rows = con.execute(
+                """
+                select p.id
+                from photo p
+                join joint j on j.id = p.joint_id
+                where j.project_id = %s
+                  and p.removed_at is null
+                  and not exists (
+                      select 1 from extraction e where e.photo_id = p.id
+                  )
+                order by p.first_seen_at
+                """,
+                (project_id,),
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+
     # -- output -------------------------------------------------------------
 
     def add_sheet(self, joint_id, sheet_type, content_hash, built_from,
