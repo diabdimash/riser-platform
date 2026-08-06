@@ -5,15 +5,16 @@ logic that appears here is in the wrong place — the service layer is what gets
 tested, scheduled, and eventually driven by the reconcile pass, and none of
 those go through HTTP.
 
-Dependencies (the repository, the vision extractor) arrive through FastAPI's
-override mechanism so tests can substitute fakes without a database or an API
-key.
+All three dependencies — the repository, the vision extractor, and Drive —
+arrive through FastAPI's override mechanism, so the tests exercise real request
+handling with no database, no network and no API key.
 
-Phase 1 scope: photos are uploaded directly and generated sheets are returned
-in the response. There is deliberately no endpoint to fetch a sheet again
-later — until Drive is wired up there is nowhere durable for one to live, and
-regenerating it would produce different bytes that no longer match the recorded
-hash (ADR-0011).
+Generated sheets are filed into Drive and also returned in the response. Both,
+deliberately: the response is what a caller can hash and record immediately,
+and Drive is where the bytes live afterwards. They cannot be rebuilt — a
+regenerated sheet differs byte-for-byte and no longer matches its recorded hash
+(ADR-0011) — so the file that was filed is the only copy that will ever satisfy
+the audit trail.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from PIL import Image
 from lib.vision import ApiVisionExtractor, VisionExtractorError
 
 from . import service
+from .reconcile import reconcile_project
 from .repository import Repository
 
 app = FastAPI(
@@ -59,6 +61,12 @@ def get_extractor():
     if not api_key:
         raise HTTPException(503, "Vision model is not configured.")
     return ApiVisionExtractor(api_key)
+
+
+def get_drive():
+    """The Drive seam. Overridden in tests with an in-memory Drive."""
+    from .google_drive import GoogleDrive
+    return GoogleDrive.from_env()
 
 
 # ---------------------------------------------------------------------------
@@ -112,11 +120,47 @@ async def upload_photo(
     }
 
 
+@app.post("/projects/{project_id}/reconcile")
+def reconcile(
+    project_id: str,
+    repo: Repository = Depends(get_repository),
+    drive=Depends(get_drive),
+):
+    """Bring the database into agreement with Drive for one project.
+
+    Cheap enough to call often: the first run on a project walks it, every run
+    after that reads only what changed (ADR-0007). Discovers work; does not do
+    it — extraction and generation are separate calls, so a reconcile can run
+    on a schedule without committing to spend.
+    """
+    result = reconcile_project(repo, drive, project_id)
+
+    if result.error:
+        # A folder never shared with the service account lands here. 502
+        # rather than 500: the failure is on the far side of an integration,
+        # and it is actionable — someone needs to share a folder.
+        raise HTTPException(502, {"error": result.error})
+
+    return {
+        "full_sync": result.full_sync,
+        "joints_discovered": result.joints_discovered,
+        "photos_discovered": result.photos_discovered,
+        "photos_replaced": result.photos_replaced,
+        "photos_removed": result.photos_removed,
+        "surfaced": len(result.surfaced),
+        # The queue is a question about state, not about this run — a photo
+        # missed by an earlier pass appears here even though nothing about it
+        # changed just now.
+        "pending_extraction": len(repo.pending_extraction(project_id)),
+    }
+
+
 @app.post("/projects/{project_id}/joints/{short_number}/sheets")
 def generate_sheets(
     project_id: str,
     short_number: str,
     repo: Repository = Depends(get_repository),
+    drive=Depends(get_drive),
 ):
     """Build this joint's spreadsheets from the findings currently on record.
 
@@ -126,7 +170,8 @@ def generate_sheets(
     body because the body is the archive.
     """
     try:
-        result = service.generate_sheets(repo, project_id, short_number)
+        result = service.generate_sheets(repo, project_id, short_number,
+                                         drive=drive)
     except service.ProjectNotFound:
         raise HTTPException(404, f"No project {project_id!r}.")
 
@@ -149,6 +194,11 @@ def generate_sheets(
             f"{s.sheet_type}={s.content_hash}" for s in result.written
         ),
     }
+    filed = [s for s in result.written if s.drive_file_id]
+    if filed:
+        headers["X-Sheet-Drive-Ids"] = ",".join(
+            f"{s.sheet_type}={s.drive_file_id}" for s in filed
+        )
     if result.errors:
         headers["X-Generation-Errors"] = " | ".join(result.errors)
 

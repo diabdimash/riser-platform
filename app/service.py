@@ -33,20 +33,27 @@ class ProjectNotFound(Exception):
     exists but has nothing in it."""
 
 
+SHEETS_SUBFOLDER = "spreadsheets"
+
+XLSX_MIME = ("application/vnd.openxmlformats-officedocument"
+             ".spreadsheetml.sheet")
+
+
 @dataclass
 class GeneratedSheet:
     """A spreadsheet that was produced, with the bytes still in hand.
 
     ``process_joint`` writes to a directory, so the bytes are read back here.
-    Phase 2 will hand these to Drive; for now they are returned to the caller.
     The hash travels with them because it is what makes an upload provable
-    later (ADR-0010's sibling requirement in ADR-0008).
+    later — and only while these exact bytes survive somewhere, which is why
+    they are filed rather than rebuilt on demand (ADR-0011).
     """
     sheet_type: str
     filename: str
     content: bytes
     content_hash: str
     cell_count: int
+    drive_file_id: Optional[str] = None
 
 
 @dataclass
@@ -125,11 +132,31 @@ def extract_photo(
 # Generation — one joint at a time
 # ---------------------------------------------------------------------------
 
+def _output_folder(repo: Repository, drive, project) -> str:
+    """The project's spreadsheets folder, created on first use.
+
+    A subfolder of the project's own folder, so the service account's access
+    is inherited rather than granted a second time — a separate folder is one
+    more share to remember, and forgetting it leaves automation blind to a
+    project an operator can see perfectly well (ADR-0006).
+
+    The resolved id is stored, not the name: looking it up by name each time
+    would split output across two folders the moment someone renames one.
+    """
+    if project.output_drive_folder_id:
+        return project.output_drive_folder_id
+
+    folder_id = drive.create_folder(project.drive_folder_id, SHEETS_SUBFOLDER)
+    repo.set_project_output_folder(project.id, folder_id)
+    return folder_id
+
+
 def generate_sheets(
     repo: Repository,
     project_id: str,
     short_number: str,
     operator_id: Optional[str] = None,
+    drive=None,
 ) -> GenerationResult:
     """Build a joint's spreadsheets from the findings currently on record.
 
@@ -171,10 +198,26 @@ def generate_sheets(
         out = Path(tmp)
         result = process_joint(by_type, project.riser_model, out, short_number)
 
+        folder_id = None
+        if drive is not None and project.drive_folder_id:
+            folder_id = _output_folder(repo, drive, project)
+
         produced = []
         for written in result.written:
             content = written.path.read_bytes()
             digest = _hash(content)
+
+            # Filed before the row is written, so a sheet recorded as existing
+            # always does. The reverse order would leave the database claiming
+            # an upload that never happened, which is worse than a file in
+            # Drive nothing points at — the second is visible and fixable, the
+            # first is a lie the audit trail repeats.
+            drive_file_id = None
+            if folder_id is not None:
+                drive_file_id = drive.upload(
+                    folder_id, written.filename, content, XLSX_MIME
+                )
+
             repo.add_sheet(
                 joint_id=joint.id,
                 sheet_type=written.sheet_type,
@@ -182,6 +225,7 @@ def generate_sheets(
                 built_from=built_from,
                 generated_by="operator" if operator_id else "system",
                 generator_id=operator_id,
+                drive_file_id=drive_file_id,
             )
             produced.append(GeneratedSheet(
                 sheet_type=written.sheet_type,
@@ -189,6 +233,7 @@ def generate_sheets(
                 content=content,
                 content_hash=digest,
                 cell_count=written.cell_count,
+                drive_file_id=drive_file_id,
             ))
 
     repo.add_audit(

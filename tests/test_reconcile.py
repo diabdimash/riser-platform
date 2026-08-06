@@ -18,22 +18,8 @@ def drive():
     return FakeDrive()
 
 
-# The in-memory Project record is frozen and minimal, so reconcile reads the
-# folder id through a small shim rather than the record. Real rows carry the
-# column; this keeps the fake honest without widening the shared dataclass.
-class _ProjectWithFolder:
-    def __init__(self, project, folder_id):
-        self.id = project.id
-        self.name = project.name
-        self.riser_model = project.riser_model
-        self.autonomy = project.autonomy
-        self.drive_folder_id = folder_id
-
-
-def _patch(repo, project, folder_id):
-    wrapped = _ProjectWithFolder(project, folder_id)
-    repo.projects[project.id] = wrapped
-    return wrapped
+def _project(repo, folder_id, riser_model="HMF"):
+    return repo.create_project("Rig A", riser_model, drive_folder_id=folder_id)
 
 
 # ---------------------------------------------------------------------------
@@ -45,7 +31,7 @@ def test_first_sync_discovers_everything_and_queues_it(drive):
     drive.add_file("pin.jpg", j17)
 
     repo = InMemoryRepository()
-    project = _patch(repo, repo.create_project("Rig A", "HMF"), root)
+    project = _project(repo, root)
 
     result = reconcile_project(repo, drive, project.id)
 
@@ -62,7 +48,7 @@ def test_folders_beginning_with_underscore_are_skipped(drive):
     drive.add_folder("J17", root)
 
     repo = InMemoryRepository()
-    project = _patch(repo, repo.create_project("Rig A", "HMF"), root)
+    project = _project(repo, root)
 
     result = reconcile_project(repo, drive, project.id)
 
@@ -75,7 +61,7 @@ def test_second_pass_with_nothing_changed_finds_no_work(drive):
     pid = drive.add_file("box.jpg", j17)
 
     repo = InMemoryRepository()
-    project = _patch(repo, repo.create_project("Rig A", "HMF"), root)
+    project = _project(repo, root)
 
     reconcile_project(repo, drive, project.id)
     # Pretend the photo was extracted, so "never read" doesn't requeue it.
@@ -101,7 +87,7 @@ def test_a_renamed_photo_is_not_treated_as_new(drive):
     fid = drive.add_file("DSC_0001.jpg", j17)
 
     repo = InMemoryRepository()
-    project = _patch(repo, repo.create_project("Rig A", "HMF"), root)
+    project = _project(repo, root)
     reconcile_project(repo, drive, project.id)
     photo = repo.get_photo_by_drive_id(fid)
     repo.add_extraction(photo.id, "vision_model", {"findings": []}, "BOX")
@@ -123,7 +109,7 @@ def test_a_replaced_photo_makes_its_findings_stale(drive):
     fid = drive.add_file("box.jpg", j17, version="1")
 
     repo = InMemoryRepository()
-    project = _patch(repo, repo.create_project("Rig A", "HMF"), root)
+    project = _project(repo, root)
     reconcile_project(repo, drive, project.id)
     photo = repo.get_photo_by_drive_id(fid)
     repo.add_extraction(photo.id, "vision_model", {"findings": []}, "BOX")
@@ -149,7 +135,7 @@ def test_a_photo_seen_but_never_read_stays_in_the_work_queue(drive):
     fid = drive.add_file("box.jpg", j17)
 
     repo = InMemoryRepository()
-    project = _patch(repo, repo.create_project("Rig A", "HMF"), root)
+    project = _project(repo, root)
     reconcile_project(repo, drive, project.id)      # discovered, not extracted
 
     later = reconcile_project(repo, drive, project.id)
@@ -167,7 +153,7 @@ def test_the_work_queue_empties_once_findings_exist(drive):
     fid = drive.add_file("box.jpg", j17)
 
     repo = InMemoryRepository()
-    project = _patch(repo, repo.create_project("Rig A", "HMF"), root)
+    project = _project(repo, root)
     reconcile_project(repo, drive, project.id)
 
     photo = repo.get_photo_by_drive_id(fid)
@@ -184,7 +170,7 @@ def test_a_removed_photo_is_marked_not_deleted(drive):
     fid = drive.add_file("box.jpg", j17)
 
     repo = InMemoryRepository()
-    project = _patch(repo, repo.create_project("Rig A", "HMF"), root)
+    project = _project(repo, root)
     reconcile_project(repo, drive, project.id)
     photo = repo.get_photo_by_drive_id(fid)
 
@@ -201,7 +187,7 @@ def test_a_new_joint_folder_is_picked_up_incrementally(drive):
     drive.add_folder("J17", root)
 
     repo = InMemoryRepository()
-    project = _patch(repo, repo.create_project("Rig A", "HMF"), root)
+    project = _project(repo, root)
     reconcile_project(repo, drive, project.id)
 
     j18 = drive.add_folder("J18", root)
@@ -220,7 +206,7 @@ def test_an_unreachable_project_reports_rather_than_raises(drive):
     own Drive access and invisible to automation, with nothing saying why.
     """
     repo = InMemoryRepository()
-    project = _patch(repo, repo.create_project("Rig A", "HMF"), "no-such-folder")
+    project = _project(repo, "no-such-folder")
 
     class Exploding(FakeDrive):
         def list_children(self, folder_id):

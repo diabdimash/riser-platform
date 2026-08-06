@@ -233,3 +233,76 @@ def test_riser_guard_flag_survives_storage():
     back = extraction_from_dict(extraction_to_dict(ex))
 
     assert getattr(back.findings[0], "_is_riser_guard", False) is True
+
+
+# ---------------------------------------------------------------------------
+# Filing generated sheets into Drive
+# ---------------------------------------------------------------------------
+
+def test_generated_sheets_are_filed_into_the_project_folder(repo):
+    """The bytes must land somewhere durable, since they cannot be rebuilt.
+
+    Regenerating produces different bytes (ADR-0011), so a hash is only
+    evidence while the file it describes still exists.
+    """
+    from app.drive import FakeDrive
+    from app.service import SHEETS_SUBFOLDER
+
+    drive = FakeDrive()
+    root = drive.add_folder("Rig A")
+    project = repo.create_project("Rig A", "HMF", drive_folder_id=root)
+
+    fake = FakeVisionExtractor([_canned("BOX")])
+    extract_photo(repo, fake, project.id, SHORT, _img())
+
+    result = generate_sheets(repo, project.id, SHORT, drive=drive)
+
+    sheet = result.written[0]
+    assert sheet.drive_file_id is not None
+    # The bytes in Drive are the bytes that were hashed.
+    assert drive.download(sheet.drive_file_id) == sheet.content
+
+    # Filed into a subfolder of the project's own folder, so access is
+    # inherited rather than granted separately.
+    output = repo.get_project(project.id).output_drive_folder_id
+    assert output is not None
+    assert drive.files[output].name == SHEETS_SUBFOLDER
+    assert root in drive.files[output].parents
+
+
+def test_regenerating_replaces_the_file_rather_than_adding_another(repo):
+    """One spreadsheet per type per joint — not one per run."""
+    from app.drive import FakeDrive
+
+    drive = FakeDrive()
+    root = drive.add_folder("Rig A")
+    project = repo.create_project("Rig A", "HMF", drive_folder_id=root)
+
+    fake = FakeVisionExtractor([_canned("BOX")])
+    extract_photo(repo, fake, project.id, SHORT, _img())
+
+    first = generate_sheets(repo, project.id, SHORT, drive=drive)
+    second = generate_sheets(repo, project.id, SHORT, drive=drive)
+
+    # Same Drive file, updated in place — so anything already pointing at it
+    # keeps working.
+    assert first.written[0].drive_file_id == second.written[0].drive_file_id
+
+    output = repo.get_project(project.id).output_drive_folder_id
+    assert len(drive.list_children(output)) == 1
+
+    # The output folder is resolved once and remembered, not looked up by
+    # name each time — a rename would otherwise split output across two.
+    assert len([f for f in drive.files.values()
+                if f.is_folder and f.name == "spreadsheets"]) == 1
+
+
+def test_generation_without_drive_still_returns_the_bytes(repo, project):
+    """Phase 1 behaviour survives: no Drive configured is not an error."""
+    fake = FakeVisionExtractor([_canned("BOX")])
+    extract_photo(repo, fake, project.id, SHORT, _img())
+
+    result = generate_sheets(repo, project.id, SHORT)
+
+    assert result.written[0].drive_file_id is None
+    assert result.written[0].content[:2] == b"PK"

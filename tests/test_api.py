@@ -13,7 +13,8 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.api import app, get_extractor, get_repository
+from app.api import app, get_drive, get_extractor, get_repository
+from app.drive import FakeDrive
 from app.repository import InMemoryRepository
 from fakes import FakeVisionExtractor
 
@@ -42,9 +43,16 @@ def _canned(photo_type, component="K", condition=3):
 
 
 @pytest.fixture
-def repo():
+def drive():
+    return FakeDrive()
+
+
+@pytest.fixture
+def repo(drive):
+    """A project whose Drive folder exists, so generated sheets are filed."""
     r = InMemoryRepository()
-    r.create_project("Rig A", "HMF")
+    root = drive.add_folder("Rig A")
+    r.create_project("Rig A", "HMF", drive_folder_id=root)
     return r
 
 
@@ -74,7 +82,7 @@ class _QueuedExtractor:
 
 
 @pytest.fixture
-def client(repo):
+def client(repo, drive):
     """A client wired to the in-memory repository and a queue of canned replies.
 
     ``client.queue`` is a list the test appends to before each upload; each
@@ -84,6 +92,7 @@ def client(repo):
 
     app.dependency_overrides[get_repository] = lambda: repo
     app.dependency_overrides[get_extractor] = lambda: _QueuedExtractor(responses)
+    app.dependency_overrides[get_drive] = lambda: drive
     c = TestClient(app)
     c.queue = responses          # type: ignore[attr-defined]
     yield c
@@ -183,3 +192,78 @@ def test_the_hash_in_the_header_matches_the_bytes_delivered(client, project):
         delivered = z.read(f"BOX_{SHORT}.xlsx")
 
     assert hashlib.sha256(delivered).hexdigest() == hashes["BOX"]
+
+
+# ---------------------------------------------------------------------------
+# Reconcile, and the whole loop through HTTP
+# ---------------------------------------------------------------------------
+
+def test_reconcile_reports_what_it_found_and_what_is_outstanding(client, project, drive):
+    root = next(f.id for f in drive.files.values() if f.name == "Rig A")
+    j17 = drive.add_folder("J17", root)
+    drive.add_file("box.jpg", j17)
+    drive.add_file("pin.jpg", j17)
+
+    r = client.post(f"/projects/{project.id}/reconcile")
+
+    assert r.status_code == 200
+    body = r.json()
+    assert body["full_sync"] is True
+    assert body["joints_discovered"] == 1
+    assert body["photos_discovered"] == 2
+    assert body["pending_extraction"] == 2
+
+
+def test_a_second_reconcile_costs_nothing_and_finds_nothing(client, project, drive):
+    root = next(f.id for f in drive.files.values() if f.name == "Rig A")
+    j17 = drive.add_folder("J17", root)
+    drive.add_file("box.jpg", j17)
+
+    client.post(f"/projects/{project.id}/reconcile")
+    body = client.post(f"/projects/{project.id}/reconcile").json()
+
+    assert body["full_sync"] is False
+    assert body["photos_discovered"] == 0
+    # Still outstanding — nothing has extracted it yet, and the queue knows
+    # that from state rather than from this run's events.
+    assert body["pending_extraction"] == 1
+
+
+def test_an_unshared_folder_is_reported_as_a_bad_gateway(client, project, drive):
+    """A folder never shared with the service account must not look like a
+    project that simply has no joints."""
+    def boom(_folder_id):
+        raise PermissionError("service account cannot see this folder")
+    drive.list_children = boom
+
+    r = client.post(f"/projects/{project.id}/reconcile")
+
+    assert r.status_code == 502
+    assert "cannot see" in str(r.json()["detail"])
+
+
+def test_the_whole_loop_through_http(client, project, drive):
+    """Upload, generate, and find the spreadsheets filed in Drive.
+
+    The bytes delivered in the response and the bytes in Drive must be the
+    same ones the hash describes — regenerating would produce different bytes
+    (ADR-0011), so this is the only moment they can be tied together.
+    """
+    import hashlib
+
+    _upload(client, project, "BOX")
+    _upload(client, project, "PIN", component="C", condition=2)
+
+    r = client.post(f"/projects/{project.id}/joints/{SHORT}/sheets")
+    assert r.status_code == 200
+
+    filed = dict(p.split("=") for p in r.headers["x-sheet-drive-ids"].split(","))
+    hashes = dict(p.split("=") for p in r.headers["x-sheet-hashes"].split(","))
+    assert set(filed) == {"BOX", "PIN"}
+
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        for sheet_type, drive_id in filed.items():
+            delivered = z.read(f"{sheet_type}_{SHORT}.xlsx")
+            in_drive = drive.download(drive_id)
+            assert delivered == in_drive
+            assert hashlib.sha256(in_drive).hexdigest() == hashes[sheet_type]

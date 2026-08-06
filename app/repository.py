@@ -34,6 +34,13 @@ class Project:
     riser_model: str
     autonomy: str = "assisted"
 
+    # Where the project's joint folders live, and where generated
+    # spreadsheets are filed. The second is resolved on first use — a
+    # subfolder of the first, so access is inherited rather than granted
+    # separately (see the schema).
+    drive_folder_id: Optional[str] = None
+    output_drive_folder_id: Optional[str] = None
+
 
 @dataclass(frozen=True)
 class Joint:
@@ -80,6 +87,7 @@ class SheetRecord:
     content_hash: str
     built_from: list = field(default_factory=list)
     generated_by: str = "system"
+    drive_file_id: Optional[str] = None
 
 
 class Repository(Protocol):
@@ -150,6 +158,14 @@ class Repository(Protocol):
     ) -> None:
         ...
 
+    def set_project_output_folder(self, project_id: str, folder_id: str) -> None:
+        """Remember the output subfolder once it has been resolved.
+
+        Stored rather than looked up each time so a rename cannot split
+        output across two folders, and so the id survives the name.
+        """
+        ...
+
     def pending_extraction(self, project_id: str) -> list:
         """Photo ids in this project with no findings on record.
 
@@ -183,7 +199,15 @@ class Repository(Protocol):
         built_from: list,
         generated_by: str = "system",
         generator_id: Optional[str] = None,
+        drive_file_id: Optional[str] = None,
     ) -> SheetRecord:
+        """Record a spreadsheet that was produced.
+
+        ``drive_file_id`` is where it was filed, and is written only after the
+        upload succeeds — a row claiming a file that does not exist is worse
+        than a file nothing points at, because the audit trail repeats the
+        claim (ADR-0011).
+        """
         ...
 
     def add_audit(
@@ -231,8 +255,12 @@ class InMemoryRepository:
 
     # -- test setup ---------------------------------------------------------
 
-    def create_project(self, name: str, riser_model: str, autonomy: str = "assisted") -> Project:
-        p = Project(self._id("proj"), name, riser_model, autonomy)
+    def create_project(self, name: str, riser_model: str,
+                       autonomy: str = "assisted",
+                       drive_folder_id=None,
+                       output_drive_folder_id=None) -> Project:
+        p = Project(self._id("proj"), name, riser_model, autonomy,
+                    drive_folder_id, output_drive_folder_id)
         self.projects[p.id] = p
         return p
 
@@ -331,6 +359,10 @@ class InMemoryRepository:
         if removed:
             self.removed_photos.add(photo_id)
 
+    def set_project_output_folder(self, project_id, folder_id):
+        p = self.projects[project_id]
+        self.projects[project_id] = replace(p, output_drive_folder_id=folder_id)
+
     def set_project_sync(self, project_id, drive_change_token, error=None):
         self.sync[project_id] = {
             "drive_change_token": drive_change_token,
@@ -349,9 +381,11 @@ class InMemoryRepository:
         ]
 
     def add_sheet(self, joint_id, sheet_type, content_hash, built_from,
-                  generated_by="system", generator_id=None):
+                  generated_by="system", generator_id=None,
+                  drive_file_id=None):
         s = SheetRecord(self._id("sheet"), joint_id, sheet_type,
-                        content_hash, list(built_from), generated_by)
+                        content_hash, list(built_from), generated_by,
+                        drive_file_id)
         self.sheets.append(s)
         return s
 

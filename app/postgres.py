@@ -50,13 +50,14 @@ class PostgresRepository:
     def get_project(self, project_id: str) -> Optional[Project]:
         with self._pool.connection() as con:
             row = con.execute(
-                "select id, name, riser_model, autonomy "
+                "select id, name, riser_model, autonomy, "
+                "       drive_folder_id, output_drive_folder_id "
                 "from project where id = %s and archived_at is null",
                 (project_id,),
             ).fetchone()
         if row is None:
             return None
-        return Project(str(row[0]), row[1], row[2], row[3])
+        return Project(str(row[0]), row[1], row[2], row[3], row[4], row[5])
 
     def get_or_create_joint(self, project_id: str, short_number: str) -> Joint:
         # Upsert rather than select-then-insert: two photos of the same joint
@@ -247,21 +248,30 @@ class PostgresRepository:
 
     # -- output -------------------------------------------------------------
 
+    def set_project_output_folder(self, project_id, folder_id) -> None:
+        with self._pool.connection() as con:
+            con.execute(
+                "update project set output_drive_folder_id = %s where id = %s",
+                (folder_id, project_id),
+            )
+
     def add_sheet(self, joint_id, sheet_type, content_hash, built_from,
-                  generated_by="system", generator_id=None) -> SheetRecord:
+                  generated_by="system", generator_id=None,
+                  drive_file_id=None) -> SheetRecord:
         with self._pool.connection() as con:
             row = con.execute(
                 """
                 insert into sheet (joint_id, type, content_hash, built_from,
-                                   generated_by, generator_id)
-                values (%s, %s::sheet_type, %s, %s, %s::actor_type, %s)
+                                   generated_by, generator_id, drive_file_id)
+                values (%s, %s::sheet_type, %s, %s, %s::actor_type, %s, %s)
                 returning id
                 """,
                 (joint_id, sheet_type, content_hash, Jsonb(built_from),
-                 generated_by, generator_id),
+                 generated_by, generator_id, drive_file_id),
             ).fetchone()
         return SheetRecord(str(row[0]), str(joint_id), sheet_type,
-                           content_hash, list(built_from), generated_by)
+                           content_hash, list(built_from), generated_by,
+                           drive_file_id)
 
     def add_audit(self, event, actor, project_id=None, joint_id=None,
                   operator_id=None, detail=None) -> None:
