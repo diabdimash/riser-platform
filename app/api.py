@@ -366,3 +366,22 @@ def save_findings(
         "source": revised.source,
         "edited_by": revised.operator_id,
     }
+
+
+@app.get("/projects/{project_id}/joints/{short_number}/history")
+def joint_history(
+    project_id: str,
+    short_number: str,
+    repo: Repository = Depends(get_repository),
+    operator: Operator = Depends(current_operator),
+):
+    """How this joint's inspection record came to look the way it does.
+
+    A read, not a reconstruction: findings are versioned rather than
+    overwritten, so this reports what happened instead of inferring it
+    (ADR-0008).
+    """
+    try:
+        return service.joint_history(repo, project_id, short_number, operator.id)
+    except (service.NotAMember, service.ProjectNotFound) as e:
+        raise _guard(e)

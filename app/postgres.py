@@ -20,6 +20,8 @@ first time it runs.
 from __future__ import annotations
 
 import os
+import threading
+from contextlib import contextmanager
 from typing import Optional
 
 from psycopg.types.json import Jsonb
@@ -34,21 +36,71 @@ from .repository import (
 )
 
 
+_POOL = None
+_POOL_LOCK = threading.Lock()
+
+
+def _shared_pool() -> ConnectionPool:
+    """One pool for the process.
+
+    Built once and reused. A pool per request defeats the point of pooling —
+    it opens a fresh connection every time and never gets to hand one back —
+    and under load it exhausts the database's connection limit rather than
+    queueing against its own.
+    """
+    global _POOL
+    if _POOL is None:
+        with _POOL_LOCK:
+            if _POOL is None:
+                dsn = os.environ.get("DATABASE_URL")
+                if not dsn:
+                    raise RuntimeError("DATABASE_URL is not set.")
+                _POOL = ConnectionPool(dsn, min_size=1, max_size=10, open=True)
+    return _POOL
+
+
 class PostgresRepository:
     def __init__(self, pool: ConnectionPool):
         self._pool = pool
+        # The connection a transaction is running on, if one is. Per instance,
+        # and an instance belongs to one request, so this needs no locking.
+        self._tx = None
 
     @classmethod
     def from_env(cls) -> "PostgresRepository":
-        dsn = os.environ.get("DATABASE_URL")
-        if not dsn:
-            raise RuntimeError("DATABASE_URL is not set.")
-        return cls(ConnectionPool(dsn, min_size=1, max_size=10, open=True))
+        return cls(_shared_pool())
+
+    @contextmanager
+    def transaction(self):
+        """Run the block on one connection, inside one Postgres transaction.
+
+        psycopg commits when the block leaves cleanly and rolls back if it
+        raises, so a state change and its audit entry either both land or
+        neither does — which is what makes the trail trustworthy (ADR-0008).
+        """
+        if self._tx is not None:
+            yield                       # nested — join the one in progress
+            return
+        with self._pool.connection() as con:
+            self._tx = con
+            try:
+                yield
+            finally:
+                self._tx = None
+
+    @contextmanager
+    def _conn(self):
+        """The connection to use: the transaction's, or a fresh one."""
+        if self._tx is not None:
+            yield self._tx
+        else:
+            with self._pool.connection() as con:
+                yield con
 
     # -- projects and joints ------------------------------------------------
 
     def get_project(self, project_id: str) -> Optional[Project]:
-        with self._pool.connection() as con:
+        with self._conn() as con:
             row = con.execute(
                 "select id, name, riser_model, autonomy, "
                 "       drive_folder_id, output_drive_folder_id "
@@ -64,7 +116,7 @@ class PostgresRepository:
         # arriving together would otherwise race, and the unique constraint
         # would turn that into an error instead of the obvious outcome.
         # do update (not do nothing) so the row is returned either way.
-        with self._pool.connection() as con:
+        with self._conn() as con:
             row = con.execute(
                 """
                 insert into joint (project_id, short_number)
@@ -78,7 +130,7 @@ class PostgresRepository:
         return Joint(str(row[0]), str(row[1]), row[2], row[3])
 
     def is_member(self, project_id: str, operator_id: str) -> bool:
-        with self._pool.connection() as con:
+        with self._conn() as con:
             row = con.execute(
                 "select 1 from project_member "
                 "where project_id = %s and operator_id = %s",
@@ -87,7 +139,7 @@ class PostgresRepository:
         return row is not None
 
     def add_member(self, project_id: str, operator_id: str) -> None:
-        with self._pool.connection() as con:
+        with self._conn() as con:
             con.execute(
                 "insert into project_member (project_id, operator_id) "
                 "values (%s, %s) on conflict do nothing",
@@ -95,7 +147,7 @@ class PostgresRepository:
             )
 
     def list_joints(self, project_id: str) -> list:
-        with self._pool.connection() as con:
+        with self._conn() as con:
             rows = con.execute(
                 "select id, project_id, short_number, serial_number "
                 "from joint where project_id = %s order by short_number",
@@ -106,7 +158,7 @@ class PostgresRepository:
     # -- claims -------------------------------------------------------------
 
     def get_claim(self, joint_id: str):
-        with self._pool.connection() as con:
+        with self._conn() as con:
             row = con.execute(
                 "select joint_id, operator_id, claimed_at, expires_at "
                 "from claim where joint_id = %s and expires_at > now()",
@@ -121,7 +173,7 @@ class PostgresRepository:
         # One statement so two operators claiming at once cannot both win. The
         # WHERE on the conflict branch is what makes it safe: an existing claim
         # is only overwritten if it has expired or is already this operator's.
-        with self._pool.connection() as con:
+        with self._conn() as con:
             row = con.execute(
                 """
                 insert into claim (joint_id, operator_id, expires_at)
@@ -145,7 +197,7 @@ class PostgresRepository:
         return self.get_claim(joint_id)
 
     def release_claim(self, joint_id: str, operator_id: str) -> bool:
-        with self._pool.connection() as con:
+        with self._conn() as con:
             row = con.execute(
                 "delete from claim where joint_id = %s and operator_id = %s "
                 "returning joint_id",
@@ -156,7 +208,7 @@ class PostgresRepository:
     # -- photos and findings ------------------------------------------------
 
     def add_photo(self, joint_id, filename=None, drive_file_id=None) -> Photo:
-        with self._pool.connection() as con:
+        with self._conn() as con:
             if drive_file_id is not None:
                 row = con.execute(
                     """
@@ -196,7 +248,7 @@ class PostgresRepository:
             "warning_count": len((findings or {}).get("warnings") or []),
         }
 
-        with self._pool.connection() as con:
+        with self._conn() as con:
             # version is omitted: the trigger assigns it. A collision under
             # concurrency raises a unique violation, which the caller should
             # retry rather than assume away.
@@ -234,7 +286,7 @@ class PostgresRepository:
         # Ordering by created_at rather than version means an operator's edit
         # wins over the model's original for the same photo, which is the
         # point, and the newest photo wins when a joint has two of a type.
-        with self._pool.connection() as con:
+        with self._conn() as con:
             rows = con.execute(
                 """
                 select distinct on (p.type)
@@ -264,7 +316,7 @@ class PostgresRepository:
     # -- reconcile ----------------------------------------------------------
 
     def get_photo_by_drive_id(self, drive_file_id) -> Optional[Photo]:
-        with self._pool.connection() as con:
+        with self._conn() as con:
             row = con.execute(
                 "select id, joint_id, filename, drive_file_id, type::text "
                 "from photo where drive_file_id = %s",
@@ -276,7 +328,7 @@ class PostgresRepository:
 
     def set_photo_drive_state(self, photo_id, drive_version=None,
                               filename=None, removed=False) -> None:
-        with self._pool.connection() as con:
+        with self._conn() as con:
             con.execute(
                 """
                 update photo set
@@ -290,7 +342,7 @@ class PostgresRepository:
 
     def set_project_sync(self, project_id, drive_change_token,
                          error=None) -> None:
-        with self._pool.connection() as con:
+        with self._conn() as con:
             con.execute(
                 """
                 update project set
@@ -305,7 +357,7 @@ class PostgresRepository:
     def pending_extraction(self, project_id) -> list:
         # State, not events: a photo is here because it has no findings, so a
         # crashed pass or a failed extraction cannot lose it.
-        with self._pool.connection() as con:
+        with self._conn() as con:
             rows = con.execute(
                 """
                 select p.id
@@ -325,7 +377,7 @@ class PostgresRepository:
     # -- output -------------------------------------------------------------
 
     def set_project_output_folder(self, project_id, folder_id) -> None:
-        with self._pool.connection() as con:
+        with self._conn() as con:
             con.execute(
                 "update project set output_drive_folder_id = %s where id = %s",
                 (folder_id, project_id),
@@ -334,7 +386,7 @@ class PostgresRepository:
     def add_sheet(self, joint_id, sheet_type, content_hash, built_from,
                   generated_by="system", generator_id=None,
                   drive_file_id=None) -> SheetRecord:
-        with self._pool.connection() as con:
+        with self._conn() as con:
             row = con.execute(
                 """
                 insert into sheet (joint_id, type, content_hash, built_from,
@@ -349,9 +401,55 @@ class PostgresRepository:
                            content_hash, list(built_from), generated_by,
                            drive_file_id)
 
+    def extraction_history(self, joint_id: str) -> list:
+        with self._conn() as con:
+            rows = con.execute(
+                """
+                select e.id, e.photo_id, e.version, e.source, e.findings,
+                       p.type::text, e.raw_response, e.operator_id,
+                       e.vision_model, e.created_at
+                from extraction e
+                join photo p on p.id = e.photo_id
+                where p.joint_id = %s
+                order by p.first_seen_at, e.version
+                """,
+                (joint_id,),
+            ).fetchall()
+        return [
+            ExtractionRecord(
+                id=str(r[0]), photo_id=str(r[1]), version=r[2], source=r[3],
+                findings=r[4], photo_type=r[5], raw_response=r[6],
+                operator_id=str(r[7]) if r[7] else None,
+                vision_model=r[8], created_at=r[9],
+            )
+            for r in rows
+        ]
+
+    def sheets_for(self, joint_id: str) -> list:
+        with self._conn() as con:
+            rows = con.execute(
+                "select id, joint_id, type::text, content_hash, built_from, "
+                "       generated_by::text, drive_file_id "
+                "from sheet where joint_id = %s order by generated_at",
+                (joint_id,),
+            ).fetchall()
+        return [SheetRecord(str(r[0]), str(r[1]), r[2], r[3], r[4] or [],
+                            r[5], r[6]) for r in rows]
+
+    def audit_for(self, joint_id: str) -> list:
+        with self._conn() as con:
+            rows = con.execute(
+                "select event, actor::text, operator_id, detail, occurred_at "
+                "from audit_entry where joint_id = %s order by occurred_at",
+                (joint_id,),
+            ).fetchall()
+        return [{"event": r[0], "actor": r[1],
+                 "operator_id": str(r[2]) if r[2] else None,
+                 "detail": r[3], "occurred_at": r[4]} for r in rows]
+
     def add_audit(self, event, actor, project_id=None, joint_id=None,
                   operator_id=None, detail=None) -> None:
-        with self._pool.connection() as con:
+        with self._conn() as con:
             con.execute(
                 """
                 insert into audit_entry (project_id, joint_id, event, actor,

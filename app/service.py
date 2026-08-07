@@ -99,32 +99,36 @@ def extract_photo(
     joint = repo.get_or_create_joint(project_id, short_number)
     photo = repo.add_photo(joint.id, filename=filename, drive_file_id=drive_file_id)
 
+    # Outside the transaction on purpose: this is a slow network call, and
+    # holding a database transaction open across it would pin a connection for
+    # the length of a vision request.
     extraction = extract_from_image(
         image, api_key, project.riser_model, extractor=extractor
     )
 
-    record = repo.add_extraction(
-        photo_id=photo.id,
-        source="vision_model",
-        findings=extraction_to_dict(extraction),
-        photo_type=(extraction.photo_type or "").upper() or None,
-        raw_response=extraction.raw_json,
-        vision_model=getattr(extractor, "model_id", None),
-    )
+    with repo.transaction():
+        record = repo.add_extraction(
+            photo_id=photo.id,
+            source="vision_model",
+            findings=extraction_to_dict(extraction),
+            photo_type=(extraction.photo_type or "").upper() or None,
+            raw_response=extraction.raw_json,
+            vision_model=getattr(extractor, "model_id", None),
+        )
 
-    repo.add_audit(
-        event="photo.extracted",
-        actor="system",
-        project_id=project_id,
-        joint_id=joint.id,
-        detail={
-            "photo_id": photo.id,
-            "filename": filename,
-            "photo_type": record.photo_type,
-            "finding_count": len(extraction.findings or []),
-            "warnings": len(extraction.warnings or []),
-        },
-    )
+        repo.add_audit(
+            event="photo.extracted",
+            actor="system",
+            project_id=project_id,
+            joint_id=joint.id,
+            detail={
+                "photo_id": photo.id,
+                "filename": filename,
+                "photo_type": record.photo_type,
+                "finding_count": len(extraction.findings or []),
+                "warnings": len(extraction.warnings or []),
+            },
+        )
     return record
 
 
@@ -202,52 +206,58 @@ def generate_sheets(
         if drive is not None and project.drive_folder_id:
             folder_id = _output_folder(repo, drive, project)
 
-        produced = []
+        # Two passes on purpose. Uploads are network calls and must not
+        # happen inside a transaction — one slow upload would hold a database
+        # connection for its whole duration. So every sheet is filed first,
+        # then every row and the audit entry are written together.
+        #
+        # Filing before recording keeps the failure honest: an upload that
+        # succeeds without its row leaves a file nothing points at, which is
+        # visible and fixable. A row without its file is a lie the audit trail
+        # then repeats.
+        uploaded = []
         for written in result.written:
             content = written.path.read_bytes()
-            digest = _hash(content)
-
-            # Filed before the row is written, so a sheet recorded as existing
-            # always does. The reverse order would leave the database claiming
-            # an upload that never happened, which is worse than a file in
-            # Drive nothing points at — the second is visible and fixable, the
-            # first is a lie the audit trail repeats.
             drive_file_id = None
             if folder_id is not None:
                 drive_file_id = drive.upload(
                     folder_id, written.filename, content, XLSX_MIME
                 )
+            uploaded.append((written, content, _hash(content), drive_file_id))
 
-            repo.add_sheet(
+        produced = []
+        with repo.transaction():
+            for written, content, digest, drive_file_id in uploaded:
+                repo.add_sheet(
+                    joint_id=joint.id,
+                    sheet_type=written.sheet_type,
+                    content_hash=digest,
+                    built_from=built_from,
+                    generated_by="operator" if operator_id else "system",
+                    generator_id=operator_id,
+                    drive_file_id=drive_file_id,
+                )
+                produced.append(GeneratedSheet(
+                    sheet_type=written.sheet_type,
+                    filename=written.filename,
+                    content=content,
+                    content_hash=digest,
+                    cell_count=written.cell_count,
+                    drive_file_id=drive_file_id,
+                ))
+
+            repo.add_audit(
+                event="sheets.generated",
+                actor="operator" if operator_id else "system",
+                project_id=project_id,
                 joint_id=joint.id,
-                sheet_type=written.sheet_type,
-                content_hash=digest,
-                built_from=built_from,
-                generated_by="operator" if operator_id else "system",
-                generator_id=operator_id,
-                drive_file_id=drive_file_id,
+                operator_id=operator_id,
+                detail={
+                    "written": [x.sheet_type for x in produced],
+                    "errors": result.errors,
+                    "built_from": built_from,
+                },
             )
-            produced.append(GeneratedSheet(
-                sheet_type=written.sheet_type,
-                filename=written.filename,
-                content=content,
-                content_hash=digest,
-                cell_count=written.cell_count,
-                drive_file_id=drive_file_id,
-            ))
-
-    repo.add_audit(
-        event="sheets.generated",
-        actor="operator" if operator_id else "system",
-        project_id=project_id,
-        joint_id=joint.id,
-        operator_id=operator_id,
-        detail={
-            "written": [s.sheet_type for s in produced],
-            "errors": result.errors,
-            "built_from": built_from,
-        },
-    )
 
     return GenerationResult(written=produced, errors=result.errors)
 
@@ -296,26 +306,27 @@ def save_findings(
     if current is None:
         raise ValueError(f"No {photo_type} findings on record for {short_number}.")
 
-    revised = repo.add_extraction(
-        photo_id=current.photo_id,
-        source="operator",
-        findings=findings,
-        photo_type=photo_type,
-        operator_id=operator_id,
-    )
+    with repo.transaction():
+        revised = repo.add_extraction(
+            photo_id=current.photo_id,
+            source="operator",
+            findings=findings,
+            photo_type=photo_type,
+            operator_id=operator_id,
+        )
 
-    repo.add_audit(
-        event="findings.edited",
-        actor="operator",
-        project_id=project_id,
-        joint_id=joint.id,
-        operator_id=operator_id,
-        detail={
-            "photo_type": photo_type,
-            "from_version": current.version,
-            "to_version": revised.version,
-        },
-    )
+        repo.add_audit(
+            event="findings.edited",
+            actor="operator",
+            project_id=project_id,
+            joint_id=joint.id,
+            operator_id=operator_id,
+            detail={
+                "photo_type": photo_type,
+                "from_version": current.version,
+                "to_version": revised.version,
+            },
+        )
     return revised
 
 
@@ -330,13 +341,13 @@ def claim_joint(repo: Repository, project_id: str, short_number: str,
     """
     require_member(repo, project_id, operator_id)
     joint = repo.get_or_create_joint(project_id, short_number)
-    claim = repo.set_claim(joint.id, operator_id)
-
-    granted = claim["operator_id"] == operator_id
-    if granted:
-        repo.add_audit(event="joint.claimed", actor="operator",
-                       project_id=project_id, joint_id=joint.id,
-                       operator_id=operator_id, detail={})
+    with repo.transaction():
+        claim = repo.set_claim(joint.id, operator_id)
+        granted = claim["operator_id"] == operator_id
+        if granted:
+            repo.add_audit(event="joint.claimed", actor="operator",
+                           project_id=project_id, joint_id=joint.id,
+                           operator_id=operator_id, detail={})
     return {"granted": granted, "claim": claim}
 
 
@@ -344,11 +355,12 @@ def release_joint(repo: Repository, project_id: str, short_number: str,
                   operator_id: str) -> bool:
     require_member(repo, project_id, operator_id)
     joint = repo.get_or_create_joint(project_id, short_number)
-    released = repo.release_claim(joint.id, operator_id)
-    if released:
-        repo.add_audit(event="joint.released", actor="operator",
-                       project_id=project_id, joint_id=joint.id,
-                       operator_id=operator_id, detail={})
+    with repo.transaction():
+        released = repo.release_claim(joint.id, operator_id)
+        if released:
+            repo.add_audit(event="joint.released", actor="operator",
+                           project_id=project_id, joint_id=joint.id,
+                           operator_id=operator_id, detail={})
     return released
 
 
@@ -384,3 +396,60 @@ def review_queue(repo: Repository, project_id: str, operator_id: str) -> list:
             "claimed_by": claim["operator_id"] if claim else None,
         })
     return rows
+
+
+def joint_history(repo: Repository, project_id: str, short_number: str,
+                  operator_id: str) -> dict:
+    """Everything on record about how a joint's inspection came to look as it does.
+
+    This is what ADR-0008's three requirements amount to in practice, and it
+    is a read rather than a reconstruction — nothing here is inferred, because
+    nothing here was ever overwritten:
+
+      * what the vision model first reported, verbatim
+      * every change since, and which operator made it
+      * which spreadsheets were produced, and the hash of each
+
+    The hashes are the load-bearing part. A sheet cannot be regenerated to
+    prove what it contained (ADR-0011), so the hash recorded at the time is
+    the only evidence — and a file in Drive that no longer matches its hash
+    has been edited since.
+    """
+    require_member(repo, project_id, operator_id)
+    joint = repo.get_or_create_joint(project_id, short_number)
+
+    versions = []
+    for rec in repo.extraction_history(joint.id):
+        versions.append({
+            "photo_id": rec.photo_id,
+            "photo_type": rec.photo_type,
+            "version": rec.version,
+            "source": rec.source,
+            "operator_id": rec.operator_id,
+            "vision_model": rec.vision_model,
+            "finding_count": len(rec.findings.get("findings") or []),
+            "recorded_at": rec.created_at.isoformat() if rec.created_at else None,
+            # Only the model's own rows carry it; an operator edit is a
+            # revision of an interpretation, not a fresh reading.
+            "has_raw_response": bool(rec.raw_response),
+        })
+
+    return {
+        "short_number": joint.short_number,
+        "serial_number": joint.serial_number,
+        "findings_versions": versions,
+        "sheets": [
+            {"type": s.type, "content_hash": s.content_hash,
+             "drive_file_id": s.drive_file_id, "generated_by": s.generated_by,
+             "built_from": s.built_from}
+            for s in repo.sheets_for(joint.id)
+        ],
+        "events": [
+            {"event": e["event"], "actor": e["actor"],
+             "operator_id": e.get("operator_id"),
+             "occurred_at": e["occurred_at"].isoformat()
+             if hasattr(e["occurred_at"], "isoformat") else e["occurred_at"],
+             "detail": e.get("detail") or {}}
+            for e in repo.audit_for(joint.id)
+        ],
+    }

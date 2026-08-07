@@ -18,6 +18,7 @@ schema's business.
 from __future__ import annotations
 
 import copy
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Protocol
@@ -92,6 +93,21 @@ class SheetRecord:
 
 class Repository(Protocol):
     """Everything the service layer needs to persist or read back."""
+
+    def transaction(self):
+        """Group writes so they land together or not at all.
+
+        This exists for the audit trail. ADR-0008 makes it the one thing in
+        the database that cannot be rebuilt from Drive — so a change that
+        happens without its audit entry is unrecoverable, and a crash between
+        the two writes is enough to cause that. Inside a transaction the pair
+        either both commit or both roll back.
+
+        Re-entrant: a nested call joins the transaction already in progress
+        rather than starting a second one, so a service function can be called
+        from another without either having to know.
+        """
+        ...
 
     # -- projects and joints ------------------------------------------------
 
@@ -246,6 +262,23 @@ class Repository(Protocol):
         """
         ...
 
+    # -- reading the trail back ---------------------------------------------
+
+    def extraction_history(self, joint_id: str) -> list:
+        """Every version of every photo's findings, oldest first.
+
+        The answer to "what did the model originally say, and who changed it"
+        — not a summary of it. Nothing here is ever rewritten, so this is a
+        complete account rather than a best effort.
+        """
+        ...
+
+    def sheets_for(self, joint_id: str) -> list:
+        ...
+
+    def audit_for(self, joint_id: str) -> list:
+        ...
+
     def add_audit(
         self,
         event: str,
@@ -285,7 +318,39 @@ class InMemoryRepository:
         self.sync: dict = {}             # project_id -> change token + status
         self.members: set = set()        # (project_id, operator_id)
         self.claims: dict = {}           # joint_id -> claim
+        self._in_transaction = False
         self._n = 0
+
+    @contextmanager
+    def transaction(self):
+        """Snapshot everything, and restore it if the block raises.
+
+        Deep copies rather than references: the point is to behave the way
+        Postgres does, and a fake that says a rollback happened while leaving
+        the change in place would let a test pass against behaviour production
+        does not have. That has happened here before.
+        """
+        if self._in_transaction:
+            yield                       # nested — the outer one owns the undo
+            return
+
+        snapshot = {
+            name: copy.deepcopy(getattr(self, name))
+            for name in ("projects", "joints", "photos", "photo_versions",
+                         "removed_photos", "extractions", "sheets", "audit",
+                         "sync", "members", "claims")
+        }
+        counter = self._n
+        self._in_transaction = True
+        try:
+            yield
+        except Exception:
+            for name, value in snapshot.items():
+                setattr(self, name, value)
+            self._n = counter
+            raise
+        finally:
+            self._in_transaction = False
 
     def _id(self, prefix: str) -> str:
         self._n += 1
@@ -465,6 +530,18 @@ class InMemoryRepository:
                         drive_file_id)
         self.sheets.append(s)
         return s
+
+    def extraction_history(self, joint_id):
+        photo_ids = {p.id for p in self.photos.values() if p.joint_id == joint_id}
+        rows = [e for e in self.extractions if e.photo_id in photo_ids]
+        return [self._detach(e) for e in
+                sorted(rows, key=lambda e: (e.photo_id, e.version))]
+
+    def sheets_for(self, joint_id):
+        return [s for s in self.sheets if s.joint_id == joint_id]
+
+    def audit_for(self, joint_id):
+        return [e for e in self.audit if e.get("joint_id") == joint_id]
 
     def add_audit(self, event, actor, project_id=None, joint_id=None,
                   operator_id=None, detail=None):
