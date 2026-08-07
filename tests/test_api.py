@@ -13,12 +13,15 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.api import app, get_drive, get_extractor, get_repository
+from app.api import (app, get_authenticator, get_drive, get_extractor,
+                     get_repository)
+from app.auth import FakeAuthenticator
 from app.drive import FakeDrive
 from app.repository import InMemoryRepository
 from fakes import FakeVisionExtractor
 
 SHORT = "J17"
+OPERATOR = "op-test"
 
 
 def _png_bytes():
@@ -52,7 +55,8 @@ def repo(drive):
     """A project whose Drive folder exists, so generated sheets are filed."""
     r = InMemoryRepository()
     root = drive.add_folder("Rig A")
-    r.create_project("Rig A", "HMF", drive_folder_id=root)
+    p = r.create_project("Rig A", "HMF", drive_folder_id=root)
+    r.add_member(p.id, OPERATOR)
     return r
 
 
@@ -93,7 +97,10 @@ def client(repo, drive):
     app.dependency_overrides[get_repository] = lambda: repo
     app.dependency_overrides[get_extractor] = lambda: _QueuedExtractor(responses)
     app.dependency_overrides[get_drive] = lambda: drive
-    c = TestClient(app)
+    app.dependency_overrides[get_authenticator] = lambda: FakeAuthenticator()
+    # Every project-scoped route needs a signed-in operator, so the client
+    # carries one by default. Tests about *refusing* requests set their own.
+    c = TestClient(app, headers={"Authorization": f"Bearer {OPERATOR}"})
     c.queue = responses          # type: ignore[attr-defined]
     yield c
     app.dependency_overrides.clear()

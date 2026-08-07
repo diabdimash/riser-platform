@@ -250,3 +250,137 @@ def generate_sheets(
     )
 
     return GenerationResult(written=produced, errors=result.errors)
+
+
+# ---------------------------------------------------------------------------
+# Review — what an operator does between extraction and upload
+# ---------------------------------------------------------------------------
+
+class NotAMember(Exception):
+    """This operator has no business seeing this project."""
+
+
+def require_member(repo: Repository, project_id: str, operator_id: str) -> None:
+    """Guard every operator-facing path.
+
+    The backend connects as the service role, so row-level security does not
+    apply to it. This is the check that actually separates one customer's
+    inspection records from another's, and omitting it fails silently — the
+    request succeeds and returns data that should not have left the project
+    (see app/auth.py).
+    """
+    if repo.get_project(project_id) is None:
+        raise ProjectNotFound(project_id)
+    if not repo.is_member(project_id, operator_id):
+        raise NotAMember(f"{operator_id} is not a member of {project_id}")
+
+
+def save_findings(
+    repo: Repository,
+    project_id: str,
+    short_number: str,
+    photo_type: str,
+    findings: dict,
+    operator_id: str,
+) -> "object":
+    """Record an operator's corrections as a new version.
+
+    Never overwrites: the vision model's original and every prior edit stay
+    exactly as they were, and the newest version is simply what generation
+    reads (ADR-0008). Correcting an inspection record means adding to it.
+    """
+    require_member(repo, project_id, operator_id)
+
+    joint = repo.get_or_create_joint(project_id, short_number)
+    current = repo.latest_extractions(joint.id).get(photo_type)
+    if current is None:
+        raise ValueError(f"No {photo_type} findings on record for {short_number}.")
+
+    revised = repo.add_extraction(
+        photo_id=current.photo_id,
+        source="operator",
+        findings=findings,
+        photo_type=photo_type,
+        operator_id=operator_id,
+    )
+
+    repo.add_audit(
+        event="findings.edited",
+        actor="operator",
+        project_id=project_id,
+        joint_id=joint.id,
+        operator_id=operator_id,
+        detail={
+            "photo_type": photo_type,
+            "from_version": current.version,
+            "to_version": revised.version,
+        },
+    )
+    return revised
+
+
+def claim_joint(repo: Repository, project_id: str, short_number: str,
+                operator_id: str) -> dict:
+    """Say that this operator is working a joint.
+
+    Advisory. It stops two people doing the same work by accident; it does not
+    stop them doing it deliberately, because contended editing is out of scope
+    and refusing outright would imply a conflict-resolution story this system
+    does not have.
+    """
+    require_member(repo, project_id, operator_id)
+    joint = repo.get_or_create_joint(project_id, short_number)
+    claim = repo.set_claim(joint.id, operator_id)
+
+    granted = claim["operator_id"] == operator_id
+    if granted:
+        repo.add_audit(event="joint.claimed", actor="operator",
+                       project_id=project_id, joint_id=joint.id,
+                       operator_id=operator_id, detail={})
+    return {"granted": granted, "claim": claim}
+
+
+def release_joint(repo: Repository, project_id: str, short_number: str,
+                  operator_id: str) -> bool:
+    require_member(repo, project_id, operator_id)
+    joint = repo.get_or_create_joint(project_id, short_number)
+    released = repo.release_claim(joint.id, operator_id)
+    if released:
+        repo.add_audit(event="joint.released", actor="operator",
+                       project_id=project_id, joint_id=joint.id,
+                       operator_id=operator_id, detail={})
+    return released
+
+
+def review_queue(repo: Repository, project_id: str, operator_id: str) -> list:
+    """Every joint in the project with enough state to decide what to do next.
+
+    Deliberately derived on read rather than maintained as a status column: a
+    stored status is a second source of truth that drifts the moment anything
+    writes without updating it, and this system has several writers including
+    an unattended one.
+    """
+    require_member(repo, project_id, operator_id)
+
+    rows = []
+    for joint in repo.list_joints(project_id):
+        latest = repo.latest_extractions(joint.id)
+        claim = repo.get_claim(joint.id)
+        conditions = [
+            f.get("condition")
+            for rec in latest.values()
+            for f in (rec.findings.get("findings") or [])
+            if isinstance(f.get("condition"), int)
+        ]
+        rows.append({
+            "short_number": joint.short_number,
+            "serial_number": joint.serial_number,
+            "photo_types": sorted(latest),
+            "finding_count": sum(
+                len(r.findings.get("findings") or []) for r in latest.values()
+            ),
+            "max_condition": max(conditions) if conditions else None,
+            "edited": any(r.source == "operator" for r in latest.values()),
+            "claimed_by": claim["operator_id"] if claim else None,
+        })
+    return rows

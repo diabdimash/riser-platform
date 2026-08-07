@@ -77,6 +77,82 @@ class PostgresRepository:
             ).fetchone()
         return Joint(str(row[0]), str(row[1]), row[2], row[3])
 
+    def is_member(self, project_id: str, operator_id: str) -> bool:
+        with self._pool.connection() as con:
+            row = con.execute(
+                "select 1 from project_member "
+                "where project_id = %s and operator_id = %s",
+                (project_id, operator_id),
+            ).fetchone()
+        return row is not None
+
+    def add_member(self, project_id: str, operator_id: str) -> None:
+        with self._pool.connection() as con:
+            con.execute(
+                "insert into project_member (project_id, operator_id) "
+                "values (%s, %s) on conflict do nothing",
+                (project_id, operator_id),
+            )
+
+    def list_joints(self, project_id: str) -> list:
+        with self._pool.connection() as con:
+            rows = con.execute(
+                "select id, project_id, short_number, serial_number "
+                "from joint where project_id = %s order by short_number",
+                (project_id,),
+            ).fetchall()
+        return [Joint(str(r[0]), str(r[1]), r[2], r[3]) for r in rows]
+
+    # -- claims -------------------------------------------------------------
+
+    def get_claim(self, joint_id: str):
+        with self._pool.connection() as con:
+            row = con.execute(
+                "select joint_id, operator_id, claimed_at, expires_at "
+                "from claim where joint_id = %s and expires_at > now()",
+                (joint_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {"joint_id": str(row[0]), "operator_id": str(row[1]),
+                "claimed_at": row[2], "expires_at": row[3]}
+
+    def set_claim(self, joint_id: str, operator_id: str, hours: int = 8):
+        # One statement so two operators claiming at once cannot both win. The
+        # WHERE on the conflict branch is what makes it safe: an existing claim
+        # is only overwritten if it has expired or is already this operator's.
+        with self._pool.connection() as con:
+            row = con.execute(
+                """
+                insert into claim (joint_id, operator_id, expires_at)
+                values (%s, %s, now() + make_interval(hours => %s))
+                on conflict (joint_id) do update
+                    set operator_id = excluded.operator_id,
+                        claimed_at  = now(),
+                        expires_at  = excluded.expires_at
+                    where claim.expires_at <= now()
+                       or claim.operator_id = excluded.operator_id
+                returning joint_id, operator_id, claimed_at, expires_at
+                """,
+                (joint_id, operator_id, hours),
+            ).fetchone()
+
+        if row is not None:
+            return {"joint_id": str(row[0]), "operator_id": str(row[1]),
+                    "claimed_at": row[2], "expires_at": row[3]}
+        # No row means the conflict branch was skipped: somebody else holds a
+        # live claim. Return theirs, so the caller can say who.
+        return self.get_claim(joint_id)
+
+    def release_claim(self, joint_id: str, operator_id: str) -> bool:
+        with self._pool.connection() as con:
+            row = con.execute(
+                "delete from claim where joint_id = %s and operator_id = %s "
+                "returning joint_id",
+                (joint_id, operator_id),
+            ).fetchone()
+        return row is not None
+
     # -- photos and findings ------------------------------------------------
 
     def add_photo(self, joint_id, filename=None, drive_file_id=None) -> Photo:

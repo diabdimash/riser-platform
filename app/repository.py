@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Protocol
 
 
@@ -105,6 +105,42 @@ class Repository(Protocol):
         dictionary — in which case this finds the existing row and leaves its
         serial number alone.
         """
+        ...
+
+    def is_member(self, project_id: str, operator_id: str) -> bool:
+        """Whether this operator may see this project.
+
+        The backend connects as the service role and therefore bypasses
+        row-level security, so this is the only thing standing between one
+        customer's inspection records and another's. See app/auth.py.
+        """
+        ...
+
+    def add_member(self, project_id: str, operator_id: str) -> None:
+        ...
+
+    def list_joints(self, project_id: str) -> list:
+        """Every joint in the project, for the review queue."""
+        ...
+
+    # -- claims -------------------------------------------------------------
+
+    def get_claim(self, joint_id: str):
+        """The live claim on a joint, or None. Expired claims read as None."""
+        ...
+
+    def set_claim(self, joint_id: str, operator_id: str, hours: int = 8):
+        """Claim a joint for an operator, replacing any expired claim.
+
+        Returns the claim now in force — which may belong to somebody else, in
+        which case the caller did not get it. Advisory, not a lock: two people
+        working one joint is out of scope, and refusing outright would imply a
+        conflict story this system does not have.
+        """
+        ...
+
+    def release_claim(self, joint_id: str, operator_id: str) -> bool:
+        """Give up a claim. False if it was not this operator's to release."""
         ...
 
     # -- photos and findings ------------------------------------------------
@@ -247,6 +283,8 @@ class InMemoryRepository:
         self.sheets: list = []
         self.audit: list = []
         self.sync: dict = {}             # project_id -> change token + status
+        self.members: set = set()        # (project_id, operator_id)
+        self.claims: dict = {}           # joint_id -> claim
         self._n = 0
 
     def _id(self, prefix: str) -> str:
@@ -276,6 +314,45 @@ class InMemoryRepository:
         j = Joint(self._id("joint"), project_id, short_number)
         self.joints[j.id] = j
         return j
+
+    def is_member(self, project_id, operator_id):
+        return (project_id, operator_id) in self.members
+
+    def add_member(self, project_id, operator_id):
+        self.members.add((project_id, operator_id))
+
+    def list_joints(self, project_id):
+        return [j for j in self.joints.values() if j.project_id == project_id]
+
+    # -- claims -------------------------------------------------------------
+
+    def get_claim(self, joint_id):
+        claim = self.claims.get(joint_id)
+        if claim is None:
+            return None
+        if claim["expires_at"] <= datetime.now(timezone.utc):
+            return None            # expired claims are not claims
+        return claim
+
+    def set_claim(self, joint_id, operator_id, hours=8):
+        live = self.get_claim(joint_id)
+        if live is not None and live["operator_id"] != operator_id:
+            return live            # somebody else holds it
+        claim = {
+            "joint_id": joint_id,
+            "operator_id": operator_id,
+            "claimed_at": datetime.now(timezone.utc),
+            "expires_at": datetime.now(timezone.utc) + timedelta(hours=hours),
+        }
+        self.claims[joint_id] = claim
+        return claim
+
+    def release_claim(self, joint_id, operator_id):
+        live = self.get_claim(joint_id)
+        if live is None or live["operator_id"] != operator_id:
+            return False
+        self.claims.pop(joint_id, None)
+        return True
 
     def add_photo(self, joint_id, filename=None, drive_file_id=None):
         if drive_file_id is not None:
