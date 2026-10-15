@@ -377,7 +377,12 @@ def extract_from_image(
 
     # Check for missing expected components per photo type, using the
     # spec's expected_components map (per-model: e.g. FT-H Box omits LP).
-    photo_type = (data.get("photo_type") or "").upper()
+    # Through the same parser as everything else: the prompt warns the model
+    # may write "RH-BOX" or "RHBOX", and upper-casing alone silently skipped
+    # the RH expected-components check for those spellings.
+    from .notation import parse_photo_type
+    photo_type = parse_photo_type(
+        (data.get("photo_type") or "").replace("_", " ")) or ""
     expected = set(spec.expected_components.get(photo_type, frozenset()))
     if expected and findings:
         from .notation import resolve_component

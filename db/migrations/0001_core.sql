@@ -13,7 +13,13 @@
 -- ---------------------------------------------------------------------------
 
 -- The four angles a joint is photographed from.
-create type photo_type as enum ('BOX', 'PIN', 'RH_BOX', 'RH_PIN');
+--
+-- Spelled exactly as the domain core spells them, spaces included. An earlier
+-- draft used RH_BOX / RH_PIN, which Postgres would have rejected for every RH
+-- photo the vision model reported — and had they been stored, process_joint
+-- looks up "RH BOX" and would have silently produced no RH rows and no
+-- MAIN_TUBE sheet. One spelling, everywhere.
+create type photo_type as enum ('BOX', 'PIN', 'RH BOX', 'RH PIN');
 
 -- The three spreadsheets a joint can produce.
 create type sheet_type as enum ('BOX', 'PIN', 'MAIN_TUBE');
@@ -200,6 +206,14 @@ create table extraction (
     -- extraction because the configured model changes over time and a finding
     -- from two models ago should say so (ADR-0010).
     vision_model  text,
+
+    -- The photo's Drive content marker at the time it was read, for
+    -- vision_model rows. This is what makes a replaced photo owe a new
+    -- reading: the work queue is "photos with no reading of their current
+    -- content", and without this column it could only ask "photos with no
+    -- reading at all" -- so a photo replaced on Drive kept its old findings
+    -- forever. Null for operator rows and for photos uploaded directly.
+    drive_version text,
 
     created_at    timestamptz not null default now(),
 

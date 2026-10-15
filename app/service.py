@@ -22,10 +22,27 @@ from typing import Optional
 
 from lib.extraction import extract_from_image
 from lib.joint import process_joint
+from lib.notation import parse_photo_type
 from lib.riser_model import IncompleteRiserModel, UnknownRiserModel, get_riser_model
 
 from .repository import Repository
 from .serialization import extraction_from_dict, extraction_to_dict
+
+
+PHOTO_TYPES = frozenset({"BOX", "PIN", "RH BOX", "RH PIN"})
+
+
+def normalise_photo_type(raw) -> Optional[str]:
+    """The vision model's type marker, in the one spelling the system uses.
+
+    The prompt itself warns that "RH BOX" may come back as "RH-BOX", "RHBOX"
+    or with doubled spaces, so upper-casing is not enough. A bare "RH" names no
+    side and is treated as unknown rather than guessed at.
+    """
+    # Underscores too: "RH_BOX" is what a URL or a tidy-minded model writes,
+    # and the core parser only knows the spellings found on painted joints.
+    parsed = parse_photo_type((raw or "").replace("_", " "))
+    return parsed if parsed in PHOTO_TYPES else None
 
 
 class ProjectNotFound(Exception):
@@ -79,6 +96,7 @@ def extract_photo(
     filename: Optional[str] = None,
     drive_file_id: Optional[str] = None,
     api_key: str = "",
+    drive_version: Optional[str] = None,
 ):
     """Run the vision model on one photo and record what it said.
 
@@ -111,9 +129,10 @@ def extract_photo(
             photo_id=photo.id,
             source="vision_model",
             findings=extraction_to_dict(extraction),
-            photo_type=(extraction.photo_type or "").upper() or None,
+            photo_type=normalise_photo_type(extraction.photo_type),
             raw_response=extraction.raw_json,
             vision_model=getattr(extractor, "model_id", None),
+            drive_version=drive_version,
         )
 
         repo.add_audit(
@@ -300,6 +319,11 @@ def save_findings(
     reads (ADR-0008). Correcting an inspection record means adding to it.
     """
     require_member(repo, project_id, operator_id)
+
+    requested = photo_type
+    photo_type = normalise_photo_type(photo_type)
+    if photo_type is None:
+        raise ValueError(f"Unknown photo type {requested!r}.")
 
     joint = repo.get_or_create_joint(project_id, short_number)
     current = repo.latest_extractions(joint.id).get(photo_type)

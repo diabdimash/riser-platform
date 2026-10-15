@@ -1,0 +1,59 @@
+# Render blueprint: the web service and the unattended pass (ADR-0006).
+#
+# Both run the same code from the same repository, so they cannot drift. The
+# worker calls the service layer in process rather than over HTTP, which is why
+# it needs no operator credentials of its own.
+#
+# Secrets are declared with `sync: false`: Render asks for them when the
+# blueprint is first applied and never reads them from this file. Nothing
+# secret belongs here. The Google service-account key is uploaded as a Render
+# secret file named service-account.json, which Render mounts under
+# /etc/secrets/.
+
+envVarGroups:
+  - name: riser-platform
+    envVars:
+      - key: DATABASE_URL              # Supabase pooler connection string
+        sync: false
+      - key: SUPABASE_JWT_SECRET       # verifies operators' sign-in tokens
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: GOOGLE_SHARED_DRIVE_ID    # empty if projects live in My Drive
+        sync: false
+      - key: GOOGLE_SERVICE_ACCOUNT_FILE
+        value: /etc/secrets/service-account.json
+      - key: PYTHON_VERSION
+        value: "3.13.0"
+
+services:
+  - type: web
+    name: riser-platform-api
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: false                  # deploys are a decision, not a push
+    envVars:
+      - fromGroup: riser-platform
+
+  - type: cron
+    name: riser-platform-worker
+    runtime: python
+    plan: starter
+    # Hourly. A pass with nothing to do costs two Drive calls per project and
+    # no vision requests (ADR-0007), so running often is cheap; the cap below
+    # is what bounds a bad night, not the schedule.
+    schedule: "0 * * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m app.worker
+    autoDeploy: false
+    envVars:
+      - fromGroup: riser-platform
+      # Vision requests one project may spend in one pass. A folder of two
+      # thousand photos becomes many bounded passes rather than one unbounded
+      # one; the queue is re-read from the database each pass, so nothing is
+      # lost between them.
+      - key: WORKER_MAX_EXTRACTIONS_PER_PROJECT
+        value: "200"

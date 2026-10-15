@@ -147,10 +147,10 @@ def test_a_photo_seen_but_never_read_stays_in_the_work_queue(drive):
     assert repo.pending_extraction(project.id) == [photo.id]
 
 
-def test_the_work_queue_empties_once_findings_exist(drive):
+def test_the_work_queue_empties_once_the_current_content_is_read(drive):
     root = drive.add_folder("Rig A")
     j17 = drive.add_folder("J17", root)
-    fid = drive.add_file("box.jpg", j17)
+    fid = drive.add_file("box.jpg", j17, version="1")
 
     repo = InMemoryRepository()
     project = _project(repo, root)
@@ -159,8 +159,64 @@ def test_the_work_queue_empties_once_findings_exist(drive):
     photo = repo.get_photo_by_drive_id(fid)
     assert repo.pending_extraction(project.id) == [photo.id]
 
-    repo.add_extraction(photo.id, "vision_model", {"findings": []}, "BOX")
+    repo.add_extraction(photo.id, "vision_model", {"findings": []}, "BOX",
+                        drive_version="1")
     assert repo.pending_extraction(project.id) == []
+
+
+def test_a_replaced_photo_goes_back_into_the_queue(drive):
+    """Same id, new content: the old reading no longer describes the photo.
+
+    Before readings recorded which content they came from, the queue asked
+    only "has this photo ever been read" — yes, forever — and a photo replaced
+    on Drive kept its old findings for good.
+    """
+    root = drive.add_folder("Rig A")
+    j17 = drive.add_folder("J17", root)
+    fid = drive.add_file("box.jpg", j17, version="1")
+
+    repo = InMemoryRepository()
+    project = _project(repo, root)
+    reconcile_project(repo, drive, project.id)
+    photo = repo.get_photo_by_drive_id(fid)
+    repo.add_extraction(photo.id, "vision_model", {"findings": []}, "BOX",
+                        drive_version="1")
+
+    drive.replace_file(fid, version="2")
+    reconcile_project(repo, drive, project.id)
+
+    assert repo.pending_extraction(project.id) == [photo.id]
+
+
+def test_an_operator_edit_is_not_a_reading(drive):
+    """A correction revises what the model read; it does not read the photo."""
+    root = drive.add_folder("Rig A")
+    j17 = drive.add_folder("J17", root)
+    fid = drive.add_file("box.jpg", j17, version="1")
+
+    repo = InMemoryRepository()
+    project = _project(repo, root)
+    reconcile_project(repo, drive, project.id)
+    photo = repo.get_photo_by_drive_id(fid)
+
+    repo.add_extraction(photo.id, "operator", {"findings": []}, "BOX",
+                        operator_id="op-di")
+
+    assert repo.pending_extraction(project.id) == [photo.id]
+
+
+def test_the_spreadsheets_folder_is_not_a_joint(drive):
+    """Matched by its stored id, so renaming it does not make it a joint."""
+    root = drive.add_folder("Rig A")
+    drive.add_folder("J17", root)
+    out = drive.add_folder("Spreadsheets (renamed)", root)
+
+    repo = InMemoryRepository()
+    project = repo.create_project("Rig A", "HMF", drive_folder_id=root,
+                                  output_drive_folder_id=out)
+    reconcile_project(repo, drive, project.id)
+
+    assert [j.short_number for j in repo.list_joints(project.id)] == ["J17"]
 
 
 def test_a_removed_photo_is_marked_not_deleted(drive):

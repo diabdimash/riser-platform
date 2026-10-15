@@ -78,6 +78,8 @@ class ExtractionRecord:
     operator_id: Optional[str] = None
     vision_model: Optional[str] = None
     created_at: Optional[datetime] = None
+    # The Drive content this was read from (vision_model rows only).
+    drive_version: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -178,8 +180,13 @@ class Repository(Protocol):
         raw_response: Optional[str] = None,
         operator_id: Optional[str] = None,
         vision_model: Optional[str] = None,
+        drive_version: Optional[str] = None,
     ) -> ExtractionRecord:
-        """Append a version. Never updates an existing one — see ADR-0008."""
+        """Append a version. Never updates an existing one — see ADR-0008.
+
+        ``drive_version`` is the content marker of the file that was read, and
+        is what takes a replaced photo back into the work queue.
+        """
         ...
 
     # -- reconcile ----------------------------------------------------------
@@ -208,6 +215,14 @@ class Repository(Protocol):
         drive_change_token: Optional[str],
         error: Optional[str] = None,
     ) -> None:
+        ...
+
+    def list_active_projects(self) -> list:
+        """Every project not archived. What the unattended pass iterates."""
+        ...
+
+    def audit_for_project(self, project_id: str) -> list:
+        """The project's whole trail, oldest first. Feeds the off-site copy."""
         ...
 
     def get_project_sync(self, project_id: str) -> Optional[str]:
@@ -249,7 +264,7 @@ class Repository(Protocol):
         ...
 
     def pending_extraction(self, project_id: str) -> list:
-        """Photo ids in this project with no findings on record.
+        """Photo ids in this project with no reading of their current content.
 
         The work queue, and deliberately a question about *state* rather than
         about recent events. A queue accumulated from reconcile results would
@@ -259,6 +274,12 @@ class Repository(Protocol):
 
         Asking what lacks findings has no such gap: a photo stays in the answer
         until it actually has some.
+
+        "Current content" is the other half. A photo replaced on Drive keeps
+        its id, so "has it ever been read" would answer yes forever and the
+        old findings would stand. A photo is owed a reading until the vision
+        model has read the Drive version it has now. An operator's edit does
+        not count — it revises a reading, it is not one.
         """
         ...
 
@@ -459,8 +480,17 @@ class InMemoryRepository:
         self.photos[p.id] = p
         return p
 
+    # Mirrors the photo_type enum in the schema. Without this the fake accepted
+    # any string, and a spelling Postgres rejects for every RH photo passed
+    # every test.
+    _PHOTO_TYPES = frozenset({"BOX", "PIN", "RH BOX", "RH PIN"})
+
     def add_extraction(self, photo_id, source, findings, photo_type=None,
-                       raw_response=None, operator_id=None, vision_model=None):
+                       raw_response=None, operator_id=None, vision_model=None,
+                       drive_version=None):
+        if photo_type is not None and photo_type not in self._PHOTO_TYPES:
+            raise ValueError(
+                f"invalid input value for enum photo_type: {photo_type!r}")
         prior = [e for e in self.extractions if e.photo_id == photo_id]
         rec = ExtractionRecord(
             id=self._id("ext"),
@@ -479,11 +509,13 @@ class InMemoryRepository:
             operator_id=operator_id,
             vision_model=vision_model,
             created_at=datetime.now(timezone.utc),
+            drive_version=drive_version,
         )
         self.extractions.append(rec)
-        # The photo's type is settled by its first successful extraction.
+        # The type is whatever the model last read off the photo. An operator
+        # edit does not move it; a fresh reading of replaced content does.
         photo = self.photos[photo_id]
-        if photo.type is None and photo_type:
+        if photo_type and (photo.type is None or source == "vision_model"):
             self.photos[photo_id] = Photo(
                 photo.id, photo.joint_id, photo.filename,
                 photo.drive_file_id, photo_type,
@@ -532,6 +564,13 @@ class InMemoryRepository:
         if removed:
             self.removed_photos.add(photo_id)
 
+    def list_active_projects(self):
+        return list(self.projects.values())
+
+    def audit_for_project(self, project_id):
+        return [copy.deepcopy(e) for e in self.audit
+                if e.get("project_id") == project_id]
+
     def get_project_sync(self, project_id):
         return (self.sync.get(project_id) or {}).get("drive_change_token")
 
@@ -563,11 +602,12 @@ class InMemoryRepository:
 
     def pending_extraction(self, project_id):
         joint_ids = {j.id for j in self.joints.values() if j.project_id == project_id}
-        extracted = {e.photo_id for e in self.extractions}
+        read = {(e.photo_id, e.drive_version) for e in self.extractions
+                if e.source == "vision_model"}
         return [
             p.id for p in self.photos.values()
             if p.joint_id in joint_ids
-            and p.id not in extracted
+            and (p.id, self.photo_versions.get(p.id)) not in read
             and p.id not in self.removed_photos
         ]
 

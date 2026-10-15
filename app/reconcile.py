@@ -112,7 +112,7 @@ def _first_sync(repo, drive, project) -> ReconcileResult:
     result._token = drive.get_start_token()      # type: ignore[attr-defined]
 
     for entry in drive.list_children(project.drive_folder_id):
-        if not entry.is_folder or entry.name.startswith(("_", ".")):
+        if not entry.is_folder or _not_a_joint(project, entry):
             continue
 
         joint = repo.get_or_create_joint(project.id, entry.name)
@@ -158,7 +158,7 @@ def _incremental(repo, drive, project, token) -> ReconcileResult:
 
         # A new joint folder appearing under the project.
         if f.is_folder and project.drive_folder_id in f.parents:
-            if not f.name.startswith(("_", ".")):
+            if not _not_a_joint(project, f):
                 joint = repo.get_or_create_joint(project.id, f.name)
                 folder_to_joint[f.id] = joint
                 result.joints_discovered += 1
@@ -174,6 +174,18 @@ def _incremental(repo, drive, project, token) -> ReconcileResult:
         _seen(repo, joint.id, f, result)
 
     return result
+
+
+def _not_a_joint(project, folder: DriveFile) -> bool:
+    """Folders in the project root that hold something other than photos.
+
+    The output folder is matched by id, not name: this system created it,
+    its id is stored, and an operator may rename it. Before this check the
+    spreadsheets folder was discovered as a joint called "spreadsheets".
+    Anything else is skipped by the underscore convention.
+    """
+    return (folder.id == project.output_drive_folder_id
+            or folder.name.startswith(("_", ".")))
 
 
 def _seen(repo, joint_id: str, f: DriveFile, result: ReconcileResult) -> None:

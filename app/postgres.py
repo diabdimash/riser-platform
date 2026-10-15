@@ -236,7 +236,7 @@ class PostgresRepository:
 
     def add_extraction(self, photo_id, source, findings, photo_type=None,
                        raw_response=None, operator_id=None,
-                       vision_model=None) -> ExtractionRecord:
+                       vision_model=None, drive_version=None) -> ExtractionRecord:
         findings_list = (findings or {}).get("findings") or []
         conditions = [
             f.get("condition") for f in findings_list
@@ -256,22 +256,24 @@ class PostgresRepository:
                 """
                 insert into extraction (
                     photo_id, source, operator_id, findings, raw_response,
-                    finding_count, max_condition, warning_count, vision_model
-                ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    finding_count, max_condition, warning_count, vision_model,
+                    drive_version
+                ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 returning id, version, created_at
                 """,
                 (photo_id, source, operator_id, Jsonb(findings), raw_response,
                  summary["finding_count"], summary["max_condition"],
-                 summary["warning_count"], vision_model),
+                 summary["warning_count"], vision_model, drive_version),
             ).fetchone()
 
-            # The photo's type is settled by its first extraction that
-            # determines one; later versions don't move it.
+            # The type is whatever the model last read off the photo. An
+            # operator edit does not move it; a fresh reading of replaced
+            # content does.
             if photo_type:
                 con.execute(
                     "update photo set type = %s::photo_type "
-                    "where id = %s and type is null",
-                    (photo_type, photo_id),
+                    "where id = %s and (type is null or %s = 'vision_model')",
+                    (photo_type, photo_id, source),
                 )
 
         return ExtractionRecord(
@@ -279,6 +281,7 @@ class PostgresRepository:
             source=source, findings=findings, photo_type=photo_type,
             raw_response=raw_response, operator_id=operator_id,
             vision_model=vision_model, created_at=row[2],
+            drive_version=drive_version,
         )
 
     def latest_extractions(self, joint_id) -> dict:
@@ -355,8 +358,9 @@ class PostgresRepository:
             )
 
     def pending_extraction(self, project_id) -> list:
-        # State, not events: a photo is here because it has no findings, so a
-        # crashed pass or a failed extraction cannot lose it.
+        # State, not events: a photo is here because nothing has read its
+        # current content, so a crashed pass or a failed extraction cannot
+        # lose it, and a replaced photo comes back on its own.
         with self._conn() as con:
             rows = con.execute(
                 """
@@ -366,7 +370,10 @@ class PostgresRepository:
                 where j.project_id = %s
                   and p.removed_at is null
                   and not exists (
-                      select 1 from extraction e where e.photo_id = p.id
+                      select 1 from extraction e
+                      where e.photo_id = p.id
+                        and e.source = 'vision_model'
+                        and e.drive_version is not distinct from p.drive_version
                   )
                 order by p.first_seen_at
                 """,
@@ -375,6 +382,28 @@ class PostgresRepository:
         return [str(r[0]) for r in rows]
 
     # -- output -------------------------------------------------------------
+
+    def list_active_projects(self) -> list:
+        with self._conn() as con:
+            rows = con.execute(
+                "select id, name, riser_model, autonomy, "
+                "       drive_folder_id, output_drive_folder_id "
+                "from project where archived_at is null order by name",
+            ).fetchall()
+        return [Project(str(r[0]), r[1], r[2], r[3], r[4], r[5]) for r in rows]
+
+    def audit_for_project(self, project_id) -> list:
+        with self._conn() as con:
+            rows = con.execute(
+                "select id, joint_id, event, actor::text, operator_id, detail, "
+                "       occurred_at "
+                "from audit_entry where project_id = %s order by id",
+                (project_id,),
+            ).fetchall()
+        return [{"id": r[0], "joint_id": str(r[1]) if r[1] else None,
+                 "event": r[2], "actor": r[3],
+                 "operator_id": str(r[4]) if r[4] else None,
+                 "detail": r[5], "occurred_at": r[6]} for r in rows]
 
     def get_project_sync(self, project_id) -> Optional[str]:
         with self._conn() as con:

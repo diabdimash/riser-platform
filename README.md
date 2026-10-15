@@ -17,9 +17,19 @@ lib/            the domain core, carried over unchanged
   joint.py        process_joint — a joint's extractions to written sheets
   vision.py       the seam to the vision model
   merit/          Merit API client
+app/            the hosted service
+  api.py          HTTP layer — signed-in operators only
+  service.py      what the system does; both entry points call this
+  worker.py       the unattended pass (python -m app.worker)
+  reconcile.py    Drive -> database, by change token
+  repository.py   persistence seam + in-memory fake
+  postgres.py     the real repository (Supabase Postgres)
+  drive.py        Drive seam + fake;  google_drive.py the real one
+  auth.py         operator identity (Supabase Auth)
 db/migrations/  database schema
 docs/adr/       architectural decisions
-tests/          41 tests, no UI, no network, no API key required
+tests/          no UI, no network, no database, no API key required
+render.yaml     deployment: web service + hourly worker
 CONTEXT.md      domain glossary — read this first
 ```
 

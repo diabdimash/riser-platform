@@ -251,21 +251,28 @@ def test_nested_transactions_do_not_commit_early(repo):
 # Completeness, checked structurally
 # ---------------------------------------------------------------------------
 
-SERVICE = pathlib.Path(__file__).resolve().parent.parent / "app" / "service.py"
-MUTATORS = ("add_extraction", "add_sheet", "set_claim", "release_claim")
+APP = pathlib.Path(__file__).resolve().parent.parent / "app"
+# The worker is checked as well as the service: it is the one place that
+# approves sheets, and it does so with nobody watching.
+CHECKED = ("service.py", "worker.py")
+MUTATORS = ("add_extraction", "add_sheet", "set_claim", "release_claim",
+            "approve_sheets")
 
 
 def _state_changing_functions():
-    tree = ast.parse(SERVICE.read_text(encoding="utf-8"))
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
-            body = ast.unparse(node)
-            if any(f".{m}(" in body for m in MUTATORS):
-                yield node.name, body
+    for name in CHECKED:
+        tree = ast.parse((APP / name).read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
+                body = ast.unparse(node)
+                if any(f".{m}(" in body for m in MUTATORS):
+                    yield f"{name}:{node.name}", body
 
 
 def test_there_are_state_changing_functions_to_check():
-    assert len(list(_state_changing_functions())) >= 4
+    names = [n for n, _ in _state_changing_functions()]
+    assert len(names) >= 5
+    assert "worker.py:run_project" in names
 
 
 def test_every_state_change_is_recorded():
