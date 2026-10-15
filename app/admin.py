@@ -10,6 +10,8 @@ that has them: a developer's, or the host's shell.
     python -m app.admin add-member --project <id> --email someone@example.com
     python -m app.admin token --email someone@example.com
     python -m app.admin check-login --email someone@example.com
+    python -m app.admin google-login            (testing only, ADR-0013)
+    python -m app.admin check-drive --folder <id>
 
 Settings come from the environment, or from a ``.env`` file in the working
 directory when one exists (local development only; nothing reads it in
@@ -149,6 +151,73 @@ def cmd_check_login(args) -> int:
     return 0
 
 
+def cmd_google_login(args) -> int:
+    """Approve, once, the system acting as a Google account in Drive.
+
+    Testing only (ADR-0013): opens Google's consent page in a browser, and
+    saves the resulting refresh token where GOOGLE_USER_TOKEN_FILE points.
+    That file is a credential for the whole of the account's Drive, so it is
+    refused anywhere inside the repository.
+    """
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    from .google_drive import SCOPES
+
+    client_file = args.client_file or os.environ.get("GOOGLE_OAUTH_CLIENT_FILE")
+    out = args.out or os.environ.get("GOOGLE_USER_TOKEN_FILE")
+    if not client_file or not out:
+        print("Set GOOGLE_OAUTH_CLIENT_FILE and GOOGLE_USER_TOKEN_FILE "
+              "(or pass --client-file and --out).", file=sys.stderr)
+        return 1
+
+    repo_root = MIGRATIONS.parent.parent
+    out_path = pathlib.Path(out).resolve()
+    if repo_root == out_path or repo_root in out_path.parents:
+        print(f"Refusing to write a Google credential inside the repository "
+              f"({out_path}). Keep it in a secrets folder outside it.",
+              file=sys.stderr)
+        return 1
+
+    flow = InstalledAppFlow.from_client_secrets_file(client_file, SCOPES)
+    # offline + consent: without both, Google may omit the refresh token, and
+    # the saved file would stop working within the hour.
+    creds = flow.run_local_server(port=0, access_type="offline",
+                                  prompt="consent")
+    if not creds.refresh_token:
+        print("Google returned no refresh token; nothing saved.", file=sys.stderr)
+        return 1
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(creds.to_json(), encoding="utf-8")
+    print(f"Saved. The system can now act in Drive as the account you approved.")
+    return 0
+
+
+def cmd_check_drive(args) -> int:
+    """Show what the system can see in a folder, before it becomes a project.
+
+    Prints folder and file names only: enough to tell "these are my joints"
+    from "the folder is invisible to the configured identity", which Drive
+    reports as an empty folder rather than an error.
+    """
+    from .google_drive import GoogleDrive
+
+    drive = GoogleDrive.from_env()
+    children = drive.list_children(args.folder)
+    joints = sorted(c.name for c in children
+                    if c.is_folder and not c.name.startswith(("_", ".")))
+    if not children:
+        print("Nothing visible. Either the folder is empty, or the configured "
+              "Drive identity cannot see it (check sharing, and "
+              "GOOGLE_SHARED_DRIVE_ID).", file=sys.stderr)
+        return 1
+    print(f"{len(joints)} joint folder(s): {', '.join(joints) or '-'}")
+    for name in joints[:5]:
+        folder = next(c for c in children if c.is_folder and c.name == name)
+        images = [f for f in drive.list_children(folder.id) if f.is_image]
+        print(f"  {name}: {len(images)} photo(s)")
+    return 0
+
+
 # ---------------------------------------------------------------------------
 
 def main(argv=None) -> int:
@@ -178,6 +247,14 @@ def main(argv=None) -> int:
                        help="sign in and check the server accepts the token")
     p.add_argument("--email", required=True)
 
+    p = sub.add_parser("google-login",
+                       help="testing only: let the system act as a Google account in Drive")
+    p.add_argument("--client-file", help="OAuth client JSON from Google Cloud")
+    p.add_argument("--out", help="where to save the token, outside the repository")
+
+    p = sub.add_parser("check-drive", help="list what the system sees in a folder")
+    p.add_argument("--folder", required=True)
+
     args = parser.parse_args(argv)
     return {
         "migrate": cmd_migrate,
@@ -185,6 +262,8 @@ def main(argv=None) -> int:
         "add-member": cmd_add_member,
         "token": cmd_token,
         "check-login": cmd_check_login,
+        "google-login": cmd_google_login,
+        "check-drive": cmd_check_drive,
     }[args.command](args)
 
 

@@ -6,6 +6,12 @@ from app import admin
 from app.repository import InMemoryRepository
 
 
+@pytest.fixture(autouse=True)
+def no_local_env(monkeypatch):
+    """main() reads .env; the tests must not pick up a developer's secrets."""
+    monkeypatch.setattr(admin, "load_local_env", lambda: None)
+
+
 @pytest.fixture
 def repo(monkeypatch):
     r = InMemoryRepository()
@@ -50,3 +56,35 @@ def test_a_person_supabase_does_not_know_is_not_added(repo, capsys):
 
     assert repo.members == set()
     assert "Create the user in Supabase" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# Drive identity (ADR-0013)
+# ---------------------------------------------------------------------------
+
+def test_configuring_both_drive_identities_is_refused(monkeypatch):
+    from app.google_drive import credentials_from_env
+    monkeypatch.setenv("GOOGLE_SERVICE_ACCOUNT_FILE", "a.json")
+    monkeypatch.setenv("GOOGLE_USER_TOKEN_FILE", "b.json")
+
+    with pytest.raises(RuntimeError, match="not both"):
+        credentials_from_env()
+
+
+def test_configuring_no_drive_identity_says_what_to_set(monkeypatch):
+    from app.google_drive import credentials_from_env
+    monkeypatch.delenv("GOOGLE_SERVICE_ACCOUNT_FILE", raising=False)
+    monkeypatch.delenv("GOOGLE_USER_TOKEN_FILE", raising=False)
+
+    with pytest.raises(RuntimeError, match="GOOGLE_SERVICE_ACCOUNT_FILE"):
+        credentials_from_env()
+
+
+def test_the_google_credential_is_never_saved_inside_the_repository(capsys):
+    inside = admin.MIGRATIONS.parent.parent / "google-user-token.json"
+
+    assert admin.main(["google-login", "--client-file", "client.json",
+                       "--out", str(inside)]) == 1
+
+    assert not inside.exists()
+    assert "Refusing" in capsys.readouterr().err

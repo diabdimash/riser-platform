@@ -28,6 +28,40 @@ SCOPES = ["https://www.googleapis.com/auth/drive"]
 FILE_FIELDS = "id, name, mimeType, parents, modifiedTime, trashed, md5Checksum, version"
 
 
+def credentials_from_env():
+    """The identity the system acts as in Drive.
+
+    A service account is the production identity (ADR-0006): not a person,
+    so nobody leaving, changing a password or revoking consent stops the
+    automation, and it sees only what is shared with it.
+
+    A person's Google account, approved once in a browser, is the fallback
+    for testing where no service account is available yet (ADR-0013). It
+    works on a shared drive because files created there belong to the
+    drive, not to whoever created them. It is not for production: the
+    system would act as that person, and stop when they do.
+
+    Exactly one must be configured; both is refused rather than guessed at.
+    """
+    service_account_file = os.environ.get("GOOGLE_SERVICE_ACCOUNT_FILE")
+    user_token_file = os.environ.get("GOOGLE_USER_TOKEN_FILE")
+
+    if service_account_file and user_token_file:
+        raise RuntimeError("Set GOOGLE_SERVICE_ACCOUNT_FILE or "
+                           "GOOGLE_USER_TOKEN_FILE, not both.")
+    if service_account_file:
+        from google.oauth2 import service_account
+        return service_account.Credentials.from_service_account_file(
+            service_account_file, scopes=SCOPES)
+    if user_token_file:
+        from google.oauth2.credentials import Credentials
+        # Holds a refresh token; the client library renews the short-lived
+        # access token from it as needed.
+        return Credentials.from_authorized_user_file(user_token_file, SCOPES)
+    raise RuntimeError("No Drive identity: set GOOGLE_SERVICE_ACCOUNT_FILE, "
+                       "or GOOGLE_USER_TOKEN_FILE for testing.")
+
+
 def _to_file(payload: dict) -> DriveFile:
     """Map Drive's JSON onto our record.
 
@@ -66,19 +100,12 @@ class GoogleDrive:
 
     @classmethod
     def from_env(cls) -> "GoogleDrive":
-        from google.oauth2 import service_account
         from googleapiclient.discovery import build
 
-        path = os.environ.get("GOOGLE_SERVICE_ACCOUNT_FILE")
-        if not path:
-            raise RuntimeError("GOOGLE_SERVICE_ACCOUNT_FILE is not set.")
-
-        creds = service_account.Credentials.from_service_account_file(
-            path, scopes=SCOPES
-        )
         # cache_discovery=False: the default on-disk discovery cache warns and
         # misbehaves in containers with no writable home directory.
-        service = build("drive", "v3", credentials=creds, cache_discovery=False)
+        service = build("drive", "v3", credentials=credentials_from_env(),
+                        cache_discovery=False)
         return cls(service, drive_id=os.environ.get("GOOGLE_SHARED_DRIVE_ID"))
 
     # -- shared-drive flags -------------------------------------------------

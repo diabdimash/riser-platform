@@ -9,6 +9,8 @@ venv/
 # Secrets — never commit
 .env
 *service-account*.json
+*oauth-client*.json
+*user-token*.json
 secrets/
 
 # Generated output
