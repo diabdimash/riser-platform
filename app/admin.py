@@ -9,6 +9,7 @@ that has them: a developer's, or the host's shell.
     python -m app.admin create-project --name "Rig A" --model HMF --drive-folder <id>
     python -m app.admin add-member --project <id> --email someone@example.com
     python -m app.admin token --email someone@example.com
+    python -m app.admin check-login --email someone@example.com
 
 Settings come from the environment, or from a ``.env`` file in the working
 directory when one exists (local development only; nothing reads it in
@@ -22,6 +23,7 @@ import getpass
 import os
 import pathlib
 import sys
+from typing import Optional
 
 MIGRATIONS = pathlib.Path(__file__).resolve().parent.parent / "db" / "migrations"
 
@@ -32,7 +34,9 @@ def load_local_env() -> None:
         from dotenv import load_dotenv
     except ImportError:
         return
-    load_dotenv(override=False)
+    # The working directory's .env, named explicitly: python-dotenv's own
+    # search walks from the calling file and fails outright under stdin.
+    load_dotenv(pathlib.Path.cwd() / ".env", override=False)
 
 
 def _repo():
@@ -92,11 +96,10 @@ def cmd_add_member(args) -> int:
     return 0
 
 
-def cmd_token(args) -> int:
-    """Sign in with email and password and print an access token.
+def _sign_in(email: str) -> Optional[str]:
+    """Email-and-password sign-in; returns an access token or None.
 
-    For trying the API by hand before there is a front end. The password is
-    read from the terminal and sent only to Supabase.
+    The password is read from the terminal and sent only to Supabase.
     """
     import requests
 
@@ -105,16 +108,44 @@ def cmd_token(args) -> int:
     if not url or not key:
         print("SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY must be set.",
               file=sys.stderr)
-        return 1
-    password = getpass.getpass(f"Supabase password for {args.email}: ")
+        return None
+    password = getpass.getpass(f"Supabase password for {email}: ")
     r = requests.post(f"{url}/auth/v1/token?grant_type=password",
                       headers={"apikey": key},
-                      json={"email": args.email, "password": password},
+                      json={"email": email, "password": password},
                       timeout=30)
     if r.status_code != 200:
         print(f"Sign-in failed ({r.status_code}): {r.text[:300]}", file=sys.stderr)
+        return None
+    return r.json()["access_token"]
+
+
+def cmd_token(args) -> int:
+    """Print an access token, for trying the API by hand."""
+    token = _sign_in(args.email)
+    if token is None:
         return 1
-    print(r.json()["access_token"])
+    print(token)
+    return 0
+
+
+def cmd_check_login(args) -> int:
+    """Sign in, then verify the token exactly as the server will.
+
+    Prints who the server would take you to be — never the token.
+    """
+    from .auth import InvalidToken, SupabaseAuthenticator
+
+    token = _sign_in(args.email)
+    if token is None:
+        return 1
+    try:
+        operator = SupabaseAuthenticator.from_env().authenticate(token)
+    except InvalidToken as e:
+        print(f"Signed in, but the server would refuse the token: {e}",
+              file=sys.stderr)
+        return 1
+    print(f"OK - the server accepts you as {operator.email} (id {operator.id}).")
     return 0
 
 
@@ -143,12 +174,17 @@ def main(argv=None) -> int:
     p = sub.add_parser("token", help="print an access token for trying the API")
     p.add_argument("--email", required=True)
 
+    p = sub.add_parser("check-login",
+                       help="sign in and check the server accepts the token")
+    p.add_argument("--email", required=True)
+
     args = parser.parse_args(argv)
     return {
         "migrate": cmd_migrate,
         "create-project": cmd_create_project,
         "add-member": cmd_add_member,
         "token": cmd_token,
+        "check-login": cmd_check_login,
     }[args.command](args)
 
 
