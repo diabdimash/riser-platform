@@ -210,6 +210,36 @@ class Repository(Protocol):
     ) -> None:
         ...
 
+    def get_project_sync(self, project_id: str) -> Optional[str]:
+        """The Drive change token stored by the last reconcile, or None.
+
+        None means the project has never been reconciled, which is what sends
+        a pass down the full-walk path. Reading this through anything but the
+        protocol is how a pass ends up walking every project every night.
+        """
+        ...
+
+    def get_photo(self, photo_id: str) -> Optional[Photo]:
+        ...
+
+    def get_photo_drive_version(self, photo_id: str) -> Optional[str]:
+        """The content checksum recorded for a photo when last seen in Drive.
+
+        Comparing against this is what tells a replaced photo from an untouched
+        one. If it reads as None for a photo that has one, every photo looks
+        replaced and the vision model is paid to re-read all of them.
+        """
+        ...
+
+    def approve_sheets(self, joint_id: str, approver_id: Optional[str] = None) -> int:
+        """Mark a joint's current sheets approved. Returns how many.
+
+        ``approver_id`` None means the system approved them unattended, which
+        only happens in an Autonomous project for a joint with no warnings
+        (ADR-0009). That distinction is recorded, not inferred.
+        """
+        ...
+
     def set_project_output_folder(self, project_id: str, folder_id: str) -> None:
         """Remember the output subfolder once it has been resolved.
 
@@ -318,6 +348,7 @@ class InMemoryRepository:
         self.sync: dict = {}             # project_id -> change token + status
         self.members: set = set()        # (project_id, operator_id)
         self.claims: dict = {}           # joint_id -> claim
+        self.approvals: dict = {}        # sheet_id -> approver (None = system)
         self._in_transaction = False
         self._n = 0
 
@@ -338,7 +369,7 @@ class InMemoryRepository:
             name: copy.deepcopy(getattr(self, name))
             for name in ("projects", "joints", "photos", "photo_versions",
                          "removed_photos", "extractions", "sheets", "audit",
-                         "sync", "members", "claims")
+                         "sync", "members", "claims", "approvals")
         }
         counter = self._n
         self._in_transaction = True
@@ -500,6 +531,24 @@ class InMemoryRepository:
         )
         if removed:
             self.removed_photos.add(photo_id)
+
+    def get_project_sync(self, project_id):
+        return (self.sync.get(project_id) or {}).get("drive_change_token")
+
+    def get_photo(self, photo_id):
+        return self.photos.get(photo_id)
+
+    def get_photo_drive_version(self, photo_id):
+        return self.photo_versions.get(photo_id)
+
+    def approve_sheets(self, joint_id, approver_id=None):
+        current = [x for x in self.sheets if x.joint_id == joint_id]
+        latest = {}
+        for sheet in current:                      # list order is insertion order
+            latest[sheet.type] = sheet
+        for sheet in latest.values():
+            self.approvals[sheet.id] = approver_id
+        return len(latest)
 
     def set_project_output_folder(self, project_id, folder_id):
         p = self.projects[project_id]

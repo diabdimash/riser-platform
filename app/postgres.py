@@ -376,6 +376,50 @@ class PostgresRepository:
 
     # -- output -------------------------------------------------------------
 
+    def get_project_sync(self, project_id) -> Optional[str]:
+        with self._conn() as con:
+            row = con.execute(
+                "select drive_change_token from project where id = %s",
+                (project_id,),
+            ).fetchone()
+        return row[0] if row else None
+
+    def get_photo(self, photo_id) -> Optional[Photo]:
+        with self._conn() as con:
+            row = con.execute(
+                "select id, joint_id, filename, drive_file_id, type::text "
+                "from photo where id = %s",
+                (photo_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return Photo(str(row[0]), str(row[1]), row[2], row[3], row[4])
+
+    def get_photo_drive_version(self, photo_id) -> Optional[str]:
+        with self._conn() as con:
+            row = con.execute(
+                "select drive_version from photo where id = %s", (photo_id,),
+            ).fetchone()
+        return row[0] if row else None
+
+    def approve_sheets(self, joint_id, approver_id=None) -> int:
+        # The newest sheet of each type is the current one; older rows are
+        # history and stay unapproved, exactly as they were.
+        with self._conn() as con:
+            rows = con.execute(
+                """
+                update sheet set approved_at = now(), approved_by = %s
+                where id in (
+                    select distinct on (type) id from sheet
+                    where joint_id = %s
+                    order by type, generated_at desc
+                )
+                returning id
+                """,
+                (approver_id, joint_id),
+            ).fetchall()
+        return len(rows)
+
     def set_project_output_folder(self, project_id, folder_id) -> None:
         with self._conn() as con:
             con.execute(

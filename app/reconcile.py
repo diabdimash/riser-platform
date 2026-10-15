@@ -62,8 +62,7 @@ def reconcile_project(
     if project is None:
         return ReconcileResult(error=f"No project {project_id!r}.")
 
-    sync = getattr(repo, "sync", {}).get(project_id) or {}
-    token = sync.get("drive_change_token")
+    token = repo.get_project_sync(project_id)
 
     try:
         if token:
@@ -135,10 +134,7 @@ def _incremental(repo, drive, project, token) -> ReconcileResult:
     # account, including other projects. Filtering by known parents here is
     # cheaper than asking Drive to scope it, and correct as long as a photo's
     # folder is a joint folder we already know about.
-    known_joints = {}
-    for j in getattr(repo, "joints", {}).values():
-        if j.project_id == project.id:
-            known_joints[j.short_number] = j
+    known_joints = {j.short_number: j for j in repo.list_joints(project.id)}
 
     folder_to_joint = {}
     for entry in drive.list_children(project.drive_folder_id):
@@ -202,7 +198,7 @@ def _seen(repo, joint_id: str, f: DriveFile, result: ReconcileResult) -> None:
         result.surfaced.append(photo.id)
         return
 
-    known_version = getattr(repo, "photo_versions", {}).get(existing.id)
+    known_version = repo.get_photo_drive_version(existing.id)
     if f.version is not None and known_version != f.version:
         repo.set_photo_drive_state(existing.id, drive_version=f.version,
                                    filename=f.name)
