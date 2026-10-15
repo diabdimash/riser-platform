@@ -19,6 +19,7 @@ first time it runs.
 
 from __future__ import annotations
 
+import atexit
 import os
 import threading
 from contextlib import contextmanager
@@ -65,6 +66,10 @@ def _shared_pool() -> ConnectionPool:
                 # the URL in use should not decide whether queries work.
                 _POOL = ConnectionPool(dsn, min_size=1, max_size=10, open=True,
                                        kwargs={"prepare_threshold": None})
+                # Closed at exit, or a short-lived process (the worker, an
+                # admin command) ends with the pool's threads still running
+                # and psycopg warning that it could not stop them.
+                atexit.register(_POOL.close)
     return _POOL
 
 
