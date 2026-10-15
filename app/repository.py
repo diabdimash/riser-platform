@@ -42,6 +42,10 @@ class Project:
     drive_folder_id: Optional[str] = None
     output_drive_folder_id: Optional[str] = None
 
+    # The Merit site this project's joints are uploaded to. Nothing is
+    # uploaded until it is set.
+    merit_site_id: Optional[str] = None
+
 
 @dataclass(frozen=True)
 class Joint:
@@ -91,6 +95,45 @@ class SheetRecord:
     built_from: list = field(default_factory=list)
     generated_by: str = "system"
     drive_file_id: Optional[str] = None
+    # Approval is recorded on the sheet, not inferred from anything else. A
+    # null approver on an approved sheet means the system approved it
+    # (Autonomous, no warnings); an unapproved sheet has no approved_at.
+    approved_at: Optional[datetime] = None
+    approved_by: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class MeritUpload:
+    """One attempt to send a joint to Merit.
+
+    Written *before* anything is sent, and moved on as the attempt proceeds:
+
+      pending    recorded; Merit may or may not have been written to yet
+      saved      Merit accepted the inspection
+      failed     Merit refused or could not be reached; ``inspection_id``,
+                 if set, names a blank inspection left behind in Merit
+      abandoned  an operator overrode a pending attempt whose outcome was
+                 never learned (a crash mid-upload)
+
+    The record exists before the send so that a crash cannot leave Merit
+    holding an inspection this system has no memory of making.
+    """
+    id: str
+    joint_id: str
+    status: str
+    riser_id: str
+    sheets: list
+    inspection_id: Optional[str] = None
+    payload: Optional[dict] = None
+    error: Optional[str] = None
+    uploaded_by: Optional[str] = None
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+
+
+class UploadInProgress(Exception):
+    """Another upload of this joint is pending. Raised by the repository,
+    which is the only place that can see it atomically."""
 
 
 class Repository(Protocol):
@@ -246,13 +289,50 @@ class Repository(Protocol):
         """
         ...
 
-    def approve_sheets(self, joint_id: str, approver_id: Optional[str] = None) -> int:
-        """Mark a joint's current sheets approved. Returns how many.
+    def approve_sheets(self, sheet_ids: list, approver_id: Optional[str] = None) -> int:
+        """Mark exactly these sheets approved. Returns how many changed.
+
+        By id, not "the joint's current sheets": the unattended pass can
+        regenerate a joint while an operator is looking at it, and approving
+        whatever is newest at that moment would approve sheets nobody saw.
 
         ``approver_id`` None means the system approved them unattended, which
         only happens in an Autonomous project for a joint with no warnings
         (ADR-0009). That distinction is recorded, not inferred.
         """
+        ...
+
+    # -- Merit --------------------------------------------------------------
+
+    def set_project_merit_site(self, project_id: str, site_id: str) -> None:
+        ...
+
+    def set_joint_serial(self, joint_id: str, serial_number: str) -> None:
+        """The manufacturer's serial — what Merit matches the joint on."""
+        ...
+
+    def merit_uploads_for(self, joint_id: str) -> list:
+        """Every upload attempt for the joint, oldest first."""
+        ...
+
+    def start_merit_upload(self, joint_id: str, riser_id: str, sheets: list,
+                           uploaded_by: Optional[str] = None) -> MeritUpload:
+        """Record an attempt as pending, before anything is sent.
+
+        Raises :class:`UploadInProgress` if one is already pending for the
+        joint. Postgres enforces that with a partial unique index, so two
+        operators pressing upload at once cannot both get through.
+        """
+        ...
+
+    def set_merit_inspection(self, upload_id: str, inspection_id: str) -> None:
+        """The id Merit assigned, recorded the moment it is known."""
+        ...
+
+    def finish_merit_upload(self, upload_id: str, status: str,
+                            payload: Optional[dict] = None,
+                            error: Optional[str] = None) -> None:
+        """Move a pending attempt to saved, failed or abandoned."""
         ...
 
     def set_project_output_folder(self, project_id: str, folder_id: str) -> None:
@@ -369,7 +449,7 @@ class InMemoryRepository:
         self.sync: dict = {}             # project_id -> change token + status
         self.members: set = set()        # (project_id, operator_id)
         self.claims: dict = {}           # joint_id -> claim
-        self.approvals: dict = {}        # sheet_id -> approver (None = system)
+        self.merit_uploads: list = []
         self._in_transaction = False
         self._n = 0
 
@@ -390,7 +470,7 @@ class InMemoryRepository:
             name: copy.deepcopy(getattr(self, name))
             for name in ("projects", "joints", "photos", "photo_versions",
                          "removed_photos", "extractions", "sheets", "audit",
-                         "sync", "members", "claims", "approvals")
+                         "sync", "members", "claims", "merit_uploads")
         }
         counter = self._n
         self._in_transaction = True
@@ -413,9 +493,10 @@ class InMemoryRepository:
     def create_project(self, name: str, riser_model: str,
                        autonomy: str = "assisted",
                        drive_folder_id=None,
-                       output_drive_folder_id=None) -> Project:
+                       output_drive_folder_id=None,
+                       merit_site_id=None) -> Project:
         p = Project(self._id("proj"), name, riser_model, autonomy,
-                    drive_folder_id, output_drive_folder_id)
+                    drive_folder_id, output_drive_folder_id, merit_site_id)
         self.projects[p.id] = p
         return p
 
@@ -580,14 +661,60 @@ class InMemoryRepository:
     def get_photo_drive_version(self, photo_id):
         return self.photo_versions.get(photo_id)
 
-    def approve_sheets(self, joint_id, approver_id=None):
-        current = [x for x in self.sheets if x.joint_id == joint_id]
-        latest = {}
-        for sheet in current:                      # list order is insertion order
-            latest[sheet.type] = sheet
-        for sheet in latest.values():
-            self.approvals[sheet.id] = approver_id
-        return len(latest)
+    def approve_sheets(self, sheet_ids, approver_id=None):
+        wanted, changed = set(sheet_ids), 0
+        now = datetime.now(timezone.utc)
+        for i, sheet in enumerate(self.sheets):
+            if sheet.id in wanted and sheet.approved_at is None:
+                self.sheets[i] = replace(sheet, approved_at=now,
+                                         approved_by=approver_id)
+                changed += 1
+        return changed
+
+    # -- Merit ----------------------------------------------------------------
+
+    _UPLOAD_STATUSES = frozenset({"pending", "saved", "failed", "abandoned"})
+
+    def set_project_merit_site(self, project_id, site_id):
+        p = self.projects[project_id]
+        self.projects[project_id] = replace(p, merit_site_id=site_id)
+
+    def set_joint_serial(self, joint_id, serial_number):
+        j = self.joints[joint_id]
+        self.joints[joint_id] = replace(j, serial_number=serial_number)
+
+    def merit_uploads_for(self, joint_id):
+        return [copy.deepcopy(u) for u in self.merit_uploads
+                if u.joint_id == joint_id]
+
+    def start_merit_upload(self, joint_id, riser_id, sheets, uploaded_by=None):
+        # Mirrors the partial unique index: one pending attempt per joint.
+        if any(u.joint_id == joint_id and u.status == "pending"
+               for u in self.merit_uploads):
+            raise UploadInProgress(joint_id)
+        u = MeritUpload(self._id("upload"), joint_id, "pending", riser_id,
+                        copy.deepcopy(sheets), uploaded_by=uploaded_by,
+                        started_at=datetime.now(timezone.utc))
+        self.merit_uploads.append(u)
+        return copy.deepcopy(u)
+
+    def _replace_upload(self, upload_id, **changes):
+        for i, u in enumerate(self.merit_uploads):
+            if u.id == upload_id:
+                self.merit_uploads[i] = replace(u, **changes)
+                return
+        raise KeyError(upload_id)
+
+    def set_merit_inspection(self, upload_id, inspection_id):
+        self._replace_upload(upload_id, inspection_id=inspection_id)
+
+    def finish_merit_upload(self, upload_id, status, payload=None, error=None):
+        if status not in self._UPLOAD_STATUSES or status == "pending":
+            raise ValueError(
+                f"invalid input value for enum merit_upload_status: {status!r}")
+        self._replace_upload(upload_id, status=status,
+                             payload=copy.deepcopy(payload), error=error,
+                             finished_at=datetime.now(timezone.utc))
 
     def set_project_output_folder(self, project_id, folder_id):
         p = self.projects[project_id]
@@ -627,7 +754,7 @@ class InMemoryRepository:
                 sorted(rows, key=lambda e: (e.photo_id, e.version))]
 
     def sheets_for(self, joint_id):
-        return [s for s in self.sheets if s.joint_id == joint_id]
+        return [copy.deepcopy(s) for s in self.sheets if s.joint_id == joint_id]
 
     def audit_for(self, joint_id):
         return [e for e in self.audit if e.get("joint_id") == joint_id]

@@ -48,6 +48,14 @@ digital record. Both are recorded, because "who assessed it" and "who
 approved the record" are different questions.
 _Avoid_: user, reviewer, inspector
 
+**Approval**:
+Acceptance of a joint's sheets exactly as they were reviewed, named by
+content hash — so a sheet regenerated while someone was looking at it is
+not approved by accident. Approval is permission to upload to Merit; the
+upload itself is mechanical. Given by an operator in an **Assisted**
+project, or by the system for clean joints in an **Autonomous** one.
+_Avoid_: sign-off, acceptance, review (review is looking; approval is deciding)
+
 **Claim**:
 An operator's declaration that they are working a given joint, so two
 people don't process the same one. Advisory, not a lock.

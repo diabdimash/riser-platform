@@ -67,6 +67,10 @@ create table project (
 
     autonomy        autonomy    not null default 'assisted',
 
+    -- The Merit site this project uploads to. Nothing is uploaded until it
+    -- is set; joints are matched within it by serial number.
+    merit_site_id   text,
+
     -- Reconcile bookkeeping. The change token is the load-bearing one: it
     -- lets a pass ask Drive "what changed since?" instead of re-listing the
     -- project. Without it we rebuild the O(everything) scan ADR-0007 exists
@@ -283,19 +287,51 @@ create table sheet (
 create index on sheet (joint_id, type, generated_at desc);
 
 
+-- One row per attempt, written BEFORE anything is sent to Merit.
+--
+-- Merit's API creates a blank inspection first and fills it second, and
+-- neither step can be undone from here. Recording the attempt first means a
+-- crash at any point leaves a row saying so -- 'pending' with or without an
+-- inspection id -- rather than an inspection in Merit that this system has
+-- no memory of making, and that a retry would then duplicate.
+--
+--   pending    recorded; Merit may or may not have been written to yet
+--   saved      Merit accepted the inspection
+--   failed     Merit refused or could not be reached; inspection_id, if
+--              set, names a blank inspection left behind in Merit
+--   abandoned  an operator overrode a pending attempt whose outcome was
+--              never learned
+create type merit_upload_status as enum ('pending', 'saved', 'failed', 'abandoned');
+
 create table merit_upload (
     id             uuid primary key default gen_random_uuid(),
     joint_id       uuid not null references joint(id) on delete cascade,
+    status         merit_upload_status not null default 'pending',
 
-    inspection_id  text not null,
     riser_id       text not null,
+    -- Assigned by Merit when the blank inspection is created; null until
+    -- then, and recorded the moment it is known.
+    inspection_id  text,
 
     -- The exact sheets sent, by id and by hash at the time of sending.
     sheets         jsonb not null,
+    -- The exact payload sent. With the hashes above, this is the answer to
+    -- "what did Merit receive" without asking Merit.
+    payload        jsonb,
+    error          text,
 
-    uploaded_at    timestamptz not null default now(),
+    started_at     timestamptz not null default now(),
+    finished_at    timestamptz,
+    -- Null when the system uploaded unattended (ADR-0006).
     uploaded_by    uuid references auth.users(id)
 );
+
+create index on merit_upload (joint_id, started_at);
+
+-- At most one attempt in flight per joint. Two operators pressing upload at
+-- the same moment would otherwise both create an inspection in Merit.
+create unique index merit_upload_one_pending
+    on merit_upload (joint_id) where status = 'pending';
 
 
 -- ---------------------------------------------------------------------------

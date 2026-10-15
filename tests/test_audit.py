@@ -252,11 +252,13 @@ def test_nested_transactions_do_not_commit_early(repo):
 # ---------------------------------------------------------------------------
 
 APP = pathlib.Path(__file__).resolve().parent.parent / "app"
-# The worker is checked as well as the service: it is the one place that
-# approves sheets, and it does so with nobody watching.
-CHECKED = ("service.py", "worker.py")
+# The worker is checked as well as the service: it approves sheets with
+# nobody watching. And upload.py, because what reaches Merit is the third
+# thing ADR-0008 promises the trail can answer.
+CHECKED = ("service.py", "worker.py", "upload.py")
 MUTATORS = ("add_extraction", "add_sheet", "set_claim", "release_claim",
-            "approve_sheets")
+            "approve_sheets", "set_project_merit_site", "set_joint_serial",
+            "start_merit_upload", "set_merit_inspection", "finish_merit_upload")
 
 
 def _state_changing_functions():
@@ -271,8 +273,9 @@ def _state_changing_functions():
 
 def test_there_are_state_changing_functions_to_check():
     names = [n for n, _ in _state_changing_functions()]
-    assert len(names) >= 5
+    assert len(names) >= 9
     assert "worker.py:run_project" in names
+    assert "upload.py:upload_joint" in names
 
 
 def test_every_state_change_is_recorded():

@@ -21,6 +21,12 @@ envVarGroups:
         sync: false
       - key: GOOGLE_SHARED_DRIVE_ID    # empty if projects live in My Drive
         sync: false
+      # The system's own Merit account (ADR-0012). If unset, the service
+      # still extracts and generates; uploads report Merit as unconfigured.
+      - key: MERIT_EMAIL
+        sync: false
+      - key: MERIT_PASSWORD
+        sync: false
       - key: GOOGLE_SERVICE_ACCOUNT_FILE
         value: /etc/secrets/service-account.json
       - key: PYTHON_VERSION

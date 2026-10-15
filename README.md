@@ -20,12 +20,14 @@ lib/            the domain core, carried over unchanged
 app/            the hosted service
   api.py          HTTP layer — signed-in operators only
   service.py      what the system does; both entry points call this
+  upload.py       approval and upload to Merit — the gate
   worker.py       the unattended pass (python -m app.worker)
   reconcile.py    Drive -> database, by change token
   repository.py   persistence seam + in-memory fake
   postgres.py     the real repository (Supabase Postgres)
   drive.py        Drive seam + fake;  google_drive.py the real one
   auth.py         operator identity (Supabase Auth)
+  merit.py        Merit seam + fake, signed in as the system
 db/migrations/  database schema
 docs/adr/       architectural decisions
 tests/          no UI, no network, no database, no API key required
@@ -49,7 +51,7 @@ loading a project used to stall for minutes (ADR-0007).
 
 1. `CONTEXT.md` — the vocabulary. Terms are used precisely and the glossary
    wins over any code that disagrees with it.
-2. `docs/adr/` — why the system is shaped the way it is. `0005`–`0010` cover
+2. `docs/adr/` — why the system is shaped the way it is. `0005`–`0012` cover
    this platform; `0001`–`0004` cover the domain and predate it.
 3. `db/migrations/0001_core.sql` — the schema, which encodes most of the
    domain decisions in one readable place.

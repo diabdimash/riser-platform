@@ -100,6 +100,12 @@ def _photograph(drive, project, short=SHORT, types=tuple(WIDTH)):
             for t in types}
 
 
+def _approved(repo):
+    """Every approved sheet, read the way production reads it."""
+    return [s for j in repo.joints.values() for s in repo.sheets_for(j.id)
+            if s.approved_at is not None]
+
+
 def _events(repo, event):
     return [e for e in repo.audit if e["event"] == event]
 
@@ -131,7 +137,7 @@ def test_assisted_projects_leave_approval_to_a_person(repo, drive):
 
     assert run.generated == 1
     assert run.approved == 0 and run.flagged == 0
-    assert repo.approvals == {}
+    assert _approved(repo) == []
     assert _events(repo, "joint.auto_approved") == []
 
 
@@ -234,7 +240,8 @@ def test_an_autonomous_project_approves_a_clean_joint(repo, drive):
     assert run.approved == 1 and run.flagged == 0
     joint = repo.list_joints(project.id)[0]
     sheets = repo.sheets_for(joint.id)
-    assert {repo.approvals[s.id] for s in sheets} == {None}   # by the system
+    assert all(s.approved_at is not None for s in sheets)
+    assert {s.approved_by for s in sheets} == {None}          # by the system
     [entry] = _events(repo, "joint.auto_approved")
     assert entry["actor"] == "system"
     assert entry["detail"]["sheets"] == len(sheets)
@@ -250,7 +257,7 @@ def test_an_autonomous_project_still_sends_a_doubtful_joint_to_a_person(repo, dr
 
     assert run.generated == 1            # sheets are built either way
     assert run.approved == 0 and run.flagged == 1
-    assert repo.approvals == {}
+    assert _approved(repo) == []
     [entry] = _events(repo, "joint.flagged_for_review")
     assert "inspector initials unclear" in entry["detail"]["warnings"]
 

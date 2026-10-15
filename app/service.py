@@ -285,6 +285,18 @@ def generate_sheets(
 # Review — what an operator does between extraction and upload
 # ---------------------------------------------------------------------------
 
+def current_sheets(repo: Repository, joint_id: str) -> dict:
+    """``{sheet_type: SheetRecord}`` — the newest sheet of each type.
+
+    Older rows are history: they stay exactly as they were, approved or not,
+    and nothing downstream reads them as current.
+    """
+    current = {}
+    for sheet in repo.sheets_for(joint_id):        # oldest first
+        current[sheet.type] = sheet
+    return current
+
+
 class NotAMember(Exception):
     """This operator has no business seeing this project."""
 
@@ -408,9 +420,17 @@ def review_queue(repo: Repository, project_id: str, operator_id: str) -> list:
             for f in (rec.findings.get("findings") or [])
             if isinstance(f.get("condition"), int)
         ]
+        sheets = current_sheets(repo, joint.id)
+        uploads = repo.merit_uploads_for(joint.id)
         rows.append({
             "short_number": joint.short_number,
             "serial_number": joint.serial_number,
+            "sheet_types": sorted(sheets),
+            "approved": bool(sheets) and all(
+                s.approved_at is not None for s in sheets.values()),
+            # The latest attempt's state, so a failed or unresolved upload
+            # is visible in the queue rather than only in a joint's history.
+            "merit_status": uploads[-1].status if uploads else None,
             "photo_types": sorted(latest),
             "finding_count": sum(
                 len(r.findings.get("findings") or []) for r in latest.values()
@@ -420,6 +440,10 @@ def review_queue(repo: Repository, project_id: str, operator_id: str) -> list:
             "claimed_by": claim["operator_id"] if claim else None,
         })
     return rows
+
+
+def _iso(value):
+    return value.isoformat() if hasattr(value, "isoformat") else value
 
 
 def joint_history(repo: Repository, project_id: str, short_number: str,
@@ -463,10 +487,24 @@ def joint_history(repo: Repository, project_id: str, short_number: str,
         "serial_number": joint.serial_number,
         "findings_versions": versions,
         "sheets": [
-            {"type": s.type, "content_hash": s.content_hash,
+            {"id": s.id, "type": s.type, "content_hash": s.content_hash,
              "drive_file_id": s.drive_file_id, "generated_by": s.generated_by,
-             "built_from": s.built_from}
+             "built_from": s.built_from,
+             "approved_at": _iso(s.approved_at),
+             # None on an approved sheet means the system approved it.
+             "approved_by": s.approved_by}
             for s in repo.sheets_for(joint.id)
+        ],
+        # The third audit question: exactly what went to Merit. Each attempt
+        # names the sheets by id and hash, and keeps the payload as sent.
+        "merit_uploads": [
+            {"id": u.id, "status": u.status, "inspection_id": u.inspection_id,
+             "riser_id": u.riser_id, "sheets": u.sheets,
+             "uploaded_by": u.uploaded_by, "error": u.error,
+             "has_payload": u.payload is not None,
+             "started_at": _iso(u.started_at),
+             "finished_at": _iso(u.finished_at)}
+            for u in repo.merit_uploads_for(joint.id)
         ],
         "events": [
             {"event": e["event"], "actor": e["actor"],

@@ -211,23 +211,17 @@ class MeritClient:
                                 .get("inspection", {})
                                 .get("id", "?"))
 
-        # Save payload to disk for debugging
-        import json
-        debug_path = Path(f"merit_payload_{inspection_id[:8]}.json")
-        try:
-            debug_path.write_text(json.dumps(payload, indent=2, default=str),
-                                  encoding="utf-8")
-            logger.info("Payload saved to %s", debug_path)
-        except Exception:
-            pass
+        # No copy of the payload is written to disk here. The desktop app did
+        # that for debugging; on a server it would leave inspection data in
+        # the working directory of a shared machine. The hosted service
+        # records the exact payload in the database instead (merit_upload).
 
         url = f"{self.base_url}/saveInspection"
         data = self._post(url, json=payload)
 
         if data is None:
             raise MeritAPIError(
-                f"saveInspection failed for {inspection_id}. "
-                f"Debug payload: {debug_path}",
+                f"saveInspection failed for {inspection_id}.",
                 endpoint="saveInspection",
             )
 

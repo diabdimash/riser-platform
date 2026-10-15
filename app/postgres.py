@@ -24,15 +24,18 @@ import threading
 from contextlib import contextmanager
 from typing import Optional
 
+from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .repository import (
     ExtractionRecord,
     Joint,
+    MeritUpload,
     Photo,
     Project,
     SheetRecord,
+    UploadInProgress,
 )
 
 
@@ -103,13 +106,14 @@ class PostgresRepository:
         with self._conn() as con:
             row = con.execute(
                 "select id, name, riser_model, autonomy, "
-                "       drive_folder_id, output_drive_folder_id "
+                "       drive_folder_id, output_drive_folder_id, merit_site_id "
                 "from project where id = %s and archived_at is null",
                 (project_id,),
             ).fetchone()
         if row is None:
             return None
-        return Project(str(row[0]), row[1], row[2], row[3], row[4], row[5])
+        return Project(str(row[0]), row[1], row[2], row[3], row[4], row[5],
+                       row[6])
 
     def get_or_create_joint(self, project_id: str, short_number: str) -> Joint:
         # Upsert rather than select-then-insert: two photos of the same joint
@@ -387,10 +391,11 @@ class PostgresRepository:
         with self._conn() as con:
             rows = con.execute(
                 "select id, name, riser_model, autonomy, "
-                "       drive_folder_id, output_drive_folder_id "
+                "       drive_folder_id, output_drive_folder_id, merit_site_id "
                 "from project where archived_at is null order by name",
             ).fetchall()
-        return [Project(str(r[0]), r[1], r[2], r[3], r[4], r[5]) for r in rows]
+        return [Project(str(r[0]), r[1], r[2], r[3], r[4], r[5], r[6])
+                for r in rows]
 
     def audit_for_project(self, project_id) -> list:
         with self._conn() as con:
@@ -431,23 +436,95 @@ class PostgresRepository:
             ).fetchone()
         return row[0] if row else None
 
-    def approve_sheets(self, joint_id, approver_id=None) -> int:
-        # The newest sheet of each type is the current one; older rows are
-        # history and stay unapproved, exactly as they were.
+    def approve_sheets(self, sheet_ids, approver_id=None) -> int:
+        # Exactly the sheets named. Already-approved ones keep their original
+        # approver and time; approval is a fact about a moment, not a flag.
+        if not sheet_ids:
+            return 0
         with self._conn() as con:
             rows = con.execute(
                 """
                 update sheet set approved_at = now(), approved_by = %s
-                where id in (
-                    select distinct on (type) id from sheet
-                    where joint_id = %s
-                    order by type, generated_at desc
-                )
+                where id = any(%s::uuid[]) and approved_at is null
                 returning id
                 """,
-                (approver_id, joint_id),
+                (approver_id, list(sheet_ids)),
             ).fetchall()
         return len(rows)
+
+    # -- Merit ----------------------------------------------------------------
+
+    def set_project_merit_site(self, project_id, site_id) -> None:
+        with self._conn() as con:
+            con.execute("update project set merit_site_id = %s where id = %s",
+                        (site_id, project_id))
+
+    def set_joint_serial(self, joint_id, serial_number) -> None:
+        with self._conn() as con:
+            con.execute("update joint set serial_number = %s where id = %s",
+                        (serial_number, joint_id))
+
+    _UPLOAD_COLUMNS = (
+        "id, joint_id, status::text, riser_id, sheets, inspection_id, "
+        "payload, error, uploaded_by, started_at, finished_at"
+    )
+
+    @staticmethod
+    def _upload(r) -> MeritUpload:
+        return MeritUpload(
+            id=str(r[0]), joint_id=str(r[1]), status=r[2], riser_id=r[3],
+            sheets=r[4] or [], inspection_id=r[5], payload=r[6], error=r[7],
+            uploaded_by=str(r[8]) if r[8] else None,
+            started_at=r[9], finished_at=r[10],
+        )
+
+    def merit_uploads_for(self, joint_id) -> list:
+        with self._conn() as con:
+            rows = con.execute(
+                f"select {self._UPLOAD_COLUMNS} from merit_upload "
+                "where joint_id = %s order by started_at",
+                (joint_id,),
+            ).fetchall()
+        return [self._upload(r) for r in rows]
+
+    def start_merit_upload(self, joint_id, riser_id, sheets,
+                           uploaded_by=None) -> MeritUpload:
+        try:
+            with self._conn() as con:
+                row = con.execute(
+                    f"""
+                    insert into merit_upload (joint_id, riser_id, sheets,
+                                              uploaded_by)
+                    values (%s, %s, %s, %s)
+                    returning {self._UPLOAD_COLUMNS}
+                    """,
+                    (joint_id, riser_id, Jsonb(sheets), uploaded_by),
+                ).fetchone()
+        except UniqueViolation as e:
+            # The partial index: another attempt is already in flight.
+            raise UploadInProgress(joint_id) from e
+        return self._upload(row)
+
+    def set_merit_inspection(self, upload_id, inspection_id) -> None:
+        with self._conn() as con:
+            con.execute(
+                "update merit_upload set inspection_id = %s where id = %s",
+                (inspection_id, upload_id),
+            )
+
+    def finish_merit_upload(self, upload_id, status, payload=None,
+                            error=None) -> None:
+        with self._conn() as con:
+            con.execute(
+                """
+                update merit_upload
+                set status = %s::merit_upload_status, payload = %s,
+                    error = %s, finished_at = now()
+                where id = %s
+                """,
+                (status, Jsonb(payload) if payload is not None else None,
+                 error, upload_id),
+            )
 
     def set_project_output_folder(self, project_id, folder_id) -> None:
         with self._conn() as con:
@@ -502,12 +579,14 @@ class PostgresRepository:
         with self._conn() as con:
             rows = con.execute(
                 "select id, joint_id, type::text, content_hash, built_from, "
-                "       generated_by::text, drive_file_id "
+                "       generated_by::text, drive_file_id, approved_at, "
+                "       approved_by "
                 "from sheet where joint_id = %s order by generated_at",
                 (joint_id,),
             ).fetchall()
         return [SheetRecord(str(r[0]), str(r[1]), r[2], r[3], r[4] or [],
-                            r[5], r[6]) for r in rows]
+                            r[5], r[6], r[7], str(r[8]) if r[8] else None)
+                for r in rows]
 
     def audit_for(self, joint_id: str) -> list:
         with self._conn() as con:

@@ -17,11 +17,14 @@ Per project:
   2. extract whatever lacks findings      — the expensive step, and bounded
   3. generate sheets for joints that are complete and out of date
   4. Autonomous projects only: approve the clean joints, flag the rest
-  5. copy the audit trail into the project's Drive folder
+  5. upload approved joints to Merit that have never been attempted
+  6. copy the audit trail into the project's Drive folder
 
 Step 4 is the only place the autonomy setting changes anything, which is what
 ADR-0009 says it should be: everything before the gate happens either way, and
-only the gate moves.
+only the gate moves. Step 5 does not care who approved a joint — an operator
+in an Assisted project, or the system in an Autonomous one. Approval is the
+permission; the upload is mechanical.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Optional
 
-from . import service
+from . import service, upload
 from .reconcile import reconcile_project
 
 logger = logging.getLogger(__name__)
@@ -58,6 +61,8 @@ class ProjectRun:
     generated: int = 0
     approved: int = 0
     flagged: int = 0
+    uploaded: int = 0
+    upload_failures: int = 0
     audit_exported: bool = False
     errors: list = field(default_factory=list)
 
@@ -65,13 +70,17 @@ class ProjectRun:
 # ---------------------------------------------------------------------------
 
 def run_project(repo, drive, extractor, project_id: str,
-                max_extractions: Optional[int] = None) -> ProjectRun:
+                max_extractions: Optional[int] = None,
+                merit=None) -> ProjectRun:
     """One project's unattended pass.
 
     ``max_extractions`` bounds what a single run will spend. Two thousand
     photographs dropped into a folder should not become one unbounded run; the
     next pass picks up where this one stopped, because the queue is a question
     asked of the database each time rather than something held in memory.
+
+    ``merit`` None skips uploading entirely — a deployment with no Merit
+    account configured still extracts and generates.
     """
     project = repo.get_project(project_id)
     if project is None:
@@ -140,15 +149,21 @@ def run_project(repo, drive, extractor, project_id: str,
                            detail={"warnings": warnings})
             continue
 
+        approving = list(service.current_sheets(repo, joint.id).values())
         with repo.transaction():
-            count = repo.approve_sheets(joint.id, approver_id=None)
+            count = repo.approve_sheets([s.id for s in approving],
+                                        approver_id=None)
             repo.add_audit(event="joint.auto_approved", actor="system",
                            project_id=project_id, joint_id=joint.id,
                            detail={"sheets": count,
                                    "reason": "no warnings, autonomous project"})
         run.approved += 1
 
-    # 5. Off-site copy of the trail -------------------------------------------
+    # 5. Upload ---------------------------------------------------------------
+    if merit is not None and project.merit_site_id:
+        _upload_approved(repo, drive, merit, project, run)
+
+    # 6. Off-site copy of the trail -------------------------------------------
     try:
         export_audit(repo, drive, project)
         run.audit_exported = True
@@ -160,7 +175,8 @@ def run_project(repo, drive, extractor, project_id: str,
 
 
 def run_all(repo, drive, extractor,
-            max_extractions_per_project: Optional[int] = None) -> list:
+            max_extractions_per_project: Optional[int] = None,
+            merit=None) -> list:
     """Every active project, one after another.
 
     A failing project does not stop the rest. One unshared Drive folder should
@@ -170,7 +186,8 @@ def run_all(repo, drive, extractor,
     for project in repo.list_active_projects():
         try:
             runs.append(run_project(repo, drive, extractor, project.id,
-                                    max_extractions=max_extractions_per_project))
+                                    max_extractions=max_extractions_per_project,
+                                    merit=merit))
         except Exception as e:
             logger.exception("pass failed for project %s", project.id)
             runs.append(ProjectRun(project.id, name=project.name, errors=[str(e)]))
@@ -201,6 +218,34 @@ def _extract_one(repo, drive, extractor, project, joints_by_id, photo_id) -> Non
                           image, filename=photo.filename,
                           drive_file_id=photo.drive_file_id,
                           drive_version=version)
+
+
+def _upload_approved(repo, drive, merit, project, run: ProjectRun) -> None:
+    """Send every approved, never-attempted joint to Merit.
+
+    A joint with an earlier attempt of any kind is left alone: a failure may
+    have left a blank inspection in Merit, and retrying unattended would add
+    another every hour. Those wait for an operator, who can see why.
+    """
+    lookup = None
+    for joint in repo.list_joints(project.id):
+        if not upload.ready_for_upload(repo, joint):
+            continue
+        try:
+            if lookup is None:
+                # Once per project per pass, and only if something is ready.
+                lookup = merit.riser_lookup(project.merit_site_id)
+            upload.upload_joint(repo, drive, merit, project.id,
+                                joint.short_number, riser_lookup=lookup)
+            run.uploaded += 1
+        except upload.UploadRefused as e:
+            # Nothing was sent. Usually a missing serial number; it will be
+            # tried again next pass, once someone has fixed what it names.
+            run.errors.append(f"upload {joint.short_number}: {e}")
+        except Exception as e:
+            run.upload_failures += 1
+            run.errors.append(f"upload {joint.short_number}: {e}")
+            logger.exception("upload failed for %s", joint.short_number)
 
 
 def _out_of_date(repo, joint, latest) -> bool:
@@ -268,24 +313,33 @@ def main() -> int:
     from lib.vision import ApiVisionExtractor
 
     from .google_drive import GoogleDrive
+    from .merit import LiveMerit, MeritUnavailable
     from .postgres import PostgresRepository
 
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
     cap = os.environ.get("WORKER_MAX_EXTRACTIONS_PER_PROJECT")
+    try:
+        merit = LiveMerit.from_env()
+    except MeritUnavailable as e:
+        logger.warning("Merit uploads disabled: %s", e)
+        merit = None
+
     runs = run_all(
         PostgresRepository.from_env(),
         GoogleDrive.from_env(),
         ApiVisionExtractor(os.environ["ANTHROPIC_API_KEY"]),
         max_extractions_per_project=int(cap) if cap else None,
+        merit=merit,
     )
 
     for r in runs:
         logger.info("%s: extracted=%d failed=%d generated=%d approved=%d "
-                    "flagged=%d errors=%d", r.name or r.project_id, r.extracted,
-                    r.extraction_failures, r.generated, r.approved, r.flagged,
-                    len(r.errors))
+                    "flagged=%d uploaded=%d upload_failed=%d errors=%d",
+                    r.name or r.project_id, r.extracted, r.extraction_failures,
+                    r.generated, r.approved, r.flagged, r.uploaded,
+                    r.upload_failures, len(r.errors))
         for e in r.errors:
             logger.warning("%s: %s", r.name or r.project_id, e)
 

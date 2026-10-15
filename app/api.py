@@ -5,9 +5,9 @@ logic that appears here is in the wrong place — the service layer is what gets
 tested, scheduled, and eventually driven by the reconcile pass, and none of
 those go through HTTP.
 
-All three dependencies — the repository, the vision extractor, and Drive —
-arrive through FastAPI's override mechanism, so the tests exercise real request
-handling with no database, no network and no API key.
+Every dependency — the repository, the vision extractor, Drive, Merit and the
+authenticator — arrives through FastAPI's override mechanism, so the tests
+exercise real request handling with no database, no network and no API key.
 
 EVERY project-scoped endpoint requires a signed-in operator AND a membership
 check. Authentication alone is not enough: the backend connects as the service
@@ -36,7 +36,7 @@ from PIL import Image
 
 from lib.vision import ApiVisionExtractor, VisionExtractorError
 
-from . import service
+from . import service, upload
 from .auth import InvalidToken, Operator
 from .reconcile import reconcile_project
 from .repository import Repository
@@ -385,3 +385,116 @@ def joint_history(
         return service.joint_history(repo, project_id, short_number, operator.id)
     except (service.NotAMember, service.ProjectNotFound) as e:
         raise _guard(e)
+
+
+# ---------------------------------------------------------------------------
+# The gate and Merit (ADR-0009, ADR-0012)
+# ---------------------------------------------------------------------------
+
+def get_merit():
+    """The Merit seam. Overridden in tests with a fake.
+
+    The system's own Merit account, read from the environment here and held
+    nowhere else — operators never see or supply it.
+    """
+    from .merit import LiveMerit, MeritUnavailable
+    try:
+        return LiveMerit.from_env()
+    except MeritUnavailable:
+        raise HTTPException(503, "Merit is not configured.")
+
+
+@app.put("/projects/{project_id}/merit-site")
+def set_merit_site(
+    project_id: str,
+    site_id: str = Body(..., embed=True),
+    repo: Repository = Depends(get_repository),
+    operator: Operator = Depends(current_operator),
+):
+    try:
+        upload.set_merit_site(repo, project_id, site_id, operator.id)
+    except (service.NotAMember, service.ProjectNotFound) as e:
+        raise _guard(e)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return {"merit_site_id": site_id.strip()}
+
+
+@app.put("/projects/{project_id}/serials")
+def set_serials(
+    project_id: str,
+    serials: dict = Body(...),
+    repo: Repository = Depends(get_repository),
+    operator: Operator = Depends(current_operator),
+):
+    """Import the joint dictionary: ``{short number: serial number}``."""
+    try:
+        count = upload.set_serials(repo, project_id, serials, operator.id)
+    except (service.NotAMember, service.ProjectNotFound) as e:
+        raise _guard(e)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return {"imported": count}
+
+
+@app.post("/projects/{project_id}/joints/{short_number}/approve")
+def approve(
+    project_id: str,
+    short_number: str,
+    reviewed: dict = Body(...),
+    repo: Repository = Depends(get_repository),
+    operator: Operator = Depends(current_operator),
+):
+    """Accept a joint's sheets exactly as reviewed.
+
+    The body maps each sheet type to the content hash the operator was
+    looking at. 409 if any has changed since — the operator reviews again.
+    """
+    try:
+        count = upload.approve_joint(repo, project_id, short_number,
+                                     operator.id, reviewed)
+    except (service.NotAMember, service.ProjectNotFound) as e:
+        raise _guard(e)
+    except upload.ApprovalRefused as e:
+        raise HTTPException(409, str(e))
+    return {"approved": count}
+
+
+@app.post("/projects/{project_id}/joints/{short_number}/merit-upload")
+def upload_to_merit(
+    project_id: str,
+    short_number: str,
+    force: bool = False,
+    repo: Repository = Depends(get_repository),
+    drive=Depends(get_drive),
+    operator: Operator = Depends(current_operator),
+    merit=Depends(get_merit),
+):
+    """Send an approved joint to Merit now, rather than on the next pass.
+
+    409 when the joint is not ready and nothing was sent. 502 when Merit was
+    written to and the upload did not complete; the response names any
+    inspection left behind, which the joint's history also records.
+    """
+    from lib.merit.client import MeritAPIError
+
+    from .merit import MeritUnavailable
+
+    try:
+        record = upload.upload_joint(repo, drive, merit, project_id,
+                                     short_number, operator_id=operator.id,
+                                     force=force)
+    except (service.NotAMember, service.ProjectNotFound) as e:
+        raise _guard(e)
+    except upload.UploadRefused as e:
+        raise HTTPException(409, str(e))
+    except upload.UploadFailed as e:
+        raise HTTPException(502, {"error": str(e), "upload_id": e.upload_id,
+                                  "inspection_id": e.inspection_id})
+    except (MeritAPIError, MeritUnavailable) as e:
+        # Before anything was recorded: the riser lookup could not be made.
+        raise HTTPException(503, f"Merit is unavailable: {e}")
+
+    return {"upload_id": record.id, "status": record.status,
+            "inspection_id": record.inspection_id,
+            "riser_id": record.riser_id, "sheets": record.sheets}
