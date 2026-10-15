@@ -49,6 +49,11 @@ class Authenticator(Protocol):
         ...
 
 
+# Tolerance for clock difference between Supabase and this server. Also
+# extends expiry by as much, which is negligible against an hour-long token.
+CLOCK_SKEW_SECONDS = 60
+
+
 class SupabaseAuthenticator:
     """Verifies a Supabase-issued JWT, locally.
 
@@ -109,6 +114,11 @@ class SupabaseAuthenticator:
                 algorithms=[algorithm],
                 audience=self._audience,
                 issuer=self._issuer,
+                # Supabase's clock and ours are never in exact step, and
+                # PyJWT refuses a token issued even a second "in the future".
+                # Without slack, sign-in fails at random for whoever's token
+                # was minted on the fast side of the gap.
+                leeway=CLOCK_SKEW_SECONDS,
             )
         except InvalidToken:
             raise

@@ -379,6 +379,34 @@ def test_a_token_signed_with_the_projects_key_is_accepted():
     assert operator.display_name == "Di Abdimash"
 
 
+def test_a_token_from_a_slightly_fast_clock_is_accepted():
+    """Found on the first real sign-in: Supabase's clock ran a second ahead
+    of ours, and a token "issued in the future" was refused."""
+    import time
+    key = _ec_key()
+    token = _signed(key, iat=int(time.time()) + 5)
+
+    assert _auth(key.public_key()).authenticate(token).id == "user-123"
+
+
+def test_a_token_issued_well_in_the_future_is_still_refused():
+    import time
+    key = _ec_key()
+    token = _signed(key, iat=int(time.time()) + 600)
+
+    with pytest.raises(InvalidToken):
+        _auth(key.public_key()).authenticate(token)
+
+
+def test_an_expired_token_is_refused():
+    import time
+    key = _ec_key()
+    token = _signed(key, exp=int(time.time()) - 600)
+
+    with pytest.raises(InvalidToken):
+        _auth(key.public_key()).authenticate(token)
+
+
 def test_a_token_signed_with_some_other_key_is_refused():
     ours, theirs = _ec_key(), _ec_key()
 
