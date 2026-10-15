@@ -100,3 +100,46 @@ def test_changes_need_more_than_a_viewer():
            if any(f".{w}(" in ast.unparse(node) for w in writers)
            and "viewer" in _required_roles(node)]
     assert not lax, f"these write but only require viewer: {lax}"
+
+
+# ---------------------------------------------------------------------------
+# The pages (ADR-0015)
+# ---------------------------------------------------------------------------
+
+PAGES = APP / "web" / "pages.py"
+PUBLIC_PAGES = {"/", "/login", "/auth/google", "/auth/callback", "/logout"}
+
+
+def _page_routes():
+    tree = ast.parse(PAGES.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        for d in node.decorator_list:
+            if (isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
+                    and d.args and isinstance(d.args[0], ast.Constant)):
+                yield d.func.attr, d.args[0].value, node
+
+
+def test_there_are_pages_to_check():
+    assert len(list(_page_routes())) >= 8
+
+
+def test_every_page_but_sign_in_needs_a_signed_in_operator():
+    open_pages = [path for _, path, node in _page_routes()
+                  if path not in PUBLIC_PAGES and "web_operator" not in ast.unparse(node)]
+    assert not open_pages, f"pages anyone can open: {open_pages}"
+
+
+def test_every_project_page_checks_the_role():
+    unchecked = [path for _, path, node in _page_routes()
+                 if "{project_id}" in path and "_member(" not in ast.unparse(node)]
+    assert not unchecked, f"project pages without a role check: {unchecked}"
+
+
+def test_every_change_must_come_from_our_own_pages():
+    """Cookies travel with any site's form; same_origin is what stops that."""
+    unguarded = [path for method, path, node in _page_routes()
+                 if method in ("post", "put", "patch", "delete")
+                 and "same_origin" not in ast.unparse(node)]
+    assert not unguarded, f"state-changing pages without the origin check: {unguarded}"

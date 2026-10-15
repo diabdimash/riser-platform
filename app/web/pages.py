@@ -1,0 +1,342 @@
+"""The pages (ADR-0015).
+
+Server-rendered: every page is built here from the same service layer the API
+uses, and the browser receives finished HTML. Nothing here decides what an
+operator may do — that is ``service.require_role``, exactly as for the API —
+it only decides how the answer looks.
+
+Two guards apply to every page and are easy to forget, so they are
+structural rather than per-route:
+
+  * ``web_operator`` — a page needs a signed-in operator, and renews an
+    expired access token from the refresh cookie on the way through.
+  * ``same_origin`` — every state-changing request must come from one of our
+    own pages. Session cookies are sent by the browser automatically, so
+    without this any other site could submit a form that acts as the
+    signed-in operator.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+from typing import Optional
+from urllib.parse import quote, urlparse
+
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+from .. import service
+from ..auth import InvalidToken, Operator
+from ..deps import get_authenticator, get_repository
+from ..repository import Repository
+from . import session as sess
+
+router = APIRouter(include_in_schema=False)
+templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+
+
+# ---------------------------------------------------------------------------
+# Settings and seams
+# ---------------------------------------------------------------------------
+
+def public_base_url() -> str:
+    """Where browsers reach this server; Google sends them back here."""
+    return os.environ.get("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
+
+
+def password_login_enabled() -> bool:
+    """Email-and-password sign-in, for test accounts only (spec decision 9)."""
+    return os.environ.get("WEB_PASSWORD_LOGIN") == "1"
+
+
+def get_sessions():
+    """The Supabase session exchange. Overridden in tests with a fake."""
+    return sess.SupabaseSessions.from_env()
+
+
+def _secure_cookies() -> bool:
+    return public_base_url().startswith("https://")
+
+
+def _set_session(response, tokens: sess.Tokens) -> None:
+    common = dict(httponly=True, samesite="lax", secure=_secure_cookies(), path="/")
+    response.set_cookie(sess.ACCESS_COOKIE, tokens.access_token,
+                        max_age=tokens.expires_in, **common)
+    response.set_cookie(sess.REFRESH_COOKIE, tokens.refresh_token,
+                        max_age=sess.SESSION_DAYS * 86400, **common)
+
+
+def _clear_session(response) -> None:
+    for name in (sess.ACCESS_COOKIE, sess.REFRESH_COOKIE):
+        response.delete_cookie(name, path="/")
+
+
+def _safe_next(value: Optional[str]) -> str:
+    """Only a path on this site. "//evil.example" is a URL, not a path."""
+    if value and value.startswith("/") and not value.startswith("//") \
+            and "\\" not in value:
+        return value
+    return "/projects"
+
+
+# ---------------------------------------------------------------------------
+# Guards
+# ---------------------------------------------------------------------------
+
+class LoginRequired(Exception):
+    def __init__(self, next_path: str):
+        self.next_path = next_path
+
+
+class PageNotFound(Exception):
+    pass
+
+
+class PageForbidden(Exception):
+    def __init__(self, message: str):
+        self.message = message
+
+
+def web_operator(request: Request, authenticator=Depends(get_authenticator),
+                 sessions=Depends(get_sessions)) -> Operator:
+    """The signed-in operator, renewing an expired session on the way.
+
+    New tokens are left on ``request.state`` for :func:`page` to write back,
+    because a page returns its own response object.
+    """
+    access = request.cookies.get(sess.ACCESS_COOKIE)
+    if access:
+        try:
+            return authenticator.authenticate(access)
+        except InvalidToken:
+            pass                                   # expired, most likely
+
+    refresh = request.cookies.get(sess.REFRESH_COOKIE)
+    if refresh:
+        try:
+            tokens = sessions.refresh(refresh)
+            operator = authenticator.authenticate(tokens.access_token)
+            request.state.new_session = tokens
+            return operator
+        except (sess.SignInFailed, InvalidToken):
+            pass
+
+    path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+    raise LoginRequired(path)
+
+
+def same_origin(request: Request) -> None:
+    """Refuse a state-changing request that did not come from our own pages.
+
+    Browsers send ``Origin`` on every cross-site POST; ``Referer`` is the
+    fallback. A request carrying neither is refused too — no page of ours
+    produces one, and an attacker can sometimes arrange for both to be absent.
+    """
+    expected = urlparse(public_base_url()).netloc
+    source = request.headers.get("origin") or request.headers.get("referer")
+    if not source or urlparse(source).netloc != expected:
+        raise PageForbidden("This request did not come from this site.")
+
+
+def _member(repo: Repository, project_id: str, operator: Operator,
+            minimum: str) -> str:
+    """Role check for pages: the same rule as the API, shown as pages."""
+    try:
+        return service.require_role(repo, project_id, operator.id, minimum)
+    except (service.NotAMember, service.ProjectNotFound):
+        raise PageNotFound()
+    except service.NotPermitted as e:
+        raise PageForbidden(str(e))
+
+
+# ---------------------------------------------------------------------------
+# Rendering
+# ---------------------------------------------------------------------------
+
+STATUS_LABELS = {
+    "no_photos": "No photos", "found": "Found", "reading": "Reading",
+    "read": "Read", "sheets_ready": "Sheets ready", "approved": "Approved",
+    "upload_pending": "Upload pending", "upload_failed": "Upload failed",
+    "uploaded": "Uploaded",
+}
+ROLE_LABELS = {"viewer": "Viewer", "editor": "Editor", "reviewer": "Reviewer",
+               "admin": "Project admin"}
+templates.env.globals.update(STATUS_LABELS=STATUS_LABELS, ROLE_LABELS=ROLE_LABELS,
+                             JOINT_STATUSES=service.JOINT_STATUSES)
+
+
+def _asset_version() -> str:
+    """A fingerprint of the static files, appended to their URLs.
+
+    Browsers cache stylesheets and scripts; without this, a deployment that
+    changes them is invisible to anyone whose cache still holds the old ones.
+    A content hash changes exactly when the files do.
+    """
+    import hashlib
+    digest = hashlib.sha256()
+    for f in sorted((Path(__file__).parent / "static").glob("*")):
+        digest.update(f.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+templates.env.globals["asset_version"] = _asset_version()
+
+
+def page(request: Request, name: str, status_code: int = 200, **context):
+    response = templates.TemplateResponse(request, name, context,
+                                          status_code=status_code)
+    new = getattr(request.state, "new_session", None)
+    if new is not None:
+        _set_session(response, new)
+    return response
+
+
+def natural_key(text: str):
+    """J2 before J10, PAR-33 before PAR-101."""
+    return [int(part) if part.isdigit() else part.lower()
+            for part in re.split(r"(\d+)", text or "")]
+
+
+# ---------------------------------------------------------------------------
+# Sign-in
+# ---------------------------------------------------------------------------
+
+@router.get("/")
+def home():
+    return RedirectResponse("/projects", status_code=303)
+
+
+@router.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, next: Optional[str] = None,
+               error: Optional[str] = None):
+    return page(request, "login.html", next=_safe_next(next), error=error,
+                password_login=password_login_enabled())
+
+
+@router.get("/auth/google")
+def sign_in_with_google(request: Request, next: Optional[str] = None,
+                        sessions=Depends(get_sessions)):
+    verifier = sess.new_verifier()
+    callback = f"{public_base_url()}/auth/callback?next={quote(_safe_next(next))}"
+    response = RedirectResponse(
+        sessions.authorize_url("google", callback, sess.challenge_for(verifier)),
+        status_code=303)
+    response.set_cookie(sess.VERIFIER_COOKIE, verifier, max_age=600,
+                        httponly=True, samesite="lax", secure=_secure_cookies(),
+                        path="/auth")
+    return response
+
+
+@router.get("/auth/callback")
+def sign_in_callback(request: Request, code: Optional[str] = None,
+                     next: Optional[str] = None,
+                     error_description: Optional[str] = None,
+                     sessions=Depends(get_sessions)):
+    verifier = request.cookies.get(sess.VERIFIER_COOKIE)
+    failure = error_description or (None if code and verifier else
+                                    "Sign-in did not complete. Please try again.")
+    tokens = None
+    if failure is None:
+        try:
+            tokens = sessions.exchange_code(code, verifier)
+        except sess.SignInFailed as e:
+            failure = f"Sign-in failed: {e}"
+    if tokens is None:
+        response = RedirectResponse(f"/login?error={quote(failure)}", status_code=303)
+    else:
+        response = RedirectResponse(_safe_next(next), status_code=303)
+        _set_session(response, tokens)
+    response.delete_cookie(sess.VERIFIER_COOKIE, path="/auth")
+    return response
+
+
+@router.post("/login")
+def sign_in_with_password(request: Request, email: str = Form(...),
+                          password: str = Form(...), next: str = Form("/projects"),
+                          sessions=Depends(get_sessions),
+                          _=Depends(same_origin)):
+    if not password_login_enabled():
+        raise PageNotFound()
+    try:
+        tokens = sessions.password(email.strip(), password)
+    except sess.SignInFailed as e:
+        return page(request, "login.html", status_code=401, next=_safe_next(next),
+                    error=str(e), password_login=True, email=email)
+    response = RedirectResponse(_safe_next(next), status_code=303)
+    _set_session(response, tokens)
+    return response
+
+
+@router.post("/logout")
+def sign_out(request: Request, sessions=Depends(get_sessions),
+             _=Depends(same_origin)):
+    access = request.cookies.get(sess.ACCESS_COOKIE)
+    if access:
+        sessions.sign_out(access)
+    response = RedirectResponse("/login", status_code=303)
+    _clear_session(response)
+    return response
+
+
+# ---------------------------------------------------------------------------
+# Projects and the dashboard
+# ---------------------------------------------------------------------------
+
+def _counts(rows) -> dict:
+    counts = {status: 0 for status in service.JOINT_STATUSES}
+    for row in rows:
+        counts[row["status"]] += 1
+    return counts
+
+
+@router.get("/projects", response_class=HTMLResponse)
+def projects_page(request: Request, operator: Operator = Depends(web_operator),
+                  repo: Repository = Depends(get_repository)):
+    projects = []
+    for project, role in repo.projects_for(operator.id):
+        rows = service.review_queue(repo, project.id, operator.id)
+        projects.append({"project": project, "role": role,
+                         "joints": len(rows), "counts": _counts(rows)})
+    return page(request, "projects.html", operator=operator, projects=projects,
+                system_admin=repo.is_system_admin(operator.id))
+
+
+def _dashboard_rows(repo, project_id, operator, status, q):
+    rows = service.review_queue(repo, project_id, operator.id)
+    counts = _counts(rows)
+    if status in service.JOINT_STATUSES:
+        rows = [r for r in rows if r["status"] == status]
+    if q:
+        needle = q.strip().lower()
+        rows = [r for r in rows if needle in r["short_number"].lower()
+                or needle in (r["serial_number"] or "").lower()]
+    rows.sort(key=lambda r: natural_key(r["short_number"]))
+    return rows, counts
+
+
+@router.get("/projects/{project_id}", response_class=HTMLResponse)
+def dashboard_page(request: Request, project_id: str,
+                   status: Optional[str] = None, q: Optional[str] = None,
+                   operator: Operator = Depends(web_operator),
+                   repo: Repository = Depends(get_repository)):
+    role = _member(repo, project_id, operator, "viewer")
+    rows, counts = _dashboard_rows(repo, project_id, operator, status, q)
+    return page(request, "dashboard.html", operator=operator,
+                project=repo.get_project(project_id), role=role, rows=rows,
+                counts=counts, total=sum(counts.values()),
+                status=status if status in service.JOINT_STATUSES else None,
+                q=q or "")
+
+
+@router.get("/projects/{project_id}/joints-table", response_class=HTMLResponse)
+def dashboard_table(request: Request, project_id: str,
+                    status: Optional[str] = None, q: Optional[str] = None,
+                    operator: Operator = Depends(web_operator),
+                    repo: Repository = Depends(get_repository)):
+    """The table alone, for the dashboard's 30-second refresh."""
+    _member(repo, project_id, operator, "viewer")
+    rows, _ = _dashboard_rows(repo, project_id, operator, status, q)
+    return page(request, "_joints_table.html", project_id=project_id, rows=rows)

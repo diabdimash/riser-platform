@@ -9,6 +9,7 @@ requests>=2.31.0
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 python-multipart>=0.0.9
+jinja2>=3.1.0            # server-rendered pages (ADR-0015)
 psycopg[binary,pool]>=3.2.0
 google-api-python-client>=2.140.0
 google-auth>=2.34.0

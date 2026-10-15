@@ -28,9 +28,13 @@ app/            the hosted service
   drive.py        Drive seam + fake;  google_drive.py the real one
   auth.py         operator identity (Supabase Auth)
   merit.py        Merit seam + fake, signed in as the system
+  deps.py         the seams every request depends on (API and pages)
+  web/            the pages: server-rendered, sign-in, templates, static
+  admin.py        python -m app.admin — migrate, projects, roles, checks
 db/migrations/  database schema
 docs/adr/       architectural decisions
 tests/          no UI, no network, no database, no API key required
+scripts/        run_local.py — the service on this machine, for testing
 render.yaml     deployment: web service + hourly worker
 CONTEXT.md      domain glossary — read this first
 ```
@@ -51,7 +55,7 @@ loading a project used to stall for minutes (ADR-0007).
 
 1. `CONTEXT.md` — the vocabulary. Terms are used precisely and the glossary
    wins over any code that disagrees with it.
-2. `docs/adr/` — why the system is shaped the way it is. `0005`–`0012` cover
+2. `docs/adr/` — why the system is shaped the way it is. `0005`–`0015` cover
    this platform; `0001`–`0004` cover the domain and predate it.
 3. `db/migrations/0001_core.sql` — the schema, which encodes most of the
    domain decisions in one readable place.

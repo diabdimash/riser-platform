@@ -1,0 +1,33 @@
+<div class="table-wrap" id="joints"
+     data-refresh-url="/projects/{{ project_id }}/joints-table{% if request.url.query %}?{{ request.url.query }}{% endif %}"
+     data-refresh-seconds="30">
+  {% if not rows %}
+  <div class="empty"><p>No joints match.</p></div>
+  {% else %}
+  <table class="joints">
+    <thead>
+      <tr>
+        <th>Joint</th><th>Serial</th><th>Status</th>
+        <th class="num">Photos</th><th>Angles read</th>
+        <th class="num">Findings</th><th class="num">Warnings</th>
+        <th class="num">Worst</th><th>Claimed by</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td class="joint">{{ r.short_number }}{% if r.edited %} <span class="tag" title="Corrected by an operator">edited</span>{% endif %}</td>
+        <td class="mono">{{ r.serial_number or "—" }}</td>
+        <td><span class="pill pill-{{ r.status }}">{{ STATUS_LABELS[r.status] }}</span></td>
+        <td class="num">{{ r.photos_read }}/{{ r.photos }}</td>
+        <td class="angles">{% for t in ["BOX", "PIN", "RH BOX", "RH PIN"] %}<span class="angle{% if t in r.photo_types %} is-read{% endif %}" title="{{ t }}">{{ t }}</span>{% endfor %}</td>
+        <td class="num">{{ r.finding_count }}</td>
+        <td class="num">{% if r.warning_count %}<span class="warn">{{ r.warning_count }}</span>{% else %}0{% endif %}</td>
+        <td class="num">{% if r.max_condition is not none %}<span class="cond cond-{{ r.max_condition }}">{{ r.max_condition }}</span>{% else %}—{% endif %}</td>
+        <td>{{ r.claimed_by_email or ("someone" if r.claimed_by else "—") }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>

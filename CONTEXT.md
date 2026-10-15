@@ -48,6 +48,17 @@ digital record. Both are recorded, because "who assessed it" and "who
 approved the record" are different questions.
 _Avoid_: user, reviewer, inspector
 
+**Role**:
+What an **Operator** may do in one project. Held per project, so the same
+person can review on one rig and only edit on another. Each includes the ones
+before it:
+**Viewer** sees everything and changes nothing; **Editor** claims joints and
+corrects findings; **Reviewer** approves and uploads to Merit; **Project
+admin** sets the project up and decides who holds which role. Separately, a
+**System admin** creates projects. *Editor*, never *operator*, for the role
+that corrects findings: every role is held by an operator.
+_Avoid_: permission level, user type, operator (as a role name)
+
 **Approval**:
 Acceptance of a joint's sheets exactly as they were reviewed, named by
 content hash — so a sheet regenerated while someone was looking at it is

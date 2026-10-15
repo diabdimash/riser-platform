@@ -27,17 +27,19 @@ the audit trail.
 from __future__ import annotations
 
 import io
-import os
 import zipfile
 
-from fastapi import Body, Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Body, Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from PIL import Image
 
-from lib.vision import ApiVisionExtractor, VisionExtractorError
+from lib.vision import VisionExtractorError
 
 from . import service, upload
-from .auth import InvalidToken, Operator
+from .auth import Operator
+# Re-exported: tests override these by identity through app.dependency_overrides.
+from .deps import (current_operator, get_authenticator, get_drive,  # noqa: F401
+                   get_extractor, get_merit, get_repository)
 from .reconcile import reconcile_project
 from .repository import Repository
 
@@ -47,60 +49,6 @@ app = FastAPI(
     description="Reads inspector shorthand off riser-joint photographs and "
                 "produces the inspection spreadsheets.",
 )
-
-
-# ---------------------------------------------------------------------------
-# Dependencies
-# ---------------------------------------------------------------------------
-
-def get_repository() -> Repository:
-    """Overridden in tests; in production this yields the Postgres adapter."""
-    from .postgres import PostgresRepository
-    return PostgresRepository.from_env()
-
-
-def get_extractor():
-    """The vision-model seam. Overridden in tests with a fake.
-
-    The API key is read here, at the edge, and never travels further than the
-    adapter — which is the whole reason the system is hosted (ADR-0005).
-    """
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
-    if not api_key:
-        raise HTTPException(503, "Vision model is not configured.")
-    return ApiVisionExtractor(api_key)
-
-
-def get_drive():
-    """The Drive seam. Overridden in tests with an in-memory Drive."""
-    from .google_drive import GoogleDrive
-    return GoogleDrive.from_env()
-
-
-def get_authenticator():
-    """The identity seam. Overridden in tests with a fake."""
-    from .auth import SupabaseAuthenticator
-    return SupabaseAuthenticator.from_env()
-
-
-def current_operator(
-    authorization: str = Header(default=""),
-    authenticator=Depends(get_authenticator),
-) -> Operator:
-    """The signed-in person, from the bearer token.
-
-    Establishes *who* — never *what they may do*. Membership is checked per
-    project inside the service layer, because the backend bypasses row-level
-    security and a valid token says nothing about which projects its holder
-    may see (ADR-0006).
-    """
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token:
-        raise HTTPException(401, "Bearer token required.")
-    try:
-        return authenticator.authenticate(token)
-    except InvalidToken:
-        raise HTTPException(401, "Invalid or expired token.")
 
 
 def _guard(exc: Exception):
@@ -393,19 +341,6 @@ def joint_history(
 # The gate and Merit (ADR-0009, ADR-0012)
 # ---------------------------------------------------------------------------
 
-def get_merit():
-    """The Merit seam. Overridden in tests with a fake.
-
-    The system's own Merit account, read from the environment here and held
-    nowhere else — operators never see or supply it.
-    """
-    from .merit import LiveMerit, MeritUnavailable
-    try:
-        return LiveMerit.from_env()
-    except MeritUnavailable:
-        raise HTTPException(503, "Merit is not configured.")
-
-
 @app.put("/projects/{project_id}/merit-site")
 def set_merit_site(
     project_id: str,
@@ -500,3 +435,12 @@ def upload_to_merit(
     return {"upload_id": record.id, "status": record.status,
             "inspection_id": record.inspection_id,
             "riser_id": record.riser_id, "sheets": record.sheets}
+
+
+# ---------------------------------------------------------------------------
+# The pages (ADR-0015) — same service layer, rendered on the server
+# ---------------------------------------------------------------------------
+
+from .web import install as _install_pages  # noqa: E402
+
+_install_pages(app)

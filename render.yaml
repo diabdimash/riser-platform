@@ -17,6 +17,12 @@ envVarGroups:
         sync: false
       - key: SUPABASE_URL              # token issuer + where its public keys live
         sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY  # used by the sign-in exchange (ADR-0015)
+        sync: false
+      # Where browsers reach the service; Google returns them here after
+      # sign-in. https:// also makes the session cookies Secure.
+      - key: PUBLIC_BASE_URL
+        sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: GOOGLE_SHARED_DRIVE_ID    # empty if projects live in My Drive

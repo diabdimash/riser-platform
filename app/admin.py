@@ -206,7 +206,7 @@ def cmd_google_login(args) -> int:
         return 1
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(creds.to_json(), encoding="utf-8")
-    print(f"Saved. The system can now act in Drive as the account you approved.")
+    print("Saved. The system can now act in Drive as the account you approved.")
     return 0
 
 
