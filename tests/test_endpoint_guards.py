@@ -106,12 +106,18 @@ def test_changes_need_more_than_a_viewer():
 # The pages (ADR-0015)
 # ---------------------------------------------------------------------------
 
-PAGES = APP / "web" / "pages.py"
+WEB = APP / "web"
 PUBLIC_PAGES = {"/", "/login", "/auth/google", "/auth/callback", "/logout"}
 
 
 def _page_routes():
-    tree = ast.parse(PAGES.read_text(encoding="utf-8"))
+    """Every route in every module of the web package."""
+    for module in sorted(WEB.glob("*.py")):
+        yield from _routes_in(module)
+
+
+def _routes_in(module):
+    tree = ast.parse(module.read_text(encoding="utf-8"))
     for node in tree.body:
         if not isinstance(node, ast.FunctionDef):
             continue
@@ -122,7 +128,7 @@ def _page_routes():
 
 
 def test_there_are_pages_to_check():
-    assert len(list(_page_routes())) >= 8
+    assert len(list(_page_routes())) >= 15
 
 
 def test_every_page_but_sign_in_needs_a_signed_in_operator():

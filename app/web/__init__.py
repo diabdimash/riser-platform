@@ -15,12 +15,14 @@ from fastapi.staticfiles import StaticFiles
 
 from .pages import (LoginRequired, PageForbidden, PageNotFound, page,
                     router)
+from .review import router as review_router
 
 STATIC = Path(__file__).parent / "static"
 
 
 def install(app) -> None:
     app.include_router(router)
+    app.include_router(review_router)
     app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
     @app.exception_handler(LoginRequired)

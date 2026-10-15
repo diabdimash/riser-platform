@@ -86,7 +86,7 @@ def client(repo, drive):
 
 def _seed(client, project, condition=3):
     client.queue.append(_canned(condition=condition))
-    return client.post(f"/projects/{project.id}/joints/{SHORT}/photos",
+    return client.post(f"/api/projects/{project.id}/joints/{SHORT}/photos",
                        files={"file": ("p.png", _png(), "image/png")})
 
 
@@ -97,14 +97,14 @@ def _seed(client, project, condition=3):
 def test_the_history_answers_all_three_audit_questions(client, project):
     _seed(client, project, condition=3)
 
-    client.put(f"/projects/{project.id}/joints/{SHORT}/findings/BOX",
+    client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
                json={"photo_type": "BOX", "warnings": [], "findings": [
                    {"component": "K", "condition": 5, "raw_text": "K-5#",
                     "clauses": [{"damage": "Pit", "zones": ["A"], "condition": 5}]}]})
 
-    client.post(f"/projects/{project.id}/joints/{SHORT}/sheets")
+    client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets")
 
-    h = client.get(f"/projects/{project.id}/joints/{SHORT}/history").json()
+    h = client.get(f"/api/projects/{project.id}/joints/{SHORT}/history").json()
 
     # 1. What the vision model originally reported — kept verbatim, and
     #    identifiable as the model's rather than anyone's revision of it.
@@ -130,9 +130,9 @@ def test_the_history_answers_all_three_audit_questions(client, project):
 
 def test_a_sheet_can_be_traced_back_to_the_findings_it_was_built_from(client, project):
     _seed(client, project)
-    client.post(f"/projects/{project.id}/joints/{SHORT}/sheets")
+    client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets")
 
-    h = client.get(f"/projects/{project.id}/joints/{SHORT}/history").json()
+    h = client.get(f"/api/projects/{project.id}/joints/{SHORT}/history").json()
 
     built = h["sheets"][0]["built_from"]
     assert built and built[0]["photo_type"] == "BOX"
@@ -147,10 +147,10 @@ def test_the_recorded_hash_identifies_the_file_in_drive(client, project, drive):
     import hashlib
 
     _seed(client, project)
-    client.post(f"/projects/{project.id}/joints/{SHORT}/sheets")
+    client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets")
 
     sheet = client.get(
-        f"/projects/{project.id}/joints/{SHORT}/history").json()["sheets"][0]
+        f"/api/projects/{project.id}/joints/{SHORT}/history").json()["sheets"][0]
     in_drive = drive.download(sheet["drive_file_id"])
     assert hashlib.sha256(in_drive).hexdigest() == sheet["content_hash"]
 
@@ -162,10 +162,10 @@ def test_the_recorded_hash_identifies_the_file_in_drive(client, project, drive):
 
 def test_events_record_whether_a_person_or_the_system_acted(client, project):
     _seed(client, project)                       # system: nobody asked
-    client.post(f"/projects/{project.id}/joints/{SHORT}/claim")   # operator
+    client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim")   # operator
 
     events = client.get(
-        f"/projects/{project.id}/joints/{SHORT}/history").json()["events"]
+        f"/api/projects/{project.id}/joints/{SHORT}/history").json()["events"]
     by_event = {e["event"]: e for e in events}
 
     assert by_event["photo.extracted"]["actor"] == "system"
@@ -176,7 +176,7 @@ def test_events_record_whether_a_person_or_the_system_acted(client, project):
 
 def test_a_stranger_cannot_read_a_joints_history(client, project):
     _seed(client, project)
-    r = client.get(f"/projects/{project.id}/joints/{SHORT}/history",
+    r = client.get(f"/api/projects/{project.id}/joints/{SHORT}/history",
                    headers={"Authorization": "Bearer op-stranger"})
     assert r.status_code == 404
 

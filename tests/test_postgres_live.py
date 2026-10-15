@@ -76,8 +76,11 @@ def test_the_whole_repository_round_trips(repo):
         assert (p.id, "reviewer") in {(x.id, role) for x, role in r.projects_for(user)}
         r.add_system_admin(user)
         assert r.is_system_admin(user)
+        assert r.find_joint(p.id, "J17") is None           # reads never create
         j = r.get_or_create_joint(p.id, "J17")
         assert r.get_or_create_joint(p.id, "J17").id == j.id
+        assert r.find_joint(p.id, "J17").id == j.id
+        assert r.get_joint(j.id).short_number == "J17"
         r.set_joint_serial(j.id, "SER-17")
         assert r.list_joints(p.id)[0].serial_number == "SER-17"
 
@@ -91,6 +94,7 @@ def test_the_whole_repository_round_trips(repo):
         assert r.get_photo_drive_version(ph.id) == "md5-a"
         assert r.get_photo_by_drive_id("drive-file-1").id == ph.id
         assert r.get_photo(ph.id).joint_id == j.id
+        assert [x.id for x in r.photos_for(j.id)] == [ph.id]
         assert r.pending_extraction(p.id) == [ph.id]
 
         # extraction: versions from the trigger, enum spelling, the queue rule

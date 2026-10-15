@@ -29,7 +29,7 @@ from __future__ import annotations
 import io
 import zipfile
 
-from fastapi import Body, Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from PIL import Image
 
@@ -49,6 +49,11 @@ app = FastAPI(
     description="Reads inspector shorthand off riser-joint photographs and "
                 "produces the inspection spreadsheets.",
 )
+
+# The machine interface lives under /api; the readable addresses belong to
+# the pages (ADR-0015). Separate from the start, so a page's form and an API
+# call can never want the same method on the same path.
+api = APIRouter(prefix="/api")
 
 
 def _guard(exc: Exception):
@@ -76,7 +81,7 @@ def health():
     return {"status": "ok"}
 
 
-@app.post("/projects/{project_id}/joints/{short_number}/photos", status_code=201)
+@api.post("/projects/{project_id}/joints/{short_number}/photos", status_code=201)
 async def upload_photo(
     project_id: str,
     short_number: str,
@@ -124,7 +129,7 @@ async def upload_photo(
     }
 
 
-@app.post("/projects/{project_id}/reconcile")
+@api.post("/projects/{project_id}/reconcile")
 def reconcile(
     project_id: str,
     repo: Repository = Depends(get_repository),
@@ -165,7 +170,7 @@ def reconcile(
     }
 
 
-@app.post("/projects/{project_id}/joints/{short_number}/sheets")
+@api.post("/projects/{project_id}/joints/{short_number}/sheets")
 def generate_sheets(
     project_id: str,
     short_number: str,
@@ -221,13 +226,13 @@ def generate_sheets(
 # Operator-facing endpoints
 # ---------------------------------------------------------------------------
 
-@app.get("/me")
+@api.get("/me")
 def me(operator: Operator = Depends(current_operator)):
     return {"id": operator.id, "email": operator.email,
             "name": operator.display_name}
 
 
-@app.get("/projects/{project_id}/queue")
+@api.get("/projects/{project_id}/queue")
 def review_queue(
     project_id: str,
     repo: Repository = Depends(get_repository),
@@ -245,7 +250,7 @@ def review_queue(
         raise _guard(e)
 
 
-@app.post("/projects/{project_id}/joints/{short_number}/claim")
+@api.post("/projects/{project_id}/joints/{short_number}/claim")
 def claim(
     project_id: str,
     short_number: str,
@@ -271,7 +276,7 @@ def claim(
     }
 
 
-@app.delete("/projects/{project_id}/joints/{short_number}/claim")
+@api.delete("/projects/{project_id}/joints/{short_number}/claim")
 def release(
     project_id: str,
     short_number: str,
@@ -285,7 +290,7 @@ def release(
     return {"released": released}
 
 
-@app.put("/projects/{project_id}/joints/{short_number}/findings/{photo_type}")
+@api.put("/projects/{project_id}/joints/{short_number}/findings/{photo_type}")
 def save_findings(
     project_id: str,
     short_number: str,
@@ -318,7 +323,7 @@ def save_findings(
     }
 
 
-@app.get("/projects/{project_id}/joints/{short_number}/history")
+@api.get("/projects/{project_id}/joints/{short_number}/history")
 def joint_history(
     project_id: str,
     short_number: str,
@@ -341,7 +346,7 @@ def joint_history(
 # The gate and Merit (ADR-0009, ADR-0012)
 # ---------------------------------------------------------------------------
 
-@app.put("/projects/{project_id}/merit-site")
+@api.put("/projects/{project_id}/merit-site")
 def set_merit_site(
     project_id: str,
     site_id: str = Body(..., embed=True),
@@ -357,7 +362,7 @@ def set_merit_site(
     return {"merit_site_id": site_id.strip()}
 
 
-@app.put("/projects/{project_id}/serials")
+@api.put("/projects/{project_id}/serials")
 def set_serials(
     project_id: str,
     serials: dict = Body(...),
@@ -374,7 +379,7 @@ def set_serials(
     return {"imported": count}
 
 
-@app.post("/projects/{project_id}/joints/{short_number}/approve")
+@api.post("/projects/{project_id}/joints/{short_number}/approve")
 def approve(
     project_id: str,
     short_number: str,
@@ -397,7 +402,7 @@ def approve(
     return {"approved": count}
 
 
-@app.post("/projects/{project_id}/joints/{short_number}/merit-upload")
+@api.post("/projects/{project_id}/joints/{short_number}/merit-upload")
 def upload_to_merit(
     project_id: str,
     short_number: str,
@@ -443,4 +448,5 @@ def upload_to_merit(
 
 from .web import install as _install_pages  # noqa: E402
 
+app.include_router(api)
 _install_pages(app)

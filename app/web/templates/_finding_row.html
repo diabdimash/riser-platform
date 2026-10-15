@@ -1,0 +1,12 @@
+<tr data-row>
+  <td class="comp" data-cell="component">{% if f %}{% if f.recognised %}{{ f.component_name }}{% else %}<span class="unknown">Unrecognised</span>{% endif %}{% endif %}</td>
+  <td class="num" data-cell="condition">{% if f and f.condition is not none %}<span class="cond cond-{{ f.condition }}">{{ f.condition }}</span>{% endif %}</td>
+  <td class="marking">
+    {% if can_edit %}
+    <input type="text" name="lines" value="{{ f.raw_text if f else '' }}" placeholder="e.g. K-3# PIT SG IW A"
+           aria-label="Marking" autocomplete="off" spellcheck="false">
+    {% else %}<span class="mono">{{ f.raw_text if f else '' }}</span>{% endif %}
+  </td>
+  <td class="notes" data-cell="notes">{% if f %}{{ f.notes }}{% for w in f.warnings %}<span class="row-warn">{{ w }}</span>{% endfor %}{% endif %}</td>
+  {% if can_edit %}<td class="row-actions"><button type="button" class="icon-button" data-remove-row title="Remove this row" aria-label="Remove this row">×</button></td>{% endif %}
+</tr>

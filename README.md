@@ -29,7 +29,9 @@ app/            the hosted service
   auth.py         operator identity (Supabase Auth)
   merit.py        Merit seam + fake, signed in as the system
   deps.py         the seams every request depends on (API and pages)
-  web/            the pages: server-rendered, sign-in, templates, static
+  web/            the pages (server-rendered); the API is under /api
+    pages.py        sign-in, sessions, guards, projects, dashboard
+    review.py       the joint review page: photos, corrections, sheets
   admin.py        python -m app.admin — migrate, projects, roles, checks
 db/migrations/  database schema
 docs/adr/       architectural decisions

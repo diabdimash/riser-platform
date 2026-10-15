@@ -1,0 +1,301 @@
+"""The joint review page: what it shows, what it lets each role do, and
+that a correction saved here is versioned, attributed and rebuilds the sheets.
+
+A joint is taken through the real unattended pass (fake Drive, fake vision
+model) so the page is looking at exactly what production would hold.
+"""
+
+import io
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.api import app, get_authenticator, get_drive, get_repository
+from app.auth import FakeAuthenticator
+from app.drive import FakeDrive
+from app.repository import InMemoryRepository
+from app.web import images
+from app.web import session as sess
+from app.web.pages import get_sessions
+from app.worker import run_project
+from test_worker import SHORT, ByWidth, _photograph
+
+BASE = "http://localhost:8000"
+SAME_SITE = {"Origin": BASE}
+
+
+@pytest.fixture(autouse=True)
+def empty_cache():
+    images.CACHE = images.ByteCache()
+
+
+@pytest.fixture
+def drive():
+    return FakeDrive()
+
+
+@pytest.fixture
+def repo():
+    return InMemoryRepository()
+
+
+@pytest.fixture
+def project(repo, drive):
+    root = drive.add_folder("Rig A")
+    p = repo.create_project("Rig A", "HMF", drive_folder_id=root)
+    for role in ("viewer", "editor"):
+        repo.add_member(p.id, f"op-{role}", role)
+    _photograph(drive, p)
+    run_project(repo, drive, ByWidth(), p.id)
+    return repo.get_project(p.id)
+
+
+@pytest.fixture
+def client(repo, drive, monkeypatch):
+    monkeypatch.delenv("PUBLIC_BASE_URL", raising=False)
+    app.dependency_overrides[get_repository] = lambda: repo
+    app.dependency_overrides[get_drive] = lambda: drive
+    app.dependency_overrides[get_authenticator] = lambda: FakeAuthenticator()
+    app.dependency_overrides[get_sessions] = lambda: sess.FakeSessions()
+    yield TestClient(app, base_url=BASE, follow_redirects=False)
+    app.dependency_overrides.clear()
+
+
+def _as(client, who):
+    client.cookies.set(sess.ACCESS_COOKIE, f"op-{who}")
+    return client
+
+
+def _url(project, rest=""):
+    return f"/projects/{project.id}/joints/{SHORT}{rest}"
+
+
+def _current(repo, project, angle="BOX"):
+    joint = repo.find_joint(project.id, SHORT)
+    return repo.latest_extractions(joint.id)[angle]
+
+
+# ---------------------------------------------------------------------------
+# What the page shows
+# ---------------------------------------------------------------------------
+
+def test_the_page_shows_every_angle_and_its_findings(client, project):
+    r = _as(client, "viewer").get(_url(project))
+
+    assert r.status_code == 200
+    for angle in ("BOX", "PIN", "RH BOX", "RH PIN"):
+        assert f'data-angle-panel="{angle}"' in r.text
+    assert "Kill Line" in r.text and "K-3#" in r.text
+    assert "Sheets ready" in r.text
+
+
+def test_a_viewer_reads_but_cannot_edit(client, project):
+    text = _as(client, "viewer").get(_url(project)).text
+    assert 'name="lines"' not in text and "Save corrections" not in text
+    assert ">Claim<" not in text
+
+
+def test_an_editor_gets_the_corrections_form(client, project):
+    text = _as(client, "editor").get(_url(project)).text
+    assert 'name="lines"' in text and "Save corrections" in text
+
+
+def test_a_joint_that_does_not_exist_is_not_found_and_not_created(client, repo, project):
+    before = len(repo.joints)
+
+    r = _as(client, "viewer").get(f"/projects/{project.id}/joints/NOPE")
+
+    assert r.status_code == 404
+    assert len(repo.joints) == before
+
+
+def test_a_stranger_sees_nothing(client, project):
+    assert _as(client, "stranger").get(_url(project)).status_code == 404
+
+
+def test_history_answers_the_audit_questions(client, project):
+    r = _as(client, "viewer").get(_url(project, "?tab=history"))
+
+    assert "What was read, and every change since" in r.text
+    assert "Vision model" in r.text and "Sheets produced" in r.text
+
+
+# ---------------------------------------------------------------------------
+# Photos
+# ---------------------------------------------------------------------------
+
+def _photo(repo, project, angle="BOX"):
+    joint = repo.find_joint(project.id, SHORT)
+    return next(p for p in repo.photos_for(joint.id) if p.type == angle)
+
+
+def test_photos_are_served_as_jpeg_with_a_validator(client, repo, project):
+    photo = _photo(repo, project)
+
+    r = _as(client, "viewer").get(f"/projects/{project.id}/photos/{photo.id}?size=thumb")
+
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    assert Image.open(io.BytesIO(r.content)).format == "JPEG"
+    again = client.get(f"/projects/{project.id}/photos/{photo.id}?size=thumb",
+                       headers={"If-None-Match": r.headers["etag"]})
+    assert again.status_code == 304
+
+
+def test_a_photo_from_another_project_looks_like_no_photo(client, repo, drive, project):
+    other_root = drive.add_folder("Rig B")
+    other = repo.create_project("Rig B", "HMF", drive_folder_id=other_root)
+    joint = repo.get_or_create_joint(other.id, "X1")
+    foreign = repo.add_photo(joint.id, filename="x.png", drive_file_id="file-elsewhere")
+
+    r = _as(client, "viewer").get(f"/projects/{project.id}/photos/{foreign.id}")
+
+    assert r.status_code == 404
+
+
+def test_photos_are_turned_the_right_way_up():
+    """Phones store orientation as a tag; the browser must not have to."""
+    img = Image.new("RGB", (40, 20))
+    exif = img.getexif()
+    exif[0x0112] = 6                       # rotate 90° clockwise to display
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", exif=exif.tobytes())
+
+    out = Image.open(io.BytesIO(images.render_photo(buf.getvalue(), "thumb")))
+
+    assert out.size == (20, 40)
+
+
+# ---------------------------------------------------------------------------
+# Sheets
+# ---------------------------------------------------------------------------
+
+def test_the_sheet_preview_renders_the_filed_sheet(client, project):
+    r = _as(client, "viewer").get(_url(project, "/sheets/BOX"))
+
+    assert r.status_code == 200
+    assert 'class="excel-grid"' in r.text
+    assert "edited in Drive" not in r.text
+
+
+def test_a_sheet_edited_in_drive_is_flagged_not_hidden(client, repo, drive, project):
+    joint = repo.find_joint(project.id, SHORT)
+    sheet = [s for s in repo.sheets_for(joint.id) if s.type == "BOX"][-1]
+    drive.replace_file(sheet.drive_file_id, content=b"not the sheet that was filed")
+
+    r = _as(client, "viewer").get(_url(project, "/sheets/BOX"))
+
+    assert "edited in Drive" in r.text
+
+
+def test_a_sheet_downloads_with_a_safe_name(client, project):
+    r = _as(client, "viewer").get(_url(project, "/sheets/MAIN_TUBE/download"))
+
+    assert r.status_code == 200
+    assert r.headers["content-disposition"] == f'attachment; filename="MAIN_TUBE_{SHORT}.xlsx"'
+
+
+# ---------------------------------------------------------------------------
+# Corrections
+# ---------------------------------------------------------------------------
+
+def _lines(repo, project, angle="BOX"):
+    return [f["raw_text"] for f in _current(repo, project, angle).findings["findings"]]
+
+
+def test_a_correction_is_saved_as_a_new_version_and_rebuilds_the_sheets(client, repo, project):
+    joint = repo.find_joint(project.id, SHORT)
+    before = _current(repo, project)
+    sheets_before = len(repo.sheets_for(joint.id))
+    lines = _lines(repo, project)
+    lines[0] = lines[0].replace("-3#", "-5#")
+
+    r = _as(client, "editor").post(_url(project, "/findings/BOX"), headers=SAME_SITE,
+                                   data={"lines": lines, "expected": before.id})
+
+    assert r.status_code == 303 and "Sheets+rebuilt" in r.headers["location"]
+    after = _current(repo, project)
+    assert after.version == before.version + 1
+    assert after.source == "operator" and after.operator_id == "op-editor"
+    assert after.findings["findings"][0]["condition"] == 5
+    assert len(repo.sheets_for(joint.id)) == sheets_before + 3
+    # The untouched lines kept the model's own interpretation, unchanged.
+    assert after.findings["findings"][1:] == before.findings["findings"][1:]
+
+
+def test_saving_what_is_already_there_saves_nothing(client, repo, project):
+    before = _current(repo, project)
+
+    r = _as(client, "editor").post(_url(project, "/findings/BOX"), headers=SAME_SITE,
+                                   data={"lines": _lines(repo, project), "expected": before.id})
+
+    assert "Nothing+changed" in r.headers["location"]
+    assert _current(repo, project).id == before.id
+
+
+def test_a_correction_to_findings_that_moved_on_is_refused(client, repo, project):
+    """Two people editing the same photo: the second save must not quietly
+    discard the first."""
+    opened = _current(repo, project)
+    lines = _lines(repo, project)
+    client = _as(client, "editor")
+    client.post(_url(project, "/findings/BOX"), headers=SAME_SITE,
+                data={"lines": [l.replace("-3#", "-4#") for l in lines], "expected": opened.id})
+    first = _current(repo, project)
+
+    r = client.post(_url(project, "/findings/BOX"), headers=SAME_SITE,
+                    data={"lines": [l.replace("-3#", "-2#") for l in lines], "expected": opened.id})
+
+    assert "error=" in r.headers["location"] and "changed+after+you+opened" in r.headers["location"]
+    assert _current(repo, project).id == first.id
+
+
+def test_a_viewer_cannot_save(client, repo, project):
+    before = _current(repo, project)
+
+    r = _as(client, "viewer").post(_url(project, "/findings/BOX"), headers=SAME_SITE,
+                                   data={"lines": ["K-5#"], "expected": before.id})
+
+    assert r.status_code == 403
+    assert _current(repo, project).id == before.id
+
+
+def test_a_save_from_another_site_is_refused(client, repo, project):
+    before = _current(repo, project)
+
+    r = _as(client, "editor").post(_url(project, "/findings/BOX"),
+                                   headers={"Origin": "https://evil.example"},
+                                   data={"lines": ["K-5#"], "expected": before.id})
+
+    assert r.status_code == 403
+    assert _current(repo, project).id == before.id
+
+
+def test_the_preview_says_what_each_line_means_without_saving(client, repo, project):
+    before = _current(repo, project)
+
+    r = _as(client, "editor").post(_url(project, "/findings/BOX/preview"), headers=SAME_SITE,
+                                   data={"lines": ["K-4# PIT SG OW B", "", "C-2#"]})
+
+    rows = r.json()
+    assert rows[0]["component_name"] == "Kill Line" and rows[0]["condition"] == 4
+    assert "outer wall" in rows[0]["notes"]
+    assert rows[1] is None
+    assert rows[2]["component_name"] == "Choke Line"
+    assert _current(repo, project).id == before.id
+
+
+# ---------------------------------------------------------------------------
+# Claims
+# ---------------------------------------------------------------------------
+
+def test_claim_and_release_from_the_page(client, repo, project):
+    client = _as(client, "editor")
+    joint = repo.find_joint(project.id, SHORT)
+
+    r = client.post(_url(project, "/claim"), headers=SAME_SITE)
+    assert r.status_code == 303 and repo.get_claim(joint.id)["operator_id"] == "op-editor"
+    assert "Release" in client.get(_url(project)).text
+
+    client.post(_url(project, "/release"), headers=SAME_SITE)
+    assert repo.get_claim(joint.id) is None

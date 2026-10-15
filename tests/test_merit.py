@@ -470,7 +470,7 @@ def client(repo, drive, merit):
 
 def test_approve_then_upload_over_http(client, repo, drive, merit):
     project = _ready_project(repo, drive)
-    base = f"/projects/{project.id}/joints/{SHORT}"
+    base = f"/api/projects/{project.id}/joints/{SHORT}"
 
     assert client.post(f"{base}/merit-upload").status_code == 409   # unapproved
     assert client.post(f"{base}/approve",
@@ -492,7 +492,7 @@ def test_a_stale_approval_is_a_conflict(client, repo, drive):
     project = _ready_project(repo, drive)
     stale = {t: "0" * 64 for t in _reviewed(repo, project)}
 
-    r = client.post(f"/projects/{project.id}/joints/{SHORT}/approve", json=stale)
+    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/approve", json=stale)
     assert r.status_code == 409
 
 
@@ -501,7 +501,7 @@ def test_a_failed_upload_names_what_it_left_behind(client, repo, drive, merit):
     _approve(repo, project)
     merit.fail_save = MeritAPIError("HTTP 500", status_code=500)
 
-    r = client.post(f"/projects/{project.id}/joints/{SHORT}/merit-upload")
+    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/merit-upload")
 
     assert r.status_code == 502
     assert r.json()["detail"]["inspection_id"] == merit.created[0]
@@ -511,7 +511,7 @@ def test_a_stranger_cannot_upload_and_merit_is_never_asked(client, repo, drive, 
     project = _ready_project(repo, drive)
     _approve(repo, project)
 
-    r = client.post(f"/projects/{project.id}/joints/{SHORT}/merit-upload",
+    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/merit-upload",
                     headers={"Authorization": "Bearer op-stranger"})
 
     assert r.status_code == 404
@@ -521,12 +521,12 @@ def test_a_stranger_cannot_upload_and_merit_is_never_asked(client, repo, drive, 
 def test_site_and_serials_over_http(client, repo, drive):
     project = _ready_project(repo, drive, site=None, serial=None)
 
-    assert client.put(f"/projects/{project.id}/merit-site",
+    assert client.put(f"/api/projects/{project.id}/merit-site",
                       json={"site_id": "site-9"}).status_code == 200
-    assert client.put(f"/projects/{project.id}/serials",
+    assert client.put(f"/api/projects/{project.id}/serials",
                       json={SHORT: SERIAL}).json() == {"imported": 1}
     assert repo.get_project(project.id).merit_site_id == "site-9"
 
-    [row] = client.get(f"/projects/{project.id}/queue").json()["joints"]
+    [row] = client.get(f"/api/projects/{project.id}/queue").json()["joints"]
     assert row["serial_number"] == SERIAL
     assert row["approved"] is False and row["merit_status"] is None

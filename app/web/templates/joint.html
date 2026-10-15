@@ -1,0 +1,184 @@
+{% extends "base.html" %}
+{% block title %}{{ joint.short_number }} · {{ project.name }}{% endblock %}
+{% block crumbs %}<a href="/projects">Projects</a><span class="sep">/</span><a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>{{ joint.short_number }}</span>{% endblock %}
+{% block content %}
+<div class="review">
+
+  {# ---------------- joint list ---------------- #}
+  <aside class="rail">
+    <input type="search" class="rail-search" placeholder="Find a joint" aria-label="Find a joint" data-rail-filter>
+    <ul class="rail-list">
+      {% for r in rail %}
+      <li data-rail-item="{{ r.short_number | lower }}">
+        <a href="{{ joint_url(project.id, r.short_number) }}"
+           class="rail-link{% if r.short_number == joint.short_number %} is-current{% endif %}"
+           {% if r.short_number == joint.short_number %}aria-current="page"{% endif %}>
+          <span class="dot dot-{{ r.status }}" title="{{ STATUS_LABELS[r.status] }}"></span>
+          <span class="rail-name">{{ r.short_number }}</span>
+          {% if r.warning_count %}<span class="rail-warn" title="Warnings">{{ r.warning_count }}</span>{% endif %}
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+  </aside>
+
+  <section class="work">
+    {# ---------------- header ---------------- #}
+    <div class="joint-head">
+      <div>
+        <h1>{{ joint.short_number }}
+          <span class="pill pill-{{ row.status }}">{{ STATUS_LABELS[row.status] }}</span>
+        </h1>
+        <p class="muted">
+          Serial <span class="mono">{{ joint.serial_number or "not set" }}</span>
+          · {{ row.photos_read }}/{{ row.photos }} photos read
+          {% if row.edited %}· corrected by an operator{% endif %}
+        </p>
+      </div>
+      <div class="claim">
+        {% if claim %}
+          <span class="muted">Being worked on by
+            <strong>{{ "you" if claim.operator_id == operator.id else (row.claimed_by_email or "someone else") }}</strong></span>
+          {% if can_edit and claim.operator_id == operator.id %}
+          <form method="post" action="{{ joint_url(project.id, joint.short_number) }}/release">
+            <button class="button" type="submit">Release</button>
+          </form>
+          {% endif %}
+        {% elif can_edit %}
+          <form method="post" action="{{ joint_url(project.id, joint.short_number) }}/claim">
+            <button class="button" type="submit" title="Tell others you are working on this joint">Claim</button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+    {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+    <nav class="tabs">
+      <a class="tab{% if tab == 'review' %} is-active{% endif %}" href="{{ joint_url(project.id, joint.short_number, angle=selected) }}">Review</a>
+      <a class="tab{% if tab == 'history' %} is-active{% endif %}" href="{{ joint_url(project.id, joint.short_number, tab='history') }}">History</a>
+    </nav>
+
+    {% if tab == "review" %}
+    {# ---------------- angles: filmstrip ---------------- #}
+    <div class="filmstrip" role="tablist">
+      {% for a in angles %}
+      <button type="button" role="tab" class="film{% if a.type == selected %} is-active{% endif %}"
+              data-angle-tab="{{ a.type }}" aria-selected="{{ 'true' if a.type == selected else 'false' }}">
+        {% if a.photo and a.photo.drive_file_id %}
+        <img src="/projects/{{ project.id }}/photos/{{ a.photo.id }}?size=thumb&v={{ a.photo_version or '' }}" alt="{{ a.type }} photo" loading="lazy">
+        {% else %}<span class="film-empty">No photo</span>{% endif %}
+        <span class="film-label">{{ a.type }}
+          {% if a.extraction %}<span class="film-count">{{ a.rows | length }}</span>{% else %}<span class="film-unread">not read</span>{% endif %}
+        </span>
+      </button>
+      {% endfor %}
+    </div>
+
+    {# ---------------- one panel per angle ---------------- #}
+    {% for a in angles %}
+    <div class="angle-panel" data-angle-panel="{{ a.type }}"{% if a.type != selected %} hidden{% endif %}>
+      <div class="viewer-col">
+        {% if a.photo and a.photo.drive_file_id %}
+        <div class="viewer" data-viewer>
+          <img src="/projects/{{ project.id }}/photos/{{ a.photo.id }}?size=full&v={{ a.photo_version or '' }}"
+               alt="{{ a.type }} photo of {{ joint.short_number }}" draggable="false" loading="lazy">
+          <div class="viewer-tools">
+            <button type="button" data-zoom="in" title="Zoom in">+</button>
+            <button type="button" data-zoom="out" title="Zoom out">−</button>
+            <button type="button" data-zoom="rotate" title="Rotate">⟳</button>
+            <button type="button" data-zoom="reset" title="Fit">Fit</button>
+            <button type="button" data-zoom="full" title="Full screen">⛶</button>
+          </div>
+        </div>
+        <p class="muted small">{{ a.photo.filename }} · scroll to zoom, drag to move</p>
+        {% else %}
+        <div class="viewer viewer-empty"><p>No {{ a.type }} photo in Drive yet.</p></div>
+        {% endif %}
+      </div>
+
+      <div class="findings-col">
+        {% if not a.extraction %}
+        <div class="empty"><p>The {{ a.type }} photo has not been read yet.</p>
+          <p class="muted">The unattended pass reads new photos every hour.</p></div>
+        {% else %}
+        <div class="findings-head">
+          <h2>{{ a.type }} findings</h2>
+          <span class="muted small">
+            Version {{ a.extraction.version }} ·
+            {% if a.extraction.source == "operator" %}corrected by an operator{% else %}as read by the vision model{% endif %}
+            {% if a.signature %}· inspector {{ a.signature }}{% endif %}
+          </span>
+        </div>
+
+        {% if a.warnings %}
+        <ul class="warnings">
+          {% for w in a.warnings %}<li>{{ w }}</li>{% endfor %}
+        </ul>
+        {% endif %}
+
+        <form method="post" class="findings-form"
+              action="{{ joint_url(project.id, joint.short_number) }}/findings/{{ a.type | urlencode }}"
+              data-preview-url="{{ joint_url(project.id, joint.short_number) }}/findings/{{ a.type | urlencode }}/preview">
+          <input type="hidden" name="expected" value="{{ a.extraction.id }}">
+          <table class="findings">
+            <thead><tr><th>Component</th><th class="num">Cond.</th><th>Marking</th><th>On the sheet</th>{% if can_edit %}<th></th>{% endif %}</tr></thead>
+            <tbody data-rows>
+              {% for f in a.rows %}{% include "_finding_row.html" %}{% endfor %}
+            </tbody>
+          </table>
+          {% if can_edit %}
+          <template data-row-template>{% with f=None %}{% include "_finding_row.html" %}{% endwith %}</template>
+          <div class="findings-actions">
+            <button type="button" class="button" data-add-row>Add row</button>
+            <span class="dirty-note" data-dirty hidden>Unsaved changes</span>
+            <button type="submit" class="button button-primary">Save corrections</button>
+          </div>
+          {% endif %}
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+
+    {% if unplaced %}
+    <div class="unplaced">
+      <h2>Photos not yet identified</h2>
+      <p class="muted small">In the joint's folder, but not yet read, or their angle could not be told.</p>
+      <div class="unplaced-list">
+        {% for u in unplaced %}{% if u.photo.drive_file_id %}
+        <figure><img src="/projects/{{ project.id }}/photos/{{ u.photo.id }}?size=thumb&v={{ u.photo_version or '' }}" alt="{{ u.photo.filename }}" loading="lazy"><figcaption>{{ u.photo.filename }}</figcaption></figure>
+        {% endif %}{% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    {# ---------------- sheets ---------------- #}
+    <div class="sheets">
+      <div class="findings-head"><h2>Sheets</h2>
+        {% if not sheets %}<span class="muted small">Built once all four angles are read.</span>{% endif %}
+      </div>
+      {% if sheets %}
+      <nav class="tabs" role="tablist">
+        {% for t in SHEETS %}{% if t in sheets %}
+        <button type="button" class="tab{% if loop.first %} is-active{% endif %}" data-sheet-tab="{{ t }}">{{ t | replace("_", " ") }}
+          {% if sheets[t].approved_at %}<span class="tag tag-good">approved</span>{% endif %}</button>
+        {% endif %}{% endfor %}
+      </nav>
+      {% for t in SHEETS %}{% if t in sheets %}
+      <div class="sheet-panel" data-sheet-panel="{{ t }}"
+           data-load-url="{{ joint_url(project.id, joint.short_number) }}/sheets/{{ t }}"{% if not loop.first %} hidden{% endif %}>
+        <p class="muted">Loading the {{ t | replace("_", " ") }} sheet…</p>
+      </div>
+      {% endif %}{% endfor %}
+      {% endif %}
+    </div>
+
+    {% else %}
+    {% include "_history.html" %}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/review.js?v={{ asset_version }}" defer></script>{% endblock %}

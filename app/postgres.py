@@ -331,6 +331,34 @@ class PostgresRepository:
             ).fetchone()
         return str(row[0]) if row else None
 
+    def find_joint(self, project_id, short_number) -> Optional[Joint]:
+        with self._conn() as con:
+            row = con.execute(
+                "select id, project_id, short_number, serial_number from joint "
+                "where project_id = %s and short_number = %s",
+                (project_id, short_number),
+            ).fetchone()
+        return Joint(str(row[0]), str(row[1]), row[2], row[3]) if row else None
+
+    def get_joint(self, joint_id) -> Optional[Joint]:
+        with self._conn() as con:
+            row = con.execute(
+                "select id, project_id, short_number, serial_number from joint "
+                "where id = %s",
+                (joint_id,),
+            ).fetchone()
+        return Joint(str(row[0]), str(row[1]), row[2], row[3]) if row else None
+
+    def photos_for(self, joint_id) -> list:
+        with self._conn() as con:
+            rows = con.execute(
+                "select id, joint_id, filename, drive_file_id, type::text "
+                "from photo where joint_id = %s and removed_at is null "
+                "order by first_seen_at",
+                (joint_id,),
+            ).fetchall()
+        return [Photo(str(r[0]), str(r[1]), r[2], r[3], r[4]) for r in rows]
+
     def list_joints(self, project_id: str) -> list:
         with self._conn() as con:
             rows = con.execute(

@@ -16,7 +16,7 @@
     <tbody>
       {% for r in rows %}
       <tr>
-        <td class="joint">{{ r.short_number }}{% if r.edited %} <span class="tag" title="Corrected by an operator">edited</span>{% endif %}</td>
+        <td class="joint"><a href="{{ joint_url(project_id, r.short_number) }}">{{ r.short_number }}</a>{% if r.edited %} <span class="tag" title="Corrected by an operator">edited</span>{% endif %}</td>
         <td class="mono">{{ r.serial_number or "—" }}</td>
         <td><span class="pill pill-{{ r.status }}">{{ STATUS_LABELS[r.status] }}</span></td>
         <td class="num">{{ r.photos_read }}/{{ r.photos }}</td>

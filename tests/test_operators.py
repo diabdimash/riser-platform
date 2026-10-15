@@ -99,7 +99,7 @@ def _as(who):
 def _seed(client, project, photo_type="BOX", condition=3):
     client.queue.append(_canned(photo_type, condition))
     return client.post(
-        f"/projects/{project.id}/joints/{SHORT}/photos",
+        f"/api/projects/{project.id}/joints/{SHORT}/photos",
         files={"file": ("p.png", _png(), "image/png")},
         headers=_as(DI),
     )
@@ -110,11 +110,11 @@ def _seed(client, project, photo_type="BOX", condition=3):
 # ---------------------------------------------------------------------------
 
 def test_a_request_without_a_token_is_refused(client, project):
-    assert client.get(f"/projects/{project.id}/queue").status_code == 401
+    assert client.get(f"/api/projects/{project.id}/queue").status_code == 401
 
 
 def test_a_malformed_authorization_header_is_refused(client, project):
-    r = client.get(f"/projects/{project.id}/queue",
+    r = client.get(f"/api/projects/{project.id}/queue",
                    headers={"Authorization": "Basic hunter2"})
     assert r.status_code == 401
 
@@ -125,12 +125,12 @@ def test_a_rejected_token_is_refused(client, project):
             raise InvalidToken("expired")
 
     app.dependency_overrides[get_authenticator] = lambda: Refusing()
-    r = client.get(f"/projects/{project.id}/queue", headers=_as(DI))
+    r = client.get(f"/api/projects/{project.id}/queue", headers=_as(DI))
     assert r.status_code == 401
 
 
 def test_me_returns_the_signed_in_operator(client):
-    body = client.get("/me", headers=_as(DI)).json()
+    body = client.get("/api/me", headers=_as(DI)).json()
     assert body["id"] == DI
 
 
@@ -144,21 +144,21 @@ def test_a_stranger_cannot_read_a_project_queue(client, project):
     The stranger holds a perfectly valid token. Nothing about it is wrong —
     they are simply not on this project.
     """
-    r = client.get(f"/projects/{project.id}/queue", headers=_as(STRANGER))
+    r = client.get(f"/api/projects/{project.id}/queue", headers=_as(STRANGER))
     assert r.status_code == 404
 
 
 def test_a_stranger_cannot_edit_findings(client, project):
     _seed(client, project)
     r = client.put(
-        f"/projects/{project.id}/joints/{SHORT}/findings/BOX",
+        f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
         json={"findings": []}, headers=_as(STRANGER),
     )
     assert r.status_code == 404
 
 
 def test_a_stranger_cannot_claim_a_joint(client, project):
-    r = client.post(f"/projects/{project.id}/joints/{SHORT}/claim",
+    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim",
                     headers=_as(STRANGER))
     assert r.status_code == 404
 
@@ -170,8 +170,8 @@ def test_a_non_member_gets_404_not_403(client, project):
     enumerate projects by watching which ids answer differently. 404 says the
     same thing to a stranger as a genuinely wrong id does.
     """
-    real = client.get(f"/projects/{project.id}/queue", headers=_as(STRANGER))
-    fake = client.get("/projects/00000000-0000-0000-0000-000000000000/queue",
+    real = client.get(f"/api/projects/{project.id}/queue", headers=_as(STRANGER))
+    fake = client.get("/api/projects/00000000-0000-0000-0000-000000000000/queue",
                       headers=_as(STRANGER))
     assert real.status_code == fake.status_code == 404
     assert real.json() == fake.json()
@@ -182,15 +182,15 @@ def test_a_non_member_gets_404_not_403(client, project):
 # ---------------------------------------------------------------------------
 
 def test_claiming_a_free_joint_succeeds(client, project):
-    body = client.post(f"/projects/{project.id}/joints/{SHORT}/claim",
+    body = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim",
                        headers=_as(DI)).json()
     assert body["granted"] is True
     assert body["held_by"] == DI
 
 
 def test_a_second_operator_is_told_who_holds_it(client, project):
-    client.post(f"/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
-    r = client.post(f"/projects/{project.id}/joints/{SHORT}/claim",
+    client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
+    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim",
                     headers=_as(LUKE))
 
     # 200, not 409: the request succeeded and the answer is that somebody got
@@ -207,9 +207,9 @@ def test_a_claim_does_not_prevent_the_other_operator_working(client, project):
     not have, and would strand a joint whose holder went home.
     """
     _seed(client, project)
-    client.post(f"/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
+    client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
 
-    r = client.put(f"/projects/{project.id}/joints/{SHORT}/findings/BOX",
+    r = client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
                    json={"findings": []}, headers=_as(LUKE))
 
     assert r.status_code == 200
@@ -217,27 +217,27 @@ def test_a_claim_does_not_prevent_the_other_operator_working(client, project):
 
 
 def test_re_claiming_your_own_joint_extends_it(client, project):
-    first = client.post(f"/projects/{project.id}/joints/{SHORT}/claim",
+    first = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim",
                         headers=_as(DI)).json()
-    again = client.post(f"/projects/{project.id}/joints/{SHORT}/claim",
+    again = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim",
                         headers=_as(DI)).json()
     assert again["granted"] is True
     assert again["expires_at"] >= first["expires_at"]
 
 
 def test_releasing_frees_the_joint(client, project):
-    client.post(f"/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
-    assert client.delete(f"/projects/{project.id}/joints/{SHORT}/claim",
+    client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
+    assert client.delete(f"/api/projects/{project.id}/joints/{SHORT}/claim",
                          headers=_as(DI)).json()["released"] is True
 
-    body = client.post(f"/projects/{project.id}/joints/{SHORT}/claim",
+    body = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim",
                        headers=_as(LUKE)).json()
     assert body["granted"] is True
 
 
 def test_you_cannot_release_somebody_elses_claim(client, project):
-    client.post(f"/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
-    r = client.delete(f"/projects/{project.id}/joints/{SHORT}/claim",
+    client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
+    r = client.delete(f"/api/projects/{project.id}/joints/{SHORT}/claim",
                       headers=_as(LUKE))
     assert r.json()["released"] is False
 
@@ -254,7 +254,7 @@ def test_saving_findings_appends_a_version_attributed_to_the_operator(client, pr
          "clauses": [{"damage": "Pit", "zones": ["A"], "condition": 5}]}
     ], "warnings": []}
 
-    r = client.put(f"/projects/{project.id}/joints/{SHORT}/findings/BOX",
+    r = client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
                    json=edited, headers=_as(DI))
 
     assert r.status_code == 200
@@ -274,7 +274,7 @@ def test_saving_findings_appends_a_version_attributed_to_the_operator(client, pr
 
 
 def test_editing_a_photo_type_with_no_findings_is_rejected(client, project):
-    r = client.put(f"/projects/{project.id}/joints/{SHORT}/findings/PIN",
+    r = client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/PIN",
                    json={"findings": []}, headers=_as(DI))
     assert r.status_code == 422
 
@@ -286,10 +286,10 @@ def test_generated_sheets_use_the_edited_findings(client, project):
         {"component": "K", "condition": 5, "raw_text": "K-5#",
          "clauses": [{"damage": "Pit", "zones": ["A"], "condition": 5}]}
     ], "warnings": []}
-    client.put(f"/projects/{project.id}/joints/{SHORT}/findings/BOX",
+    client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
                json=edited, headers=_as(DI))
 
-    r = client.post(f"/projects/{project.id}/joints/{SHORT}/sheets",
+    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets",
                     headers=_as(DI))
     assert r.status_code == 200
     with zipfile.ZipFile(io.BytesIO(r.content)) as z:
@@ -302,9 +302,9 @@ def test_generated_sheets_use_the_edited_findings(client, project):
 
 def test_the_queue_shows_state_and_who_holds_what(client, project):
     _seed(client, project, condition=4)
-    client.post(f"/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
+    client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
 
-    rows = client.get(f"/projects/{project.id}/queue",
+    rows = client.get(f"/api/projects/{project.id}/queue",
                       headers=_as(LUKE)).json()["joints"]
 
     assert len(rows) == 1
@@ -318,11 +318,11 @@ def test_the_queue_shows_state_and_who_holds_what(client, project):
 
 def test_the_queue_marks_a_joint_an_operator_has_edited(client, project):
     _seed(client, project)
-    client.put(f"/projects/{project.id}/joints/{SHORT}/findings/BOX",
+    client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
                json={"photo_type": "BOX", "findings": [], "warnings": []},
                headers=_as(DI))
 
-    rows = client.get(f"/projects/{project.id}/queue",
+    rows = client.get(f"/api/projects/{project.id}/queue",
                       headers=_as(DI)).json()["joints"]
     assert rows[0]["edited"] is True
 

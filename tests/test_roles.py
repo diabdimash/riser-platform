@@ -55,7 +55,7 @@ def _as(who):
 
 
 def _calls(project_id):
-    base = f"/projects/{project_id}"
+    base = f"/api/projects/{project_id}"
     joint = f"{base}/joints/{SHORT}"
     return {
         "read the queue": ("get", f"{base}/queue", None),
@@ -103,14 +103,14 @@ def test_each_role_can_do_exactly_what_it_should(client, project, who, action):
 
 
 def test_a_stranger_is_told_nothing_exists(client, project):
-    r = client.get(f"/projects/{project.id}/queue", headers=_as("stranger"))
+    r = client.get(f"/api/projects/{project.id}/queue", headers=_as("stranger"))
     assert r.status_code == 404
 
 
 def test_a_refused_change_leaves_nothing_behind(client, repo, project):
     before = len(repo.extractions), len(repo.audit)
 
-    client.put(f"/projects/{project.id}/joints/{SHORT}/findings/BOX",
+    client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
                headers=_as("viewer"), json=BOX)
 
     assert (len(repo.extractions), len(repo.audit)) == before
@@ -169,7 +169,7 @@ def test_joint_status(row, expected):
 
 
 def test_the_queue_reports_status_and_counts(client, project):
-    [row] = client.get(f"/projects/{project.id}/queue",
+    [row] = client.get(f"/api/projects/{project.id}/queue",
                        headers=_as("viewer")).json()["joints"]
 
     assert row["status"] == "read"            # uploaded directly: no Drive version to lag

@@ -244,6 +244,21 @@ class Repository(Protocol):
         """Every joint in the project, for the review queue."""
         ...
 
+    def find_joint(self, project_id: str, short_number: str) -> Optional[Joint]:
+        """The joint, if it exists. Never creates one.
+
+        Reads must not create: a page asked about a joint that does not exist
+        answers "not found" rather than leaving an empty joint behind.
+        """
+        ...
+
+    def get_joint(self, joint_id: str) -> Optional[Joint]:
+        ...
+
+    def photos_for(self, joint_id: str) -> list:
+        """The joint's photos still in Drive, oldest first."""
+        ...
+
     # -- claims -------------------------------------------------------------
 
     def get_claim(self, joint_id: str):
@@ -648,6 +663,19 @@ class InMemoryRepository:
 
     def list_joints(self, project_id):
         return [j for j in self.joints.values() if j.project_id == project_id]
+
+    def find_joint(self, project_id, short_number):
+        for j in self.joints.values():
+            if j.project_id == project_id and j.short_number == short_number:
+                return j
+        return None
+
+    def get_joint(self, joint_id):
+        return self.joints.get(joint_id)
+
+    def photos_for(self, joint_id):
+        return [p for p in self.photos.values()
+                if p.joint_id == joint_id and p.id not in self.removed_photos]
 
     # -- claims -------------------------------------------------------------
 

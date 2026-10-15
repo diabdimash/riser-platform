@@ -35,6 +35,13 @@ deployment reaches browsers that cached the previous version.
 Email-and-password sign-in exists for test accounts only, switched on by
 setting, never in production.
 
+## Where things live
+
+The machine interface is under `/api/...`; the readable addresses belong to the
+pages. Kept apart from the start so a page's form and an API call never want
+the same method on the same path — the page's Claim button and the API's claim
+call would otherwise collide.
+
 ## Consequences
 
 The pages and the API share one dependency module, so one test override

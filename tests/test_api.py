@@ -114,7 +114,7 @@ def project(repo):
 def _upload(client, project, photo_type, **kw):
     client.queue.append(_canned(photo_type, **kw))
     return client.post(
-        f"/projects/{project.id}/joints/{SHORT}/photos",
+        f"/api/projects/{project.id}/joints/{SHORT}/photos",
         files={"file": ("photo.png", _png_bytes(), "image/png")},
     )
 
@@ -138,7 +138,7 @@ def test_uploading_a_photo_returns_what_was_found(client, project):
 def test_uploading_to_an_unknown_project_is_404(client):
     client.queue.append(_canned("BOX"))
     r = client.post(
-        "/projects/does-not-exist/joints/J17/photos",
+        "/api/projects/does-not-exist/joints/J17/photos",
         files={"file": ("photo.png", _png_bytes(), "image/png")},
     )
     assert r.status_code == 404
@@ -149,7 +149,7 @@ def test_a_file_that_is_not_an_image_is_rejected_without_calling_the_model(clien
     client.queue.append(_canned("BOX"))
 
     r = client.post(
-        f"/projects/{project.id}/joints/{SHORT}/photos",
+        f"/api/projects/{project.id}/joints/{SHORT}/photos",
         files={"file": ("notes.txt", b"this is not a picture", "text/plain")},
     )
 
@@ -162,7 +162,7 @@ def test_generating_sheets_returns_a_zip_of_real_spreadsheets(client, project):
     _upload(client, project, "BOX")
     _upload(client, project, "PIN", component="C", condition=2)
 
-    r = client.post(f"/projects/{project.id}/joints/{SHORT}/sheets")
+    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets")
 
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/zip"
@@ -181,7 +181,7 @@ def test_generating_sheets_returns_a_zip_of_real_spreadsheets(client, project):
 
 
 def test_generating_with_no_findings_explains_why(client, project):
-    r = client.post(f"/projects/{project.id}/joints/{SHORT}/sheets")
+    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets")
 
     assert r.status_code == 422
     assert "No findings" in str(r.json()["detail"])
@@ -192,7 +192,7 @@ def test_the_hash_in_the_header_matches_the_bytes_delivered(client, project):
     import hashlib
 
     _upload(client, project, "BOX")
-    r = client.post(f"/projects/{project.id}/joints/{SHORT}/sheets")
+    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets")
 
     hashes = dict(p.split("=") for p in r.headers["x-sheet-hashes"].split(","))
     with zipfile.ZipFile(io.BytesIO(r.content)) as z:
@@ -211,7 +211,7 @@ def test_reconcile_reports_what_it_found_and_what_is_outstanding(client, project
     drive.add_file("box.jpg", j17)
     drive.add_file("pin.jpg", j17)
 
-    r = client.post(f"/projects/{project.id}/reconcile")
+    r = client.post(f"/api/projects/{project.id}/reconcile")
 
     assert r.status_code == 200
     body = r.json()
@@ -226,8 +226,8 @@ def test_a_second_reconcile_costs_nothing_and_finds_nothing(client, project, dri
     j17 = drive.add_folder("J17", root)
     drive.add_file("box.jpg", j17)
 
-    client.post(f"/projects/{project.id}/reconcile")
-    body = client.post(f"/projects/{project.id}/reconcile").json()
+    client.post(f"/api/projects/{project.id}/reconcile")
+    body = client.post(f"/api/projects/{project.id}/reconcile").json()
 
     assert body["full_sync"] is False
     assert body["photos_discovered"] == 0
@@ -243,7 +243,7 @@ def test_an_unshared_folder_is_reported_as_a_bad_gateway(client, project, drive)
         raise PermissionError("service account cannot see this folder")
     drive.list_children = boom
 
-    r = client.post(f"/projects/{project.id}/reconcile")
+    r = client.post(f"/api/projects/{project.id}/reconcile")
 
     assert r.status_code == 502
     assert "cannot see" in str(r.json()["detail"])
@@ -261,7 +261,7 @@ def test_the_whole_loop_through_http(client, project, drive):
     _upload(client, project, "BOX")
     _upload(client, project, "PIN", component="C", condition=2)
 
-    r = client.post(f"/projects/{project.id}/joints/{SHORT}/sheets")
+    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets")
     assert r.status_code == 200
 
     filed = dict(p.split("=") for p in r.headers["x-sheet-drive-ids"].split(","))
