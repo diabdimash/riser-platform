@@ -56,7 +56,7 @@ def repo(drive):
     r = InMemoryRepository()
     root = drive.add_folder("Rig A")
     p = r.create_project("Rig A", "HMF", drive_folder_id=root)
-    r.add_member(p.id, OPERATOR)
+    r.add_member(p.id, OPERATOR, "admin")
     return r
 
 

@@ -69,9 +69,13 @@ def test_the_whole_repository_round_trips(repo):
         p = r.create_project("live-test", "HMF", drive_folder_id="live-test-folder")
         assert r.get_project(p.id).riser_model == "HMF"
         assert p.id in {x.id for x in r.list_active_projects()}
-        r.add_member(p.id, user)
-        r.add_member(p.id, user)                       # idempotent
-        assert r.is_member(p.id, user)
+        r.add_member(p.id, user, "editor")
+        assert r.member_role(p.id, user) == "editor"
+        r.add_member(p.id, user, "reviewer")           # changes the role
+        assert r.member_role(p.id, user) == "reviewer"
+        assert (p.id, "reviewer") in {(x.id, role) for x, role in r.projects_for(user)}
+        r.add_system_admin(user)
+        assert r.is_system_admin(user)
         j = r.get_or_create_joint(p.id, "J17")
         assert r.get_or_create_joint(p.id, "J17").id == j.id
         r.set_joint_serial(j.id, "SER-17")
@@ -183,3 +187,48 @@ def test_extractions_cannot_be_rewritten(repo):
         return r.extraction_history(r.get_or_create_joint(p.id, "J1").id)[0].findings
 
     assert repo.run_and_roll_back(body) == {"findings": []}
+
+
+def test_the_overview_agrees_with_the_per_joint_reads(repo):
+    """The dashboard's one query must say what the per-joint reads say.
+
+    Read-only, against whatever projects the database holds. The per-joint
+    methods were verified first; this checks the aggregate against them,
+    field by field, so the two cannot drift apart silently.
+    """
+    from app.service import current_sheets
+
+    projects = repo.list_active_projects()
+    if not projects:
+        pytest.skip("no projects to compare")
+    for project in projects:
+        pending = set(repo.pending_extraction(project.id))
+        for o in repo.joint_overview(project.id):
+            latest = repo.latest_extractions(o.joint_id)
+            sheets = current_sheets(repo, o.joint_id)
+            uploads = repo.merit_uploads_for(o.joint_id)
+            conditions = [f.get("condition") for r in latest.values()
+                          for f in (r.findings.get("findings") or [])
+                          if isinstance(f.get("condition"), int)]
+            warnings = sum(len(r.findings.get("warnings") or [])
+                           + sum(len(f.get("warnings") or [])
+                                 for f in (r.findings.get("findings") or []))
+                           for r in latest.values())
+            with repo._conn() as con:                  # test-only reach-in
+                photo_ids = {str(r[0]) for r in con.execute(
+                    "select id from photo where joint_id = %s and removed_at is null",
+                    (o.joint_id,))}
+
+            where = f"{project.name}/{o.short_number}"
+            assert o.photos == len(photo_ids), where
+            assert o.photos_read == len(photo_ids - pending), where
+            assert o.photo_types == tuple(sorted(latest)), where
+            assert o.finding_count == sum(len(r.findings.get("findings") or [])
+                                          for r in latest.values()), where
+            assert o.warning_count == warnings, where
+            assert o.max_condition == (max(conditions) if conditions else None), where
+            assert o.edited == any(r.source == "operator" for r in latest.values()), where
+            assert o.sheet_types == tuple(sorted(sheets)), where
+            assert o.all_approved == (bool(sheets) and all(
+                s.approved_at is not None for s in sheets.values())), where
+            assert o.merit_status == (uploads[-1].status if uploads else None), where

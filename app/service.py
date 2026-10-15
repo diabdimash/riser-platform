@@ -297,23 +297,54 @@ def current_sheets(repo: Repository, joint_id: str) -> dict:
     return current
 
 
-class NotAMember(Exception):
-    """This operator has no business seeing this project."""
+class AccessDenied(Exception):
+    """Base for the two refusals below, so a caller can catch both."""
 
 
-def require_member(repo: Repository, project_id: str, operator_id: str) -> None:
-    """Guard every operator-facing path.
+class NotAMember(AccessDenied):
+    """This operator has no business seeing this project.
+
+    Shown to them as "no such project": confirming the project exists is
+    itself information they have no claim to.
+    """
+
+
+class NotPermitted(AccessDenied):
+    """A member, but their role does not allow this.
+
+    Shown as a refusal, not as "no such project" — they can already see it.
+    """
+
+
+# Each role includes the ones before it (ADR-0014).
+ROLES = ("viewer", "editor", "reviewer", "admin")
+
+
+def role_allows(role: Optional[str], minimum: str) -> bool:
+    return role in ROLES and ROLES.index(role) >= ROLES.index(minimum)
+
+
+def require_role(repo: Repository, project_id: str, operator_id: str,
+                 minimum: str) -> str:
+    """Guard every operator-facing path. Returns the operator's role.
 
     The backend connects as the service role, so row-level security does not
     apply to it. This is the check that actually separates one customer's
     inspection records from another's, and omitting it fails silently — the
     request succeeds and returns data that should not have left the project
-    (see app/auth.py).
+    (see app/auth.py). Every caller names the least role the action needs;
+    there is no default to forget.
     """
+    if minimum not in ROLES:
+        raise ValueError(f"Unknown role {minimum!r}")
     if repo.get_project(project_id) is None:
         raise ProjectNotFound(project_id)
-    if not repo.is_member(project_id, operator_id):
+    role = repo.member_role(project_id, operator_id)
+    if role is None:
         raise NotAMember(f"{operator_id} is not a member of {project_id}")
+    if not role_allows(role, minimum):
+        raise NotPermitted(f"This needs the {minimum} role; you are {role}.")
+    return role
 
 
 def save_findings(
@@ -330,7 +361,7 @@ def save_findings(
     exactly as they were, and the newest version is simply what generation
     reads (ADR-0008). Correcting an inspection record means adding to it.
     """
-    require_member(repo, project_id, operator_id)
+    require_role(repo, project_id, operator_id, "editor")
 
     requested = photo_type
     photo_type = normalise_photo_type(photo_type)
@@ -375,7 +406,7 @@ def claim_joint(repo: Repository, project_id: str, short_number: str,
     and refusing outright would imply a conflict-resolution story this system
     does not have.
     """
-    require_member(repo, project_id, operator_id)
+    require_role(repo, project_id, operator_id, "editor")
     joint = repo.get_or_create_joint(project_id, short_number)
     with repo.transaction():
         claim = repo.set_claim(joint.id, operator_id)
@@ -389,7 +420,7 @@ def claim_joint(repo: Repository, project_id: str, short_number: str,
 
 def release_joint(repo: Repository, project_id: str, short_number: str,
                   operator_id: str) -> bool:
-    require_member(repo, project_id, operator_id)
+    require_role(repo, project_id, operator_id, "editor")
     joint = repo.get_or_create_joint(project_id, short_number)
     with repo.transaction():
         released = repo.release_claim(joint.id, operator_id)
@@ -408,38 +439,67 @@ def review_queue(repo: Repository, project_id: str, operator_id: str) -> list:
     writes without updating it, and this system has several writers including
     an unattended one.
     """
-    require_member(repo, project_id, operator_id)
+    require_role(repo, project_id, operator_id, "viewer")
 
-    rows = []
-    for joint in repo.list_joints(project_id):
-        latest = repo.latest_extractions(joint.id)
-        claim = repo.get_claim(joint.id)
-        conditions = [
-            f.get("condition")
-            for rec in latest.values()
-            for f in (rec.findings.get("findings") or [])
-            if isinstance(f.get("condition"), int)
-        ]
-        sheets = current_sheets(repo, joint.id)
-        uploads = repo.merit_uploads_for(joint.id)
-        rows.append({
-            "short_number": joint.short_number,
-            "serial_number": joint.serial_number,
-            "sheet_types": sorted(sheets),
-            "approved": bool(sheets) and all(
-                s.approved_at is not None for s in sheets.values()),
+    # One query for the whole project (JointOverview): the dashboard polls
+    # this, and per-joint reads would be thousands of round trips a minute.
+    return [
+        {
+            "short_number": o.short_number,
+            "serial_number": o.serial_number,
+            "status": joint_status(o),
+            "photos": o.photos,
+            "photos_read": o.photos_read,
+            "photo_types": list(o.photo_types),
+            "finding_count": o.finding_count,
+            "warning_count": o.warning_count,
+            "max_condition": o.max_condition,
+            "edited": o.edited,
+            "sheet_types": list(o.sheet_types),
+            "approved": o.all_approved,
             # The latest attempt's state, so a failed or unresolved upload
             # is visible in the queue rather than only in a joint's history.
-            "merit_status": uploads[-1].status if uploads else None,
-            "photo_types": sorted(latest),
-            "finding_count": sum(
-                len(r.findings.get("findings") or []) for r in latest.values()
-            ),
-            "max_condition": max(conditions) if conditions else None,
-            "edited": any(r.source == "operator" for r in latest.values()),
-            "claimed_by": claim["operator_id"] if claim else None,
-        })
-    return rows
+            "merit_status": o.merit_status,
+            "claimed_by": o.claimed_by,
+            "claimed_by_email": o.claimed_by_email,
+        }
+        for o in repo.joint_overview(project_id)
+    ]
+
+
+# The sheets a complete joint produces, and what a Merit inspection is built
+# from. upload.py maps each to its layout.
+INSPECTION_SHEETS = ("BOX", "PIN", "MAIN_TUBE")
+
+# Where a joint has got to, furthest first. Keys are stable (the interface
+# and the API use them); labels belong to whoever displays them.
+JOINT_STATUSES = ("uploaded", "upload_failed", "upload_pending", "approved",
+                  "sheets_ready", "read", "reading", "found", "no_photos")
+
+
+def joint_status(o) -> str:
+    """One word for where a joint has got to, from its overview row.
+
+    The furthest stage reached wins: a joint whose upload failed is shown as
+    that, not as "approved", because the failure is what needs attention.
+    """
+    if o.merit_status == "saved":
+        return "uploaded"
+    if o.merit_status == "failed":
+        return "upload_failed"
+    if o.merit_status == "pending":
+        return "upload_pending"
+    if o.all_approved and set(INSPECTION_SHEETS) <= set(o.sheet_types):
+        return "approved"
+    if o.sheet_types:
+        return "sheets_ready"
+    if o.photos and o.photos_read == o.photos:
+        return "read"
+    if o.photos_read:
+        return "reading"
+    if o.photos:
+        return "found"
+    return "no_photos"
 
 
 def _iso(value):
@@ -463,7 +523,7 @@ def joint_history(repo: Repository, project_id: str, short_number: str,
     the only evidence — and a file in Drive that no longer matches its hash
     has been edited since.
     """
-    require_member(repo, project_id, operator_id)
+    require_role(repo, project_id, operator_id, "viewer")
     joint = repo.get_or_create_joint(project_id, short_number)
 
     versions = []

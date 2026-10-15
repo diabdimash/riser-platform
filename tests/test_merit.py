@@ -51,7 +51,7 @@ def _ready_project(repo, drive, autonomy="assisted", site=SITE, serial=SERIAL):
     root = drive.add_folder("Rig A")
     project = repo.create_project("Rig A", "HMF", autonomy=autonomy,
                                   drive_folder_id=root, merit_site_id=site)
-    repo.add_member(project.id, DI)
+    repo.add_member(project.id, DI, "admin")
     if serial:
         repo.set_joint_serial(repo.get_or_create_joint(project.id, SHORT).id,
                               serial)
@@ -190,7 +190,7 @@ def test_an_incomplete_joint_cannot_be_approved_or_uploaded(repo, drive, merit):
     root = drive.add_folder("Rig A")
     project = repo.create_project("Rig A", "HMF", drive_folder_id=root,
                                   merit_site_id=SITE)
-    repo.add_member(project.id, DI)
+    repo.add_member(project.id, DI, "admin")
     repo.set_joint_serial(repo.get_or_create_joint(project.id, SHORT).id, SERIAL)
     _photograph(drive, project, types=("BOX", "PIN"))
     run_project(repo, drive, ByWidth(), project.id)

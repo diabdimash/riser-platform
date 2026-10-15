@@ -42,9 +42,9 @@ def test_adding_a_member_by_email(repo):
     repo.operators["di@example.com"] = "user-123"
 
     assert admin.main(["add-member", "--project", project.id,
-                       "--email", "Di@Example.com "]) == 0
+                       "--email", "Di@Example.com ", "--role", "reviewer"]) == 0
 
-    assert repo.is_member(project.id, "user-123")
+    assert repo.member_role(project.id, "user-123") == "reviewer"
     assert repo.audit[-1]["event"] == "project.member_added"
 
 
@@ -52,9 +52,9 @@ def test_a_person_supabase_does_not_know_is_not_added(repo, capsys):
     project = repo.create_project("Rig A", "HMF")
 
     assert admin.main(["add-member", "--project", project.id,
-                       "--email", "nobody@example.com"]) == 1
+                       "--email", "nobody@example.com", "--role", "viewer"]) == 1
 
-    assert repo.members == set()
+    assert repo.members == {}
     assert "Create the user in Supabase" in capsys.readouterr().err
 
 

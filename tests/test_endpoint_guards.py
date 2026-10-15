@@ -44,10 +44,59 @@ def test_every_project_route_requires_a_signed_in_operator():
 
 
 def test_every_project_route_checks_membership():
-    """A token proves who you are, never which projects you may see."""
+    """A token proves who you are, never which projects you may see.
+
+    Either the route checks the role itself, or it calls a service function
+    that does and translates the refusal (which the next test guarantees).
+    """
     unchecked = [
         path for path, node in PROJECT_ROUTES
-        if "require_member" not in ast.unparse(node)
-        and "NotAMember" not in ast.unparse(node)
+        if "require_role" not in ast.unparse(node)
+        and "AccessDenied" not in ast.unparse(node)
     ]
     assert not unchecked, f"no membership check on: {unchecked}"
+
+
+# ---------------------------------------------------------------------------
+# Roles, at the service layer (ADR-0014)
+# ---------------------------------------------------------------------------
+
+APP = API.parent
+ROLE_NAMES = ("viewer", "editor", "reviewer", "admin")
+
+
+def _operator_facing_functions():
+    """Public service functions that act for a named operator."""
+    for name in ("service.py", "upload.py"):
+        tree = ast.parse((APP / name).read_text(encoding="utf-8"))
+        for node in tree.body:
+            if (isinstance(node, ast.FunctionDef) and not node.name.startswith("_")
+                    and "operator_id" in [a.arg for a in node.args.args]):
+                yield f"{name}:{node.name}", node
+
+
+def _required_roles(node):
+    return [c.args[3].value for c in ast.walk(node)
+            if isinstance(c, ast.Call) and getattr(c.func, "attr", getattr(c.func, "id", None)) == "require_role"
+            and len(c.args) >= 4 and isinstance(c.args[3], ast.Constant)]
+
+
+def test_every_operator_facing_function_names_its_minimum_role():
+    """No default to forget: each says which role it needs, as a literal."""
+    missing = [n for n, node in _operator_facing_functions()
+               if n.split(":")[1] not in ("require_role", "role_allows",
+                                          "extract_photo", "generate_sheets")
+               and not _required_roles(node)]
+    assert not missing, f"no role check in: {missing}"
+
+
+def test_changes_need_more_than_a_viewer():
+    """Viewer means read-only. A function that writes and asks only for
+    viewer has handed edit rights to everyone in the project."""
+    writers = ("add_extraction", "add_sheet", "set_claim", "release_claim",
+               "approve_sheets", "set_project_merit_site", "set_joint_serial",
+               "start_merit_upload")
+    lax = [n for n, node in _operator_facing_functions()
+           if any(f".{w}(" in ast.unparse(node) for w in writers)
+           and "viewer" in _required_roles(node)]
+    assert not lax, f"these write but only require viewer: {lax}"

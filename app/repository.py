@@ -131,6 +131,31 @@ class MeritUpload:
     finished_at: Optional[datetime] = None
 
 
+@dataclass(frozen=True)
+class JointOverview:
+    """One row of a project's dashboard: everything about a joint at a glance.
+
+    Read in one query for the whole project. The dashboard refreshes every
+    thirty seconds and a project can hold hundreds of joints; assembling this
+    from per-joint reads would be thousands of round trips per refresh.
+    """
+    joint_id: str
+    short_number: str
+    serial_number: Optional[str]
+    photos: int                 # photos on record, not removed
+    photos_read: int            # of those, read at their current content
+    photo_types: tuple          # types with findings, sorted
+    edited: bool                # an operator has corrected something
+    finding_count: int
+    warning_count: int          # top-level and per-finding, as the gate counts
+    max_condition: Optional[int]
+    sheet_types: tuple          # current sheet types, sorted
+    all_approved: bool          # every current sheet approved
+    merit_status: Optional[str] # latest upload attempt, if any
+    claimed_by: Optional[str]
+    claimed_by_email: Optional[str] = None
+
+
 class UploadInProgress(Exception):
     """Another upload of this joint is pending. Raised by the repository,
     which is the only place that can see it atomically."""
@@ -168,8 +193,8 @@ class Repository(Protocol):
         """
         ...
 
-    def is_member(self, project_id: str, operator_id: str) -> bool:
-        """Whether this operator may see this project.
+    def member_role(self, project_id: str, operator_id: str) -> Optional[str]:
+        """This operator's role in this project, or None if not a member.
 
         The backend connects as the service role and therefore bypasses
         row-level security, so this is the only thing standing between one
@@ -177,7 +202,27 @@ class Repository(Protocol):
         """
         ...
 
-    def add_member(self, project_id: str, operator_id: str) -> None:
+    def add_member(self, project_id: str, operator_id: str, role: str) -> None:
+        """Make the operator a member with this role, or change their role.
+
+        The role is required: there is no safe default to fall back on, and
+        a membership created without a decision about it is the kind of
+        access nobody remembers granting.
+        """
+        ...
+
+    def is_system_admin(self, operator_id: str) -> bool:
+        ...
+
+    def add_system_admin(self, operator_id: str) -> None:
+        ...
+
+    def projects_for(self, operator_id: str) -> list:
+        """``[(Project, role)]`` — every active project this operator is in."""
+        ...
+
+    def joint_overview(self, project_id: str) -> list:
+        """A :class:`JointOverview` per joint, ordered by short number."""
         ...
 
     def create_project(self, name: str, riser_model: str,
@@ -462,7 +507,8 @@ class InMemoryRepository:
         self.sheets: list = []
         self.audit: list = []
         self.sync: dict = {}             # project_id -> change token + status
-        self.members: set = set()        # (project_id, operator_id)
+        self.members: dict = {}          # (project_id, operator_id) -> role
+        self.system_admins: set = set()
         self.claims: dict = {}           # joint_id -> claim
         self.merit_uploads: list = []
         self.operators: dict = {}        # email -> auth user id (test setup)
@@ -486,7 +532,8 @@ class InMemoryRepository:
             name: copy.deepcopy(getattr(self, name))
             for name in ("projects", "joints", "photos", "photo_versions",
                          "removed_photos", "extractions", "sheets", "audit",
-                         "sync", "members", "claims", "merit_uploads")
+                         "sync", "members", "claims", "merit_uploads",
+                         "system_admins")
         }
         counter = self._n
         self._in_transaction = True
@@ -527,11 +574,74 @@ class InMemoryRepository:
         self.joints[j.id] = j
         return j
 
-    def is_member(self, project_id, operator_id):
-        return (project_id, operator_id) in self.members
+    _ROLES = ("viewer", "editor", "reviewer", "admin")
 
-    def add_member(self, project_id, operator_id):
-        self.members.add((project_id, operator_id))
+    def member_role(self, project_id, operator_id):
+        return self.members.get((project_id, operator_id))
+
+    def add_member(self, project_id, operator_id, role):
+        if role not in self._ROLES:
+            raise ValueError(f"invalid input value for enum project_role: {role!r}")
+        self.members[(project_id, operator_id)] = role
+
+    def is_system_admin(self, operator_id):
+        return operator_id in self.system_admins
+
+    def add_system_admin(self, operator_id):
+        self.system_admins.add(operator_id)
+
+    def projects_for(self, operator_id):
+        out = [(self.projects[pid], role)
+               for (pid, op), role in self.members.items()
+               if op == operator_id and pid in self.projects]
+        return sorted(out, key=lambda pr: pr[0].name)
+
+    def joint_overview(self, project_id):
+        emails = {op: email for email, op in self.operators.items()}
+        read = {(e.photo_id, e.drive_version) for e in self.extractions
+                if e.source == "vision_model"}
+        rows = []
+        for joint in sorted(self.list_joints(project_id),
+                            key=lambda j: j.short_number):
+            photos = [p for p in self.photos.values()
+                      if p.joint_id == joint.id and p.id not in self.removed_photos]
+            latest = self.latest_extractions(joint.id)
+            conditions = [f.get("condition")
+                          for rec in latest.values()
+                          for f in (rec.findings.get("findings") or [])
+                          if isinstance(f.get("condition"), int)]
+            warnings = sum(
+                len(rec.findings.get("warnings") or [])
+                + sum(len(f.get("warnings") or [])
+                      for f in (rec.findings.get("findings") or []))
+                for rec in latest.values())
+            current = {}
+            for sheet in self.sheets:
+                if sheet.joint_id == joint.id:
+                    current[sheet.type] = sheet
+            uploads = [u for u in self.merit_uploads if u.joint_id == joint.id]
+            claim = self.get_claim(joint.id)
+            rows.append(JointOverview(
+                joint_id=joint.id,
+                short_number=joint.short_number,
+                serial_number=joint.serial_number,
+                photos=len(photos),
+                photos_read=sum(1 for p in photos
+                                if (p.id, self.photo_versions.get(p.id)) in read),
+                photo_types=tuple(sorted(latest)),
+                edited=any(r.source == "operator" for r in latest.values()),
+                finding_count=sum(len(r.findings.get("findings") or [])
+                                  for r in latest.values()),
+                warning_count=warnings,
+                max_condition=max(conditions) if conditions else None,
+                sheet_types=tuple(sorted(current)),
+                all_approved=bool(current) and all(
+                    s.approved_at is not None for s in current.values()),
+                merit_status=uploads[-1].status if uploads else None,
+                claimed_by=claim["operator_id"] if claim else None,
+                claimed_by_email=emails.get(claim["operator_id"]) if claim else None,
+            ))
+        return rows
 
     def operator_id_for_email(self, email):
         return self.operators.get((email or "").strip().lower())

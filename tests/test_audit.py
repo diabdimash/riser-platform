@@ -62,7 +62,7 @@ def repo(drive):
     r = InMemoryRepository()
     root = drive.add_folder("Rig A")
     p = r.create_project("Rig A", "HMF", drive_folder_id=root)
-    r.add_member(p.id, DI)
+    r.add_member(p.id, DI, "admin")
     return r
 
 
@@ -221,7 +221,7 @@ def test_a_successful_block_commits_both(repo):
     before = len(repo.audit)
 
     with repo.transaction():
-        repo.add_member("proj-x", "op-x")
+        repo.add_member("proj-x", "op-x", "viewer")
         repo.add_audit("thing.happened", "operator", project_id="proj-x")
 
     assert ("proj-x", "op-x") in repo.members
@@ -235,13 +235,13 @@ def test_nested_transactions_do_not_commit_early(repo):
     inner one committed on its own, an outer failure would leave exactly the
     half-written state transactions exist to prevent.
     """
-    before = set(repo.members)
+    before = dict(repo.members)
 
     with pytest.raises(RuntimeError):
         with repo.transaction():
-            repo.add_member("proj-x", "op-outer")
+            repo.add_member("proj-x", "op-outer", "viewer")
             with repo.transaction():
-                repo.add_member("proj-x", "op-inner")
+                repo.add_member("proj-x", "op-inner", "viewer")
             raise RuntimeError("outer fails after the inner block finished")
 
     assert repo.members == before        # neither survived

@@ -110,6 +110,8 @@ def _guard(exc: Exception):
     information they have no claim to, and a distinct 403 would let anyone
     enumerate projects by watching which ids answer differently.
     """
+    if isinstance(exc, service.NotPermitted):
+        return HTTPException(403, str(exc))
     if isinstance(exc, service.NotAMember):
         return HTTPException(404, "No such project.")
     if isinstance(exc, service.ProjectNotFound):
@@ -141,8 +143,8 @@ async def upload_photo(
     from the extraction, not from the filename.
     """
     try:
-        service.require_member(repo, project_id, operator.id)
-    except (service.NotAMember, service.ProjectNotFound) as e:
+        service.require_role(repo, project_id, operator.id, "editor")
+    except (service.AccessDenied, service.ProjectNotFound) as e:
         raise _guard(e)
 
     raw = await file.read()
@@ -189,8 +191,8 @@ def reconcile(
     on a schedule without committing to spend.
     """
     try:
-        service.require_member(repo, project_id, operator.id)
-    except (service.NotAMember, service.ProjectNotFound) as e:
+        service.require_role(repo, project_id, operator.id, "editor")
+    except (service.AccessDenied, service.ProjectNotFound) as e:
         raise _guard(e)
 
     result = reconcile_project(repo, drive, project_id)
@@ -231,10 +233,10 @@ def generate_sheets(
     body because the body is the archive.
     """
     try:
-        service.require_member(repo, project_id, operator.id)
+        service.require_role(repo, project_id, operator.id, "editor")
         result = service.generate_sheets(repo, project_id, short_number,
                                          operator_id=operator.id, drive=drive)
-    except (service.NotAMember, service.ProjectNotFound) as e:
+    except (service.AccessDenied, service.ProjectNotFound) as e:
         raise _guard(e)
 
     if not result.written:
@@ -291,7 +293,7 @@ def review_queue(
     """
     try:
         return {"joints": service.review_queue(repo, project_id, operator.id)}
-    except (service.NotAMember, service.ProjectNotFound) as e:
+    except (service.AccessDenied, service.ProjectNotFound) as e:
         raise _guard(e)
 
 
@@ -310,7 +312,7 @@ def claim(
     """
     try:
         result = service.claim_joint(repo, project_id, short_number, operator.id)
-    except (service.NotAMember, service.ProjectNotFound) as e:
+    except (service.AccessDenied, service.ProjectNotFound) as e:
         raise _guard(e)
 
     claim = result["claim"]
@@ -330,7 +332,7 @@ def release(
 ):
     try:
         released = service.release_joint(repo, project_id, short_number, operator.id)
-    except (service.NotAMember, service.ProjectNotFound) as e:
+    except (service.AccessDenied, service.ProjectNotFound) as e:
         raise _guard(e)
     return {"released": released}
 
@@ -355,7 +357,7 @@ def save_findings(
             repo, project_id, short_number, photo_type.upper(),
             findings, operator.id,
         )
-    except (service.NotAMember, service.ProjectNotFound) as e:
+    except (service.AccessDenied, service.ProjectNotFound) as e:
         raise _guard(e)
     except ValueError as e:
         raise HTTPException(422, str(e))
@@ -383,7 +385,7 @@ def joint_history(
     """
     try:
         return service.joint_history(repo, project_id, short_number, operator.id)
-    except (service.NotAMember, service.ProjectNotFound) as e:
+    except (service.AccessDenied, service.ProjectNotFound) as e:
         raise _guard(e)
 
 
@@ -413,7 +415,7 @@ def set_merit_site(
 ):
     try:
         upload.set_merit_site(repo, project_id, site_id, operator.id)
-    except (service.NotAMember, service.ProjectNotFound) as e:
+    except (service.AccessDenied, service.ProjectNotFound) as e:
         raise _guard(e)
     except ValueError as e:
         raise HTTPException(422, str(e))
@@ -430,7 +432,7 @@ def set_serials(
     """Import the joint dictionary: ``{short number: serial number}``."""
     try:
         count = upload.set_serials(repo, project_id, serials, operator.id)
-    except (service.NotAMember, service.ProjectNotFound) as e:
+    except (service.AccessDenied, service.ProjectNotFound) as e:
         raise _guard(e)
     except ValueError as e:
         raise HTTPException(422, str(e))
@@ -453,7 +455,7 @@ def approve(
     try:
         count = upload.approve_joint(repo, project_id, short_number,
                                      operator.id, reviewed)
-    except (service.NotAMember, service.ProjectNotFound) as e:
+    except (service.AccessDenied, service.ProjectNotFound) as e:
         raise _guard(e)
     except upload.ApprovalRefused as e:
         raise HTTPException(409, str(e))
@@ -484,7 +486,7 @@ def upload_to_merit(
         record = upload.upload_joint(repo, drive, merit, project_id,
                                      short_number, operator_id=operator.id,
                                      force=force)
-    except (service.NotAMember, service.ProjectNotFound) as e:
+    except (service.AccessDenied, service.ProjectNotFound) as e:
         raise _guard(e)
     except upload.UploadRefused as e:
         raise HTTPException(409, str(e))

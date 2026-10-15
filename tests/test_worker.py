@@ -270,7 +270,7 @@ def test_an_operators_correction_is_picked_up_on_the_next_pass(repo, drive):
     project = _project(repo, drive)
     _photograph(drive, project)
     run_project(repo, drive, ByWidth(), project.id)
-    repo.add_member(project.id, "op-di")
+    repo.add_member(project.id, "op-di", "editor")
 
     service.save_findings(repo, project.id, SHORT, "BOX",
                           json.loads(_reading("BOX", condition=5)), "op-di")
@@ -299,7 +299,7 @@ def test_operator_photo_types_are_normalised_too(repo, drive):
     project = _project(repo, drive)
     _photograph(drive, project)
     run_project(repo, drive, ByWidth(), project.id)
-    repo.add_member(project.id, "op-di")
+    repo.add_member(project.id, "op-di", "editor")
 
     revised = service.save_findings(repo, project.id, SHORT, "rh_box",
                                     json.loads(_reading("RH BOX", 5)), "op-di")

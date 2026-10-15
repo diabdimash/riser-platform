@@ -44,7 +44,7 @@ from .repository import Repository, UploadInProgress
 # What a Merit inspection is built from, and the sheet layout each is read
 # back with. All three or nothing: an inspection with a side missing is a
 # partial record in a system that shows it to the client as complete.
-REQUIRED_SHEETS = {"BOX": "Box", "PIN": "Pin", "MAIN_TUBE": "MainTube"}
+REQUIRED_SHEETS = dict(zip(service.INSPECTION_SHEETS, ("Box", "Pin", "MainTube")))
 
 INSPECTION_KIND = "standard"
 
@@ -77,7 +77,7 @@ class UploadFailed(Exception):
 
 def set_merit_site(repo: Repository, project_id: str, site_id: str,
                    operator_id: str) -> None:
-    service.require_member(repo, project_id, operator_id)
+    service.require_role(repo, project_id, operator_id, "admin")
     project = repo.get_project(project_id)
     site_id = (site_id or "").strip()
     if not site_id:
@@ -99,7 +99,7 @@ def set_serials(repo: Repository, project_id: str, serials: dict,
     short number, so this is what connects the two. Joints not seen yet are
     created, which lets the dictionary be loaded before any photographs.
     """
-    service.require_member(repo, project_id, operator_id)
+    service.require_role(repo, project_id, operator_id, "admin")
     clean = {}
     for short, serial in (serials or {}).items():
         short, serial = str(short).strip(), str(serial or "").strip()
@@ -132,7 +132,7 @@ def approve_joint(repo: Repository, project_id: str, short_number: str,
     unattended pass regenerated the joint in the meantime — nothing is
     approved, and the operator reviews again.
     """
-    service.require_member(repo, project_id, operator_id)
+    service.require_role(repo, project_id, operator_id, "reviewer")
     joint = repo.get_or_create_joint(project_id, short_number)
     current = service.current_sheets(repo, joint.id)
 
@@ -192,7 +192,7 @@ def upload_joint(repo: Repository, drive, merit, project_id: str,
     if project is None:
         raise service.ProjectNotFound(project_id)
     if operator_id is not None:
-        service.require_member(repo, project_id, operator_id)
+        service.require_role(repo, project_id, operator_id, "reviewer")
     actor = "operator" if operator_id else "system"
     joint = repo.get_or_create_joint(project_id, short_number)
 

@@ -32,6 +32,7 @@ from psycopg_pool import ConnectionPool
 from .repository import (
     ExtractionRecord,
     Joint,
+    JointOverview,
     MeritUpload,
     Photo,
     Project,
@@ -144,22 +145,164 @@ class PostgresRepository:
             ).fetchone()
         return Joint(str(row[0]), str(row[1]), row[2], row[3])
 
-    def is_member(self, project_id: str, operator_id: str) -> bool:
+    def member_role(self, project_id: str, operator_id: str) -> Optional[str]:
         with self._conn() as con:
             row = con.execute(
-                "select 1 from project_member "
+                "select role::text from project_member "
                 "where project_id = %s and operator_id = %s",
                 (project_id, operator_id),
             ).fetchone()
-        return row is not None
+        return row[0] if row else None
 
-    def add_member(self, project_id: str, operator_id: str) -> None:
+    def add_member(self, project_id: str, operator_id: str, role: str) -> None:
         with self._conn() as con:
             con.execute(
-                "insert into project_member (project_id, operator_id) "
-                "values (%s, %s) on conflict do nothing",
-                (project_id, operator_id),
+                "insert into project_member (project_id, operator_id, role) "
+                "values (%s, %s, %s::project_role) "
+                "on conflict (project_id, operator_id) "
+                "do update set role = excluded.role",
+                (project_id, operator_id, role),
             )
+
+    def is_system_admin(self, operator_id: str) -> bool:
+        with self._conn() as con:
+            row = con.execute("select 1 from system_admin where operator_id = %s",
+                              (operator_id,)).fetchone()
+        return row is not None
+
+    def add_system_admin(self, operator_id: str) -> None:
+        with self._conn() as con:
+            con.execute("insert into system_admin (operator_id) values (%s) "
+                        "on conflict do nothing", (operator_id,))
+
+    def projects_for(self, operator_id: str) -> list:
+        with self._conn() as con:
+            rows = con.execute(
+                """
+                select p.id, p.name, p.riser_model, p.autonomy::text,
+                       p.drive_folder_id, p.output_drive_folder_id,
+                       p.merit_site_id, m.role::text
+                from project p
+                join project_member m on m.project_id = p.id
+                where m.operator_id = %s and p.archived_at is null
+                order by p.name
+                """,
+                (operator_id,),
+            ).fetchall()
+        return [(Project(str(r[0]), r[1], r[2], r[3], r[4], r[5], r[6]), r[7])
+                for r in rows]
+
+    def joint_overview(self, project_id: str) -> list:
+        # One statement for the whole project, mirroring the per-joint reads
+        # rule for rule: latest extraction per photo type as
+        # latest_extractions picks it, current sheet per type as
+        # sheets_for's newest, "read" as pending_extraction defines it.
+        with self._conn() as con:
+            rows = con.execute(
+                """
+                with j as (
+                    select id, short_number, serial_number
+                    from joint where project_id = %s
+                ),
+                ph as (
+                    select p.joint_id,
+                           count(*) as photos,
+                           count(*) filter (where exists (
+                               select 1 from extraction e
+                               where e.photo_id = p.id
+                                 and e.source = 'vision_model'
+                                 and e.drive_version is not distinct from p.drive_version
+                           )) as photos_read
+                    from photo p join j on j.id = p.joint_id
+                    where p.removed_at is null
+                    group by p.joint_id
+                ),
+                latest as (
+                    select distinct on (p.joint_id, p.type)
+                           p.joint_id, p.type::text as type, e.source, e.findings
+                    from extraction e
+                    join photo p on p.id = e.photo_id
+                    join j on j.id = p.joint_id
+                    where p.type is not null and p.removed_at is null
+                    order by p.joint_id, p.type, e.created_at desc, e.version desc
+                ),
+                scored as (
+                    select l.joint_id, l.type, l.source,
+                           jsonb_array_length(coalesce(l.findings->'findings', '[]'::jsonb))
+                               as findings,
+                           jsonb_array_length(coalesce(l.findings->'warnings', '[]'::jsonb))
+                           + coalesce((
+                               select sum(jsonb_array_length(coalesce(f->'warnings', '[]'::jsonb)))
+                               from jsonb_array_elements(
+                                   coalesce(l.findings->'findings', '[]'::jsonb)) f
+                           ), 0) as warnings,
+                           (select max((f->>'condition')::int)
+                            from jsonb_array_elements(
+                                coalesce(l.findings->'findings', '[]'::jsonb)) f
+                            where jsonb_typeof(f->'condition') = 'number') as max_condition
+                    from latest l
+                ),
+                lat as (
+                    select joint_id,
+                           array_agg(type order by type) as types,
+                           bool_or(source = 'operator') as edited,
+                           sum(findings)::int as findings,
+                           sum(warnings)::int as warnings,
+                           max(max_condition) as max_condition
+                    from scored group by joint_id
+                ),
+                sh as (
+                    select distinct on (s.joint_id, s.type)
+                           s.joint_id, s.type::text as type, s.approved_at
+                    from sheet s join j on j.id = s.joint_id
+                    order by s.joint_id, s.type, s.generated_at desc
+                ),
+                shagg as (
+                    select joint_id,
+                           array_agg(type order by type) as types,
+                           bool_and(approved_at is not null) as all_approved
+                    from sh group by joint_id
+                ),
+                mu as (
+                    select distinct on (m.joint_id) m.joint_id, m.status::text as status
+                    from merit_upload m join j on j.id = m.joint_id
+                    order by m.joint_id, m.started_at desc
+                ),
+                cl as (
+                    select c.joint_id, c.operator_id, u.email
+                    from claim c
+                    join j on j.id = c.joint_id
+                    left join auth.users u on u.id = c.operator_id
+                    where c.expires_at > now()
+                )
+                select j.id, j.short_number, j.serial_number,
+                       coalesce(ph.photos, 0), coalesce(ph.photos_read, 0),
+                       coalesce(lat.types, '{}'), coalesce(lat.edited, false),
+                       coalesce(lat.findings, 0), coalesce(lat.warnings, 0),
+                       lat.max_condition,
+                       coalesce(shagg.types, '{}'), coalesce(shagg.all_approved, false),
+                       mu.status, cl.operator_id, cl.email
+                from j
+                left join ph on ph.joint_id = j.id
+                left join lat on lat.joint_id = j.id
+                left join shagg on shagg.joint_id = j.id
+                left join mu on mu.joint_id = j.id
+                left join cl on cl.joint_id = j.id
+                order by j.short_number
+                """,
+                (project_id,),
+            ).fetchall()
+        return [
+            JointOverview(
+                joint_id=str(r[0]), short_number=r[1], serial_number=r[2],
+                photos=r[3], photos_read=r[4], photo_types=tuple(r[5]),
+                edited=r[6], finding_count=r[7], warning_count=r[8],
+                max_condition=r[9], sheet_types=tuple(r[10]),
+                all_approved=bool(r[10]) and r[11], merit_status=r[12],
+                claimed_by=str(r[13]) if r[13] else None, claimed_by_email=r[14],
+            )
+            for r in rows
+        ]
 
     def create_project(self, name, riser_model, autonomy="assisted",
                        drive_folder_id=None, output_drive_folder_id=None,

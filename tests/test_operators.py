@@ -69,8 +69,8 @@ def repo(drive):
     root = drive.add_folder("Rig A")
     p = r.create_project("Rig A", "HMF", drive_folder_id=root)
     # Di and Luke work this project. The stranger does not.
-    r.add_member(p.id, DI)
-    r.add_member(p.id, LUKE)
+    r.add_member(p.id, DI, "admin")
+    r.add_member(p.id, LUKE, "editor")
     return r
 
 

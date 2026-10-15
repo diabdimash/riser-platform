@@ -7,7 +7,8 @@ that has them: a developer's, or the host's shell.
 
     python -m app.admin migrate
     python -m app.admin create-project --name "Rig A" --model HMF --drive-folder <id>
-    python -m app.admin add-member --project <id> --email someone@example.com
+    python -m app.admin add-member --project <id> --email someone@example.com --role editor
+    python -m app.admin grant-system-admin --email someone@example.com
     python -m app.admin token --email someone@example.com
     python -m app.admin check-login --email someone@example.com
     python -m app.admin google-login            (testing only, ADR-0013)
@@ -88,13 +89,30 @@ def cmd_add_member(args) -> int:
         print(f"No Supabase user with email {args.email}. Create the user in "
               f"Supabase (Authentication -> Users) first.", file=sys.stderr)
         return 1
+    previous = repo.member_role(args.project, operator_id)
     with repo.transaction():
-        repo.add_member(args.project, operator_id)
+        repo.add_member(args.project, operator_id, args.role)
         repo.add_audit(event="project.member_added", actor="system",
                        project_id=args.project,
-                       detail={"operator_id": operator_id,
-                               "email": args.email, "via": "admin"})
-    print(f"{args.email} ({operator_id}) can now see project {args.project}.")
+                       detail={"operator_id": operator_id, "email": args.email,
+                               "role": args.role, "previous_role": previous,
+                               "via": "admin"})
+    print(f"{args.email} ({operator_id}) is now {args.role} on project {args.project}.")
+    return 0
+
+
+def cmd_grant_system_admin(args) -> int:
+    repo = _repo()
+    operator_id = repo.operator_id_for_email(args.email)
+    if operator_id is None:
+        print(f"No Supabase user with email {args.email}.", file=sys.stderr)
+        return 1
+    with repo.transaction():
+        repo.add_system_admin(operator_id)
+        repo.add_audit(event="system_admin.granted", actor="system",
+                       detail={"operator_id": operator_id, "email": args.email,
+                               "via": "admin"})
+    print(f"{args.email} is now a system admin.")
     return 0
 
 
@@ -236,8 +254,14 @@ def main(argv=None) -> int:
     p.add_argument("--autonomy", default="assisted",
                    choices=["assisted", "autonomous"])
 
-    p = sub.add_parser("add-member", help="let an operator see a project")
+    p = sub.add_parser("add-member", help="give an operator a role in a project")
     p.add_argument("--project", required=True)
+    p.add_argument("--email", required=True)
+    p.add_argument("--role", required=True,
+                   choices=["viewer", "editor", "reviewer", "admin"])
+
+    p = sub.add_parser("grant-system-admin",
+                       help="let someone create projects and appoint their admins")
     p.add_argument("--email", required=True)
 
     p = sub.add_parser("token", help="print an access token for trying the API")
@@ -260,6 +284,7 @@ def main(argv=None) -> int:
         "migrate": cmd_migrate,
         "create-project": cmd_create_project,
         "add-member": cmd_add_member,
+        "grant-system-admin": cmd_grant_system_admin,
         "token": cmd_token,
         "check-login": cmd_check_login,
         "google-login": cmd_google_login,
