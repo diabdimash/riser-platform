@@ -8,10 +8,15 @@ venv/
 
 # Secrets — never commit
 .env
+*service-account*.json
+secrets/
 
 # Generated output
 filled_sheets/
 merit_payload_*.json
+
+# Office lock files
+~$*
 
 # Editor / OS
 .vscode/

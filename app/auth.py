@@ -50,38 +50,68 @@ class Authenticator(Protocol):
 
 
 class SupabaseAuthenticator:
-    """Verifies a Supabase-issued JWT.
+    """Verifies a Supabase-issued JWT, locally.
 
-    Supabase signs project tokens with a shared secret, so verification is
-    local: no round trip, and no dependency on Supabase being reachable to
-    answer a request.
+    Supabase projects created since late 2025 sign tokens with an asymmetric
+    key (ES256 or RS256) and publish the public half at a JWKS endpoint;
+    older projects signed with a shared secret (HS256). Both are accepted
+    here, chosen by the token's own header — but each algorithm is only ever
+    checked against its own kind of key. Letting the header pick freely is
+    the classic JWT mistake: a token claiming HS256 and "signed" with the
+    public key would pass.
 
-    UNVERIFIED against a real token. The claim names follow Supabase's
-    documented shape (``sub``, ``email``, ``user_metadata``); the audience is
-    ``authenticated`` for a signed-in user.
+    The public keys are fetched once and cached, so a request does not wait
+    on Supabase. Issuer and audience are both checked: a token from some
+    other Supabase project is validly signed, just not by us.
     """
 
-    def __init__(self, secret: str, audience: str = "authenticated"):
-        self._secret = secret
+    def __init__(self, project_url: str, legacy_secret: Optional[str] = None,
+                 audience: str = "authenticated", jwks_client=None):
+        self._project_url = project_url.rstrip("/")
+        self._issuer = f"{self._project_url}/auth/v1"
+        self._legacy_secret = legacy_secret
         self._audience = audience
+        self._jwks_client = jwks_client
 
     @classmethod
     def from_env(cls) -> "SupabaseAuthenticator":
-        secret = os.environ.get("SUPABASE_JWT_SECRET")
-        if not secret:
-            raise RuntimeError("SUPABASE_JWT_SECRET is not set.")
-        return cls(secret)
+        """The process-wide instance, so the key cache outlives a request."""
+        global _SHARED
+        if _SHARED is None:
+            url = os.environ.get("SUPABASE_URL")
+            if not url:
+                raise RuntimeError("SUPABASE_URL is not set.")
+            _SHARED = cls(url, legacy_secret=os.environ.get("SUPABASE_JWT_SECRET"))
+        return _SHARED
+
+    def _jwks(self):
+        if self._jwks_client is None:
+            import jwt
+            self._jwks_client = jwt.PyJWKClient(
+                f"{self._issuer}/.well-known/jwks.json",
+                cache_keys=True, lifespan=600,
+            )
+        return self._jwks_client
 
     def authenticate(self, token: str) -> Operator:
         import jwt          # PyJWT
 
         try:
+            algorithm = jwt.get_unverified_header(token).get("alg")
+            if algorithm in ("ES256", "RS256"):
+                key = self._jwks().get_signing_key_from_jwt(token).key
+            elif algorithm == "HS256" and self._legacy_secret:
+                key = self._legacy_secret
+            else:
+                raise InvalidToken(f"unacceptable algorithm {algorithm!r}")
             claims = jwt.decode(
-                token,
-                self._secret,
-                algorithms=["HS256"],
+                token, key,
+                algorithms=[algorithm],
                 audience=self._audience,
+                issuer=self._issuer,
             )
+        except InvalidToken:
+            raise
         except Exception as e:
             # Deliberately opaque to the caller: distinguishing "expired" from
             # "forged" for an unauthenticated party tells them which one to
@@ -98,6 +128,9 @@ class SupabaseAuthenticator:
             email=claims.get("email"),
             name=metadata.get("full_name") or metadata.get("name"),
         )
+
+
+_SHARED: Optional[SupabaseAuthenticator] = None
 
 
 class FakeAuthenticator:

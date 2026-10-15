@@ -255,10 +255,11 @@ APP = pathlib.Path(__file__).resolve().parent.parent / "app"
 # The worker is checked as well as the service: it approves sheets with
 # nobody watching. And upload.py, because what reaches Merit is the third
 # thing ADR-0008 promises the trail can answer.
-CHECKED = ("service.py", "worker.py", "upload.py")
+CHECKED = ("service.py", "worker.py", "upload.py", "admin.py")
 MUTATORS = ("add_extraction", "add_sheet", "set_claim", "release_claim",
             "approve_sheets", "set_project_merit_site", "set_joint_serial",
-            "start_merit_upload", "set_merit_inspection", "finish_merit_upload")
+            "start_merit_upload", "set_merit_inspection", "finish_merit_upload",
+            "create_project", "add_member")
 
 
 def _state_changing_functions():

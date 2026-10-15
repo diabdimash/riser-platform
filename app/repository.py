@@ -180,6 +180,21 @@ class Repository(Protocol):
     def add_member(self, project_id: str, operator_id: str) -> None:
         ...
 
+    def create_project(self, name: str, riser_model: str,
+                       autonomy: str = "assisted",
+                       drive_folder_id: Optional[str] = None,
+                       output_drive_folder_id: Optional[str] = None,
+                       merit_site_id: Optional[str] = None) -> Project:
+        ...
+
+    def operator_id_for_email(self, email: str) -> Optional[str]:
+        """The Supabase auth user with this email, if there is one.
+
+        Operators are created by Supabase Auth, not by this system; this is
+        how an administrator names one without knowing their id.
+        """
+        ...
+
     def list_joints(self, project_id: str) -> list:
         """Every joint in the project, for the review queue."""
         ...
@@ -450,6 +465,7 @@ class InMemoryRepository:
         self.members: set = set()        # (project_id, operator_id)
         self.claims: dict = {}           # joint_id -> claim
         self.merit_uploads: list = []
+        self.operators: dict = {}        # email -> auth user id (test setup)
         self._in_transaction = False
         self._n = 0
 
@@ -488,8 +504,6 @@ class InMemoryRepository:
         self._n += 1
         return f"{prefix}-{self._n}"
 
-    # -- test setup ---------------------------------------------------------
-
     def create_project(self, name: str, riser_model: str,
                        autonomy: str = "assisted",
                        drive_folder_id=None,
@@ -518,6 +532,9 @@ class InMemoryRepository:
 
     def add_member(self, project_id, operator_id):
         self.members.add((project_id, operator_id))
+
+    def operator_id_for_email(self, email):
+        return self.operators.get((email or "").strip().lower())
 
     def list_joints(self, project_id):
         return [j for j in self.joints.values() if j.project_id == project_id]

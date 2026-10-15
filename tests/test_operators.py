@@ -331,25 +331,97 @@ def test_the_queue_marks_a_joint_an_operator_has_edited(client, project):
 # Token verification
 # ---------------------------------------------------------------------------
 
-def test_supabase_authenticator_reads_a_valid_token():
-    jwt = pytest.importorskip("jwt", reason="PyJWT not installed")
+# Signed the way a Supabase project created since late 2025 signs: ES256,
+# public key published as JWKS. The JWKS client is replaced, not the
+# verification — the real PyJWT decode runs on every token here.
 
-    token = jwt.encode(
-        {"sub": "user-123", "email": "di@example.com", "aud": "authenticated",
-         "user_metadata": {"full_name": "Di Abdimash"}},
-        "shh", algorithm="HS256",
-    )
-    operator = SupabaseAuthenticator("shh").authenticate(token)
+PROJECT = "https://abc.supabase.co"
+
+
+def _ec_key():
+    from cryptography.hazmat.primitives.asymmetric import ec
+    return ec.generate_private_key(ec.SECP256R1())
+
+
+class _Keys:
+    """Answers JWKS lookups with a known public key."""
+
+    def __init__(self, public_key):
+        self.key = public_key
+
+    def get_signing_key_from_jwt(self, token):
+        return self
+
+
+def _claims(**extra):
+    return {"sub": "user-123", "email": "di@example.com",
+            "aud": "authenticated", "iss": f"{PROJECT}/auth/v1",
+            "user_metadata": {"full_name": "Di Abdimash"}, **extra}
+
+
+def _signed(private_key, **extra):
+    import jwt
+    return jwt.encode(_claims(**extra), private_key, algorithm="ES256",
+                      headers={"kid": "k1"})
+
+
+def _auth(public_key=None, legacy_secret=None):
+    return SupabaseAuthenticator(PROJECT, legacy_secret=legacy_secret,
+                                 jwks_client=_Keys(public_key))
+
+
+def test_a_token_signed_with_the_projects_key_is_accepted():
+    key = _ec_key()
+
+    operator = _auth(key.public_key()).authenticate(_signed(key))
 
     assert operator.id == "user-123"
     assert operator.display_name == "Di Abdimash"
 
 
-def test_a_token_signed_with_the_wrong_secret_is_refused():
-    jwt = pytest.importorskip("jwt", reason="PyJWT not installed")
-
-    token = jwt.encode({"sub": "user-123", "aud": "authenticated"},
-                       "not-our-secret", algorithm="HS256")
+def test_a_token_signed_with_some_other_key_is_refused():
+    ours, theirs = _ec_key(), _ec_key()
 
     with pytest.raises(InvalidToken):
-        SupabaseAuthenticator("shh").authenticate(token)
+        _auth(ours.public_key()).authenticate(_signed(theirs))
+
+
+def test_a_token_from_another_supabase_project_is_refused():
+    """Validly signed, by a key we would trust, but not issued for us."""
+    key = _ec_key()
+    token = _signed(key, iss="https://someone-else.supabase.co/auth/v1")
+
+    with pytest.raises(InvalidToken):
+        _auth(key.public_key()).authenticate(token)
+
+
+def test_an_unsigned_token_is_refused():
+    import jwt
+    token = jwt.encode(_claims(), None, algorithm="none")
+
+    with pytest.raises(InvalidToken):
+        _auth(_ec_key().public_key()).authenticate(token)
+
+
+def test_hs256_is_refused_unless_a_legacy_secret_is_configured():
+    """Otherwise anyone could pick HS256 and sign with a key they chose."""
+    import jwt
+    token = jwt.encode(_claims(), "anything", algorithm="HS256")
+
+    with pytest.raises(InvalidToken):
+        _auth(_ec_key().public_key()).authenticate(token)
+
+
+def test_legacy_projects_still_work_with_their_shared_secret():
+    import jwt
+    token = jwt.encode(_claims(), "shh", algorithm="HS256")
+
+    assert _auth(legacy_secret="shh").authenticate(token).id == "user-123"
+
+
+def test_a_token_signed_with_the_wrong_secret_is_refused():
+    import jwt
+    token = jwt.encode(_claims(), "not-our-secret", algorithm="HS256")
+
+    with pytest.raises(InvalidToken):
+        _auth(legacy_secret="shh").authenticate(token)

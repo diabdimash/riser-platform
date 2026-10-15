@@ -15,7 +15,7 @@ envVarGroups:
     envVars:
       - key: DATABASE_URL              # Supabase pooler connection string
         sync: false
-      - key: SUPABASE_JWT_SECRET       # verifies operators' sign-in tokens
+      - key: SUPABASE_URL              # token issuer + where its public keys live
         sync: false
       - key: ANTHROPIC_API_KEY
         sync: false

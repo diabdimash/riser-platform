@@ -312,10 +312,12 @@ def main() -> int:
 
     from lib.vision import ApiVisionExtractor
 
+    from .admin import load_local_env
     from .google_drive import GoogleDrive
     from .merit import LiveMerit, MeritUnavailable
     from .postgres import PostgresRepository
 
+    load_local_env()
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
 

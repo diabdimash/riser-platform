@@ -58,7 +58,13 @@ def _shared_pool() -> ConnectionPool:
                 dsn = os.environ.get("DATABASE_URL")
                 if not dsn:
                     raise RuntimeError("DATABASE_URL is not set.")
-                _POOL = ConnectionPool(dsn, min_size=1, max_size=10, open=True)
+                # prepare_threshold=None: no server-side prepared statements.
+                # Supabase's transaction-mode pooler hands each statement to
+                # whichever connection is free, and a statement prepared on
+                # one is unknown on the next. Session mode would cope, but
+                # the URL in use should not decide whether queries work.
+                _POOL = ConnectionPool(dsn, min_size=1, max_size=10, open=True,
+                                       kwargs={"prepare_threshold": None})
     return _POOL
 
 
@@ -149,6 +155,33 @@ class PostgresRepository:
                 "values (%s, %s) on conflict do nothing",
                 (project_id, operator_id),
             )
+
+    def create_project(self, name, riser_model, autonomy="assisted",
+                       drive_folder_id=None, output_drive_folder_id=None,
+                       merit_site_id=None) -> Project:
+        with self._conn() as con:
+            row = con.execute(
+                """
+                insert into project (name, riser_model, autonomy,
+                                     drive_folder_id, output_drive_folder_id,
+                                     merit_site_id)
+                values (%s, %s, %s::autonomy, %s, %s, %s)
+                returning id
+                """,
+                (name, riser_model, autonomy, drive_folder_id,
+                 output_drive_folder_id, merit_site_id),
+            ).fetchone()
+        return Project(str(row[0]), name, riser_model, autonomy,
+                       drive_folder_id, output_drive_folder_id, merit_site_id)
+
+    def operator_id_for_email(self, email) -> Optional[str]:
+        # auth.users belongs to Supabase Auth; the service role may read it.
+        with self._conn() as con:
+            row = con.execute(
+                "select id from auth.users where lower(email) = lower(%s)",
+                ((email or "").strip(),),
+            ).fetchone()
+        return str(row[0]) if row else None
 
     def list_joints(self, project_id: str) -> list:
         with self._conn() as con:
@@ -611,3 +644,39 @@ class PostgresRepository:
                 (project_id, joint_id, event, actor, operator_id,
                  Jsonb(detail or {})),
             )
+
+
+# ---------------------------------------------------------------------------
+# Migrations
+# ---------------------------------------------------------------------------
+
+def migrate(dsn: str, directory) -> list:
+    """Apply every migration in ``directory`` not yet applied. Returns names.
+
+    Each file runs in its own transaction and is recorded in the same one, so
+    a failure leaves the database as it was before that file. Files are
+    applied in name order and never re-run: once a migration has reached any
+    database, it is history — a change becomes a new file, not an edit.
+    """
+    import pathlib
+
+    import psycopg
+
+    applied_now = []
+    with psycopg.connect(dsn, prepare_threshold=None) as con:
+        con.execute(
+            "create table if not exists schema_migration ("
+            "  name text primary key,"
+            "  applied_at timestamptz not null default now())"
+        )
+        con.commit()
+        done = {r[0] for r in con.execute("select name from schema_migration")}
+        for path in sorted(pathlib.Path(directory).glob("*.sql")):
+            if path.name in done:
+                continue
+            with con.transaction():
+                con.execute(path.read_text(encoding="utf-8"))
+                con.execute("insert into schema_migration (name) values (%s)",
+                            (path.name,))
+            applied_now.append(path.name)
+    return applied_now
