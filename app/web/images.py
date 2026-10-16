@@ -63,8 +63,7 @@ def render_photo(content: bytes, size: str) -> bytes:
     """
     from PIL import Image, ImageOps
 
-    image = Image.open(io.BytesIO(content))
-    image = ImageOps.exif_transpose(image)
+    image: Image.Image = ImageOps.exif_transpose(Image.open(io.BytesIO(content)))
     if image.mode not in ("RGB", "L"):
         image = image.convert("RGB")
     image.thumbnail((SIZES[size], SIZES[size]))

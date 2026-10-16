@@ -11,9 +11,9 @@ import re
 
 from ..repository import Repository
 from .findings import findings_from_lines
-from .joint import PHOTO_TYPES, JointNotFound, StaleEdit, joint_for_editing, normalise_photo_type
+from .joint import JointNotFound, joint_for_editing, normalise_photo_type
 from .serialization import finding_from_dict, finding_to_dict
-from .sheets import generate_sheets, rebuild_if_complete
+from .sheets import rebuild_if_complete
 
 _INITIALS = re.compile(r"^[A-Z]{2,4}$")
 
@@ -21,11 +21,11 @@ _INITIALS = re.compile(r"^[A-Z]{2,4}$")
 def clean_details(details: dict) -> dict:
     """An operator's photo details, checked and in stored form.
 
-    Type must be one of the four angles. Joint number is free text (it is
+    Type must be one of the four photo types. Joint number is free text (it is
     what was painted, which is the point of recording it). RFID is yes, no
     or unknown. Inspector is initials, or none.
     """
-    out = {}
+    out: dict = {}
     if "photo_type" in details:
         ptype = normalise_photo_type(details["photo_type"])
         if ptype is None:
@@ -66,22 +66,18 @@ def correct_joint(
     ``expected`` is the version the operator was looking at; if a photo has
     moved on since, nothing is saved (StaleEdit).
     """
-    joint = joint_for_editing(repo, project_id, short_number, operator_id)
-    project = repo.get_project(project_id)
-    latest = repo.latest_extractions(joint.id)
+    joint_record = joint_for_editing(repo, project_id, short_number, operator_id)
+    joint = joint_record.joint
+    project = joint_record.project
+    latest = joint_record.latest
 
     planned, problems = [], []
     for raw_type, edit in edits.items():
         photo_type = normalise_photo_type(raw_type)
-        current = latest.get(photo_type) if photo_type else None
+        current = joint_record.extraction_to_correct(photo_type, edit.get("expected"))
         if current is None:
             problems.append(f"{raw_type}: nothing on record to correct")
             continue
-        if current.id != edit.get("expected"):
-            raise StaleEdit(
-                f"The {photo_type} photo changed after you opened it. "
-                f"Reload to see the current version; nothing was saved."
-            )
         existing = current.findings.get("findings") or []
         if "findings" in edit:
             # Structured, from the API: normalised through the domain types so
@@ -150,7 +146,7 @@ def correct_joint(
                 }
             )
 
-    generation = rebuild_if_complete(repo, joint, project_id, short_number, operator_id, drive)
+    generation = rebuild_if_complete(repo, joint, operator_id, drive)
     return {"saved": saved, "generation": generation, "displaced": displaced}
 
 
@@ -194,35 +190,34 @@ def save_findings(
     return result["saved"][0]["record"] if result["saved"] else None
 
 
-def assign_angle(
+def assign_type(
     repo: Repository,
     project_id: str,
     short_number: str,
     photo_id: str,
-    angle: str,
+    photo_type: str,
     operator_id: str,
     drive=None,
 ):
-    """Say which angle a photo shows, keeping what was read off it.
+    """Say which type a photo is, keeping what was read off it.
 
     For a photo the model read but could not place, or placed wrongly, when
     reading it again would only cost money. Needs a reading to correct: a
     photo never read is read first.
     """
-    joint = joint_for_editing(repo, project_id, short_number, operator_id)
+    joint_record = joint_for_editing(repo, project_id, short_number, operator_id)
+    joint = joint_record.joint
     photo = repo.get_photo(photo_id)
     if photo is None or photo.joint_id != joint.id:
         raise JointNotFound(short_number)
-    new_type = normalise_photo_type(angle)
+    new_type = normalise_photo_type(photo_type)
     if new_type is None:
         raise ValueError("Choose the photo type: BOX, PIN, RH BOX or RH PIN.")
-    current = next(
-        (e for e in reversed(repo.extraction_history(joint.id)) if e.photo_id == photo_id), None
-    )
+    current = joint_record.extraction_of(photo_id)
     if current is None:
         raise ValueError("This photo has not been read yet. Read it first.")
 
-    displaced = repo.latest_extractions(joint.id).get(new_type)
+    displaced = joint_record.latest.get(new_type)
     with repo.transaction():
         record = repo.add_extraction(
             photo_id=photo_id,
@@ -245,14 +240,9 @@ def assign_angle(
                 "displaced_photo_id": displaced.photo_id if displaced else None,
             },
         )
-    generation = None
-    if PHOTO_TYPES.issubset(repo.latest_extractions(joint.id)):
-        generation = generate_sheets(
-            repo, project_id, short_number, operator_id=operator_id, drive=drive
-        )
     return {
         "record": record,
-        "generation": generation,
+        "generation": rebuild_if_complete(repo, joint, operator_id, drive),
         "displaced": displaced.photo_id if displaced else None,
     }
 
@@ -270,13 +260,12 @@ def restore_version(
     By adding it as a new version, never by deleting what came after: the
     restore is itself recorded, and can itself be undone.
     """
-    joint = joint_for_editing(repo, project_id, short_number, operator_id)
-    old = next((e for e in repo.extraction_history(joint.id) if e.id == extraction_id), None)
+    joint_record = joint_for_editing(repo, project_id, short_number, operator_id)
+    joint = joint_record.joint
+    old = next((e for e in joint_record.history if e.id == extraction_id), None)
     if old is None:
         raise JointNotFound(short_number)
-    current = next(
-        (e for e in reversed(repo.extraction_history(joint.id)) if e.photo_id == old.photo_id), None
-    )
+    current = joint_record.extraction_of(old.photo_id)
     if current is not None and current.findings == old.findings:
         return {"record": None, "generation": None}
 
@@ -301,9 +290,4 @@ def restore_version(
                 "photo_id": old.photo_id,
             },
         )
-    generation = None
-    if PHOTO_TYPES.issubset(repo.latest_extractions(joint.id)):
-        generation = generate_sheets(
-            repo, project_id, short_number, operator_id=operator_id, drive=drive
-        )
-    return {"record": record, "generation": generation}
+    return {"record": record, "generation": rebuild_if_complete(repo, joint, operator_id, drive)}

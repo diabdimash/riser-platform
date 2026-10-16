@@ -9,10 +9,8 @@ import io
 import json
 
 import pytest
-from fakes import FakeAuthenticator, FakeDrive, FakeSessions, InMemoryRepository
 from fastapi.testclient import TestClient
 from PIL import Image
-from test_worker import SHORT, ByWidth, _photograph
 
 from app.deps import get_authenticator, get_drive, get_repository
 from app.main import app
@@ -20,6 +18,9 @@ from app.web import images
 from app.web import session as sess
 from app.web.pages import get_sessions
 from app.worker.run import run_project
+
+from fakes import FakeAuthenticator, FakeDrive, FakeSessions, InMemoryRepository
+from fakes.photos import SHORT, WIDTH, ByWidth, photograph, png, reading
 
 BASE = "http://localhost:8000"
 SAME_SITE = {"Origin": BASE}
@@ -46,7 +47,7 @@ def project(repo, drive):
     p = repo.create_project("Rig A", "HMF", drive_folder_id=root)
     for role in ("viewer", "editor"):
         repo.add_member(p.id, f"op-{role}", role)
-    _photograph(drive, p)
+    photograph(drive, p)
     run_project(repo, drive, ByWidth(), p.id)
     return repo.get_project(p.id)
 
@@ -71,9 +72,9 @@ def _url(project, rest=""):
     return f"/projects/{project.id}/joints/{SHORT}{rest}"
 
 
-def _current(repo, project, angle="BOX"):
+def _current(repo, project, photo_type="BOX"):
     joint = repo.find_joint(project.id, SHORT)
-    return repo.latest_extractions(joint.id)[angle]
+    return repo.latest_extractions(joint.id)[photo_type]
 
 
 # ---------------------------------------------------------------------------
@@ -81,12 +82,12 @@ def _current(repo, project, angle="BOX"):
 # ---------------------------------------------------------------------------
 
 
-def test_the_page_shows_every_angle_and_its_findings(client, project):
+def test_the_page_shows_every_type_and_its_findings(client, project):
     r = _as(client, "viewer").get(_url(project))
 
     assert r.status_code == 200
-    for angle in ("BOX", "PIN", "RH BOX", "RH PIN"):
-        assert f'data-type-panel="{angle}"' in r.text
+    for photo_type in ("BOX", "PIN", "RH BOX", "RH PIN"):
+        assert f'data-type-panel="{photo_type}"' in r.text
     assert "Kill Line" in r.text and "K-3#" in r.text
     assert "Sheets ready" in r.text
 
@@ -127,9 +128,9 @@ def test_history_answers_the_audit_questions(client, project):
 # ---------------------------------------------------------------------------
 
 
-def _photo(repo, project, angle="BOX"):
+def _photo(repo, project, photo_type="BOX"):
     joint = repo.find_joint(project.id, SHORT)
-    return next(p for p in repo.photos_for(joint.id) if p.type == angle)
+    return next(p for p in repo.photos_for(joint.id) if p.type == photo_type)
 
 
 def test_photos_are_served_as_jpeg_with_a_validator(client, repo, project):
@@ -205,8 +206,8 @@ def test_a_sheet_downloads_with_a_safe_name(client, project):
 # ---------------------------------------------------------------------------
 
 
-def _lines(repo, project, angle="BOX"):
-    return [f["raw_text"] for f in _current(repo, project, angle).findings["findings"]]
+def _lines(repo, project, photo_type="BOX"):
+    return [f["raw_text"] for f in _current(repo, project, photo_type).findings["findings"]]
 
 
 def _form(ptype, expected, lines, **details):
@@ -369,15 +370,7 @@ def test_the_page_has_no_claim_button_to_forget(client, project):
 def test_the_drive_check_finds_nothing_new_on_a_settled_joint(client, project):
     r = _as(client, "viewer").post(_url(project, "/drive-check"), headers=FETCH)
 
-    assert r.json() == {
-        "ok": True,
-        "found_folder": True,
-        "changed": False,
-        "discovered": 0,
-        "replaced": 0,
-        "removed": 0,
-        "unread": 0,
-    }
+    assert 'data-kind="ok"' in r.text and "Up to date with Drive" in r.text
 
 
 def test_the_drive_check_records_a_new_photo_at_once(client, repo, drive, project):
@@ -387,7 +380,9 @@ def test_the_drive_check_records_a_new_photo_at_once(client, repo, drive, projec
 
     r = _as(client, "viewer").post(_url(project, "/drive-check"), headers=FETCH)
 
-    assert r.json()["discovered"] == 1 and r.json()["unread"] == 1
+    assert "1 new photo." in r.text and "1 photo not read yet" in r.text
+    # A viewer is told the pass will read it, not offered to spend on it.
+    assert "Read now" not in r.text and "will read it" in r.text
     joint = repo.find_joint(project.id, SHORT)
     assert len(repo.photos_for(joint.id)) == 5
     # Recorded exactly as the periodic pass would: the next one adds nothing.
@@ -402,31 +397,30 @@ def test_the_drive_check_notices_removed_and_replaced_photos(client, repo, drive
     drive.remove_file(box.drive_file_id)
     drive.replace_file(pin.drive_file_id, content=b"new bytes", version="2")
 
-    d = _as(client, "viewer").post(_url(project, "/drive-check"), headers=FETCH).json()
+    text = _as(client, "viewer").post(_url(project, "/drive-check"), headers=FETCH).text
 
-    assert (d["removed"], d["replaced"], d["unread"]) == (1, 1, 1)
+    assert "1 replaced photo, 1 removed photo." in text and "1 photo not read yet" in text
 
 
 def test_the_drive_check_says_when_the_folder_is_gone(client, repo, drive, project):
     folder = drive.find_folder(project.drive_folder_id, SHORT)
     drive.files.pop(folder)
 
-    d = _as(client, "viewer").post(_url(project, "/drive-check"), headers=FETCH).json()
+    text = _as(client, "viewer").post(_url(project, "/drive-check"), headers=FETCH).text
 
-    assert d["ok"] and not d["found_folder"]
+    assert 'data-kind="warn"' in text and "folder was not found in Drive" in text
 
 
 def test_read_now_reads_only_this_joints_new_photos(
     with_extractor, repo, drive, project, extractor
 ):
-    from test_worker import WIDTH, _png
-
     folder = drive.find_folder(project.drive_folder_id, SHORT)
     pin = _photo(repo, project, "PIN")
-    drive.replace_file(pin.drive_file_id, content=_png(WIDTH["PIN"]), version="2")
-    _as(with_extractor, "editor").post(_url(project, "/drive-check"), headers=FETCH)
+    drive.replace_file(pin.drive_file_id, content=png(WIDTH["PIN"]), version="2")
+    banner = _as(with_extractor, "editor").post(_url(project, "/drive-check"), headers=FETCH)
+    assert "Read now" in banner.text
     other = drive.add_folder("J99", project.drive_folder_id)
-    drive.add_file("box.png", other, content=_png(WIDTH["BOX"]))
+    drive.add_file("box.png", other, content=png(WIDTH["BOX"]))
 
     r = with_extractor.post(_url(project, "/read-new"), headers=SAME_SITE)
 
@@ -440,7 +434,7 @@ def test_read_now_reads_only_this_joints_new_photos(
 
 
 # ---------------------------------------------------------------------------
-# Photo details: angle, joint number, RFID, inspector. One save, one version.
+# Photo details: type, joint number, RFID, inspector. One save, one version.
 # ---------------------------------------------------------------------------
 
 
@@ -469,7 +463,7 @@ def test_details_and_findings_save_as_one_version(client, repo, project):
     assert after.findings["findings"] == before.findings["findings"]
 
 
-def test_changing_the_angle_moves_the_photo_and_says_what_it_displaced(client, repo, project):
+def test_changing_the_type_moves_the_photo_and_says_what_it_displaced(client, repo, project):
     box = _current(repo, project, "BOX")
     pin_photo = _current(repo, project, "PIN").photo_id
 
@@ -588,7 +582,7 @@ def test_read_again_reads_the_photo_the_way_it_was_turned(repo, drive, project):
             seen.append(img.size)
             return json.dumps({"photo_type": "BOX", "findings": [], "warnings": []})
 
-    from app.inspection.readings import reread_photo
+    from app.inspection.extraction import reread_photo
 
     repo.add_member(project.id, "op-x", "editor")
     reread_photo(repo, drive, Shape(), project.id, SHORT, photo.id, "op-x", rotation=90)
@@ -610,7 +604,7 @@ def test_rotation_must_be_quarter_turns(with_extractor, repo, project):
     assert "error=" in r.headers["location"]
 
 
-def test_a_photo_of_unknown_angle_can_be_placed(client, repo, project):
+def test_a_photo_of_unknown_type_can_be_placed(client, repo, project):
     joint = repo.find_joint(project.id, SHORT)
     stray = repo.add_photo(joint.id, filename="extra.jpg", drive_file_id="file-extra")
     repo.add_extraction(stray.id, "vision_model", {"findings": [], "warnings": []}, photo_type=None)
@@ -685,13 +679,11 @@ def test_an_uploaded_joint_cannot_be_changed(client, repo, project):
 
 
 def test_needs_attention_lists_joints_whose_sheets_carry_warnings(client, repo, drive):
-    from test_worker import _reading
-
     root = drive.add_folder("Rig W")
     p = repo.create_project("Rig W", "HMF", drive_folder_id=root)
     repo.add_member(p.id, "op-viewer", "viewer")
-    _photograph(drive, p)
-    run_project(repo, drive, ByWidth({"PIN": _reading("PIN", warnings=["smudged"])}), p.id)
+    photograph(drive, p)
+    run_project(repo, drive, ByWidth({"PIN": reading("PIN", warnings=["smudged"])}), p.id)
 
     text = _as(client, "viewer").get(f"/projects/{p.id}?status=attention").text
 
@@ -729,7 +721,7 @@ def test_a_processing_run_reports_what_it_did(repo, drive, project):
     from app.worker import processing
 
     processing.reset()
-    _photograph(drive, project, short="J18")
+    photograph(drive, project, short="J18")
 
     processing.start(repo, drive, ByWidth(), project.id, "op-editor", background=False)
 

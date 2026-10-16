@@ -180,12 +180,12 @@ table.joints { width: 100%; border-collapse: collapse; }
 .joints tbody tr:hover { background: #fafbfd; }
 .joints .num { text-align: right; font-variant-numeric: tabular-nums; }
 .joints .joint { font-weight: 600; white-space: nowrap; }
-.angle-chips { white-space: nowrap; }
-.angle {
+.type-chips { white-space: nowrap; }
+.type-chip {
   display: inline-block; font-size: 10px; font-weight: 650; padding: 1px 5px;
   margin-right: 3px; border-radius: 4px; background: var(--grey-soft); color: #98a2b3;
 }
-.angle.is-read { background: var(--info-soft); color: var(--info); }
+.type-chip.is-read { background: var(--info-soft); color: var(--info); }
 .warn { color: var(--warn); font-weight: 650; }
 .cond {
   display: inline-block; min-width: 24px; padding: 1px 6px; text-align: center;

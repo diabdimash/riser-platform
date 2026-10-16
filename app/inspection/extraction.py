@@ -1,7 +1,7 @@
-"""Reading photos with the vision model.
+"""Extraction: reading photos with the vision model.
 
 The photo's type comes from what is painted on the joint, never from the
-filename. A reading is a new version; nothing earlier is lost.
+filename. Each extraction is a new version; nothing earlier is lost.
 """
 
 from __future__ import annotations
@@ -157,7 +157,7 @@ def reread_photo(
     corrections included, stays in the history and can be restored. Sheets
     are rebuilt when the joint has all four types.
     """
-    joint = joint_for_editing(repo, project_id, short_number, operator_id)
+    joint = joint_for_editing(repo, project_id, short_number, operator_id).joint
     photo = repo.get_photo(photo_id)
     if photo is None or photo.joint_id != joint.id:
         raise JointNotFound(short_number)
@@ -173,9 +173,7 @@ def reread_photo(
     )
     return {
         "record": record,
-        "generation": rebuild_if_complete(
-            repo, joint, project_id, short_number, operator_id, drive
-        ),
+        "generation": rebuild_if_complete(repo, joint, operator_id, drive),
     }
 
 
@@ -184,7 +182,7 @@ def read_new_photos(
 ) -> dict:
     """Read every photo of this joint not yet read at its current content,
     then rebuild the sheets if all four types are read."""
-    joint = joint_for_editing(repo, project_id, short_number, operator_id)
+    joint = joint_for_editing(repo, project_id, short_number, operator_id).joint
     photos = {p.id: p for p in repo.photos_for(joint.id)}
     pending = [pid for pid in repo.pending_extraction(project_id) if pid in photos]
     read, failed = [], []
@@ -203,9 +201,5 @@ def read_new_photos(
             )
         except Exception as e:
             failed.append(f"{photos[pid].filename}: {e}")
-    generation = (
-        rebuild_if_complete(repo, joint, project_id, short_number, operator_id, drive)
-        if read
-        else None
-    )
+    generation = rebuild_if_complete(repo, joint, operator_id, drive) if read else None
     return {"read": read, "failed": failed, "generation": generation}

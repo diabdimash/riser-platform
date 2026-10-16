@@ -20,6 +20,12 @@ appears in every generated filename. This is the number an inspector
 writes on steel, and the number the vision model reads back off a photo.
 _Avoid_: joint id, joint number
 
+**Photo type**:
+Which face of the joint a photo shows: BOX, PIN, RH BOX or RH PIN. Read off
+the paint by the vision model, never from the filename. A joint needs all
+four before its sheets can be built.
+_Avoid_: angle, view
+
 **Serial number**:
 The manufacturer's full identifier for a joint, held in the project's
 joint dictionary and used to match the joint in Merit. Because serials are
@@ -182,3 +188,21 @@ _Avoid_: cell map, output data
 **Sheet**:
 One generated spreadsheet for a joint. A joint yields up to three.
 _Avoid_: report, workbook, file
+
+## Areas of the system
+
+The code is organised by these (ADR-0016). Each term above belongs to one.
+
+**Inspection record**:
+A joint, its photos, their extractions and corrections, and the sheets built
+from them — versioned, never overwritten. The core of the system.
+
+**Merit**:
+Approval and upload: the gate a person stands behind (ADR-0009). Merit's own
+vocabulary stays in its adapter (ADR-0002).
+
+**Drive sync**:
+Keeping the inspection record in step with the photos in Drive (ADR-0007).
+
+**Access**:
+Operators, projects and roles.

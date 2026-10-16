@@ -1,9 +1,10 @@
 """Tests for the admin commands, against the in-memory repository."""
 
 import pytest
-from fakes import InMemoryRepository
 
 from app import admin
+
+from fakes import InMemoryRepository
 
 
 @pytest.fixture(autouse=True)

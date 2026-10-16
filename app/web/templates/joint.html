@@ -45,8 +45,7 @@
     </header>
 
     <div class="next-step"><strong>Next step</strong> {{ next_step }}</div>
-    <div class="drive-check" data-drive-check="{{ base }}/drive-check" data-read-new="{{ base }}/read-new"
-         data-can-edit="{{ '1' if can_edit else '' }}" aria-live="polite">
+    <div class="drive-check" data-drive-check="{{ base }}/drive-check" aria-live="polite">
       <span class="muted small">Checking this joint's Drive folder…</span>
     </div>
     {% if locked %}<p class="readonly">This joint has been uploaded to Merit. Its record is locked and can only be viewed.</p>
@@ -72,7 +71,7 @@
 
     {# ======================= photo types ======================= #}
     <div class="types" role="tablist" aria-label="Photo types">
-      {% for a in angles %}
+      {% for a in types %}
       <button type="button" role="tab" class="type-card{% if a.type == selected %} is-active{% endif %}"
               data-type-tab="{{ a.type }}" aria-selected="{{ 'true' if a.type == selected else 'false' }}">
         {% if a.photo and a.photo.drive_file_id %}
@@ -91,7 +90,7 @@
     </div>
 
     {# ======================= one workspace per type ======================= #}
-    {% for a in angles %}
+    {% for a in types %}
     {% set reading = a.extraction.findings if a.extraction else {} %}
     {% set p = a.type ~ "::" %}
     <div class="workspace" data-type-panel="{{ a.type }}"{% if a.type != selected %} hidden{% endif %}>
@@ -149,7 +148,7 @@
           </legend>
           <label>Type
             <select name="{{ p }}new_type" form="joint-form">
-              {% for t in ANGLES %}<option value="{{ t }}"{% if t == a.type %} selected{% endif %}>{{ t }}</option>{% endfor %}
+              {% for t in PHOTO_TYPES %}<option value="{{ t }}"{% if t == a.type %} selected{% endif %}>{{ t }}</option>{% endfor %}
             </select>
           </label>
           <label>Joint # on photo
@@ -216,7 +215,7 @@
           {% if can_edit %}
             {% if u.read %}
             <form method="post" action="{{ base }}/photos/{{ u.photo.id }}/type" class="inline-form">
-              <select name="photo_type" aria-label="Type of {{ u.photo.filename }}">{% for t in ANGLES %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select>
+              <select name="photo_type" aria-label="Type of {{ u.photo.filename }}">{% for t in PHOTO_TYPES %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select>
               <button class="button button-small" type="submit" data-busy="Saving…">Set type</button>
             </form>
             {% else %}

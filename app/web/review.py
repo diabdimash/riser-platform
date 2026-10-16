@@ -18,16 +18,18 @@ from lib.vision import VisionExtractorError
 from ..access import Operator, role_allows
 from ..deps import get_drive, get_extractor, get_repository
 from ..drive_sync import check_joint_drive
-from ..inspection.corrections import assign_angle, correct_joint, restore_version
+from ..inspection.corrections import assign_type, correct_joint, restore_version
+from ..inspection.extraction import read_new_photos, reread_photo
 from ..inspection.findings import preview_lines
 from ..inspection.joint import (
+    INSPECTION_SHEETS,
+    PHOTO_TYPES,
     JointLocked,
     JointNotFound,
+    JointRecord,
     StaleEdit,
-    current_sheets,
     normalise_photo_type,
 )
-from ..inspection.readings import read_new_photos, reread_photo
 from ..inspection.review import claim_joint, joint_history, joint_review, release_joint
 from ..inspection.sheets import rebuild_sheets
 from ..repository import Repository
@@ -45,8 +47,6 @@ from .xlsx_grid import xlsx_grid_html
 
 router = APIRouter(include_in_schema=False)
 
-ANGLES = ("BOX", "PIN", "RH BOX", "RH PIN")
-SHEETS = ("BOX", "PIN", "MAIN_TUBE")
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
@@ -62,6 +62,36 @@ def _back(project_id, short_number, shown_type=None, notice=None, error=None, ta
         joint_url(project_id, short_number, type=shown_type, tab=tab, notice=notice, error=error),
         status_code=303,
     )
+
+
+def next_step(row: dict) -> str:
+    """One sentence on what this joint is waiting for."""
+    status = row["status"]
+    if status == "uploaded":
+        return "Uploaded to Merit. The record is locked."
+    if status == "upload_failed":
+        return "The Merit upload failed. See History for what is in Merit."
+    if status == "upload_pending":
+        return "An upload is in progress, or never reported back."
+    if status == "approved":
+        return "Approved. It will be uploaded to Merit."
+    if status == "sheets_ready":
+        if row["warning_count"]:
+            return (
+                f"Check the {row['warning_count']} warning(s) against the "
+                f"photos, correct anything wrong, then approve."
+            )
+        return "No warnings. Check the sheets, then approve."
+    missing = [t for t in PHOTO_TYPES if t not in row["photo_types"]]
+    if status in ("read", "reading") and row["photos_read"] == row["photos"]:
+        return (
+            "Every photo is read, but none is marked "
+            + ", ".join(missing)
+            + ". Check each photo's type."
+        )
+    if status in ("found", "reading"):
+        return "Photos waiting to be read: on the next automatic pass, or Process now."
+    return "No photos in this joint's Drive folder yet."
 
 
 def _rebuilt(generation) -> str:
@@ -102,24 +132,14 @@ def joint_page(
         people |= {e.get("operator_id") for e in history["events"]}
         people |= {u.get("uploaded_by") for u in history["merit_uploads"]}
         history["emails"] = repo.emails_for([p for p in people if p])
-        current = {a["extraction"].id for a in data["angles"] if a["extraction"]}
-        ids = {e.id: e for e in repo.extraction_history(data["joint"].id)}
+        current = {t["extraction"].id for t in data["types"] if t["extraction"]}
         for v in history["findings_versions"]:
-            match = next(
-                (
-                    e
-                    for e in ids.values()
-                    if e.photo_id == v["photo_id"] and e.version == v["version"]
-                ),
-                None,
-            )
-            v["id"] = match.id if match else None
-            v["current"] = v["id"] in current
+            v["current"] = v["extraction_id"] in current
 
     rail = sorted(data["queue"], key=lambda r: natural_key(r["short_number"]))
     names = [r["short_number"] for r in rail]
     here = names.index(short_number)
-    read = [a["type"] for a in data["angles"] if a["extraction"]]
+    read = [t["type"] for t in data["types"] if t["extraction"]]
     selected = normalise_photo_type(shown) or (read[0] if read else "BOX")
     claim = data["claim"]
     claimed_by = None
@@ -140,13 +160,13 @@ def joint_page(
         project=data["project"],
         joint=data["joint"],
         row=data["row"],
-        angles=data["angles"],
+        types=data["types"],
         unplaced=data["unplaced"],
         sheets=data["sheets"],
         sheets_stale=data["sheets_stale"],
         claim=claim,
         claimed_by=claimed_by,
-        next_step=data["next_step"],
+        next_step=next_step(data["row"]),
         inspectors=data["inspectors"],
         rail=rail,
         selected=selected,
@@ -159,8 +179,7 @@ def joint_page(
         notice=notice,
         error=error,
         joint_url=joint_url,
-        SHEETS=SHEETS,
-        ANGLES=ANGLES,
+        SHEETS=INSPECTION_SHEETS,
     )
 
 
@@ -185,7 +204,8 @@ def photo(
     # A photo is only ever shown inside its own project: an id from another
     # project answers exactly like an id that does not exist.
     if (
-        joint is None
+        found is None
+        or joint is None
         or joint.project_id != project_id
         or not found.drive_file_id
         or size not in images.SIZES
@@ -215,7 +235,7 @@ def photo(
 
 def _current_sheet(repo, project_id, short_number, sheet_type):
     joint = _find_joint(repo, project_id, short_number)
-    sheet = current_sheets(repo, joint.id).get(sheet_type)
+    sheet = JointRecord(repo, joint).sheets.get(sheet_type)
     if sheet is None or not sheet.drive_file_id:
         raise PageNotFound()
     return sheet
@@ -301,7 +321,7 @@ async def save_joint(
     require_page_role(repo, project_id, operator, "editor")
     form = await request.form()
     edits = {}
-    for ptype in ANGLES:
+    for ptype in PHOTO_TYPES:
         expected = form.get(f"{ptype}{FIELD_SEP}expected")
         if expected is None:
             continue  # this type had no form on the page
@@ -362,11 +382,13 @@ def preview_findings(
     """What the lines being typed would mean. Changes nothing."""
     require_page_role(repo, project_id, operator, "editor")
     project = repo.get_project(project_id)
+    if project is None:
+        raise PageNotFound()
     joint = _find_joint(repo, project_id, short_number)
-    angle = normalise_photo_type(photo_type)
-    current = repo.latest_extractions(joint.id).get(angle)
+    ptype = normalise_photo_type(photo_type)
+    current = repo.latest_extractions(joint.id).get(ptype)
     existing = (current.findings.get("findings") or []) if current else []
-    return JSONResponse(preview_lines(lines, angle, project.riser_model, existing))
+    return JSONResponse(preview_lines(lines, ptype, project.riser_model, existing))
 
 
 @router.post("/projects/{project_id}/joints/{short_number}/photos/{photo_id}/reread")
@@ -432,7 +454,7 @@ def set_type(
 ):
     require_page_role(repo, project_id, operator, "editor")
     try:
-        result = assign_angle(
+        result = assign_type(
             repo, project_id, short_number, photo_id, photo_type, operator.id, drive=drive
         )
     except JointNotFound:
@@ -505,8 +527,11 @@ def restore(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/projects/{project_id}/joints/{short_number}/drive-check")
+@router.post(
+    "/projects/{project_id}/joints/{short_number}/drive-check", response_class=HTMLResponse
+)
 def drive_check(
+    request: Request,
     project_id: str,
     short_number: str,
     operator: Operator = Depends(web_operator),
@@ -514,24 +539,28 @@ def drive_check(
     drive=Depends(get_drive),
     _=Depends(same_origin),
 ):
-    """Asked by the page as soon as it opens. Records what Drive holds now."""
-    require_page_role(repo, project_id, operator, "viewer")
+    """Asked by the page as soon as it opens: records what Drive holds now,
+    and answers with the banner that says so."""
+    role = require_page_role(repo, project_id, operator, "viewer")
     try:
         found = check_joint_drive(repo, drive, project_id, short_number, operator.id)
+        failed = False
     except JointNotFound:
         raise PageNotFound() from None
-    except Exception as e:
-        return JSONResponse({"ok": False, "error": f"Drive could not be checked: {e}"})
-    return JSONResponse(
-        {
-            "ok": True,
-            "found_folder": found.found_folder,
-            "changed": found.changed,
-            "discovered": found.photos_discovered,
-            "replaced": found.photos_replaced,
-            "removed": found.photos_removed,
-            "unread": found.unread,
-        }
+    except Exception:
+        found, failed = None, True
+    can_edit = (
+        not failed
+        and role_allows(role, "editor")
+        and not JointRecord.find(repo, project_id, short_number).locked
+    )
+    return page(
+        request,
+        "_drive_check.html",
+        found=found,
+        failed=failed,
+        can_edit=can_edit,
+        base=joint_url(project_id, short_number),
     )
 
 

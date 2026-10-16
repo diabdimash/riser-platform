@@ -451,7 +451,7 @@ class Repository(Protocol):
         ...
 
     def latest_extractions(self, joint_id: str) -> dict:
-        """``{photo_type: ExtractionRecord}`` — the current findings per angle.
+        """``{photo_type: ExtractionRecord}`` — the current findings per photo type.
 
         Only the highest version of each photo, and only photos whose type is
         known. A joint with two BOX photos keeps the most recently extracted

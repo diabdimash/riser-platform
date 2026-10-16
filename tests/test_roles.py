@@ -6,7 +6,6 @@ before it: viewer < editor < reviewer < admin.
 """
 
 import pytest
-from fakes import FakeAuthenticator, FakeDrive, FakeMerit, InMemoryRepository
 from fastapi.testclient import TestClient
 
 from app.access import role_allows
@@ -14,6 +13,8 @@ from app.deps import get_authenticator, get_drive, get_extractor, get_merit, get
 from app.inspection.joint import joint_status
 from app.main import app
 from app.repository import JointOverview
+
+from fakes import FakeAuthenticator, FakeDrive, FakeMerit, InMemoryRepository
 
 SHORT = "J17"
 BOX = {

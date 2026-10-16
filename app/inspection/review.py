@@ -7,7 +7,7 @@ from lib import inspectors
 from ..access import checked_access, require_role
 from ..repository import Repository
 from .findings import finding_rows
-from .joint import JointNotFound, current_sheets, joint_status
+from .joint import PHOTO_TYPES, JointRecord, joint_status
 
 
 def claim_joint(repo: Repository, project_id: str, short_number: str, operator_id: str) -> dict:
@@ -128,7 +128,7 @@ def joint_history(repo: Repository, project_id: str, short_number: str, operator
                 "operator_id": rec.operator_id,
                 "vision_model": rec.vision_model,
                 "finding_count": len(rec.findings.get("findings") or []),
-                "recorded_at": rec.created_at.isoformat() if rec.created_at else None,
+                "recorded_at": _iso(rec.created_at),
                 # Only the model's own rows carry it; an operator edit is a
                 # revision of an interpretation, not a fresh reading.
                 "has_raw_response": bool(rec.raw_response),
@@ -175,9 +175,7 @@ def joint_history(repo: Repository, project_id: str, short_number: str, operator
                 "event": e["event"],
                 "actor": e["actor"],
                 "operator_id": e.get("operator_id"),
-                "occurred_at": e["occurred_at"].isoformat()
-                if hasattr(e["occurred_at"], "isoformat")
-                else e["occurred_at"],
+                "occurred_at": _iso(e["occurred_at"]),
                 "detail": e.get("detail") or {},
             }
             for e in repo.audit_for(joint.id)
@@ -185,51 +183,19 @@ def joint_history(repo: Repository, project_id: str, short_number: str, operator
     }
 
 
-def next_step(row: dict) -> str:
-    """One sentence on what this joint is waiting for."""
-    status = row["status"]
-    if status == "uploaded":
-        return "Uploaded to Merit. The record is locked."
-    if status == "upload_failed":
-        return "The Merit upload failed. See History for what is in Merit."
-    if status == "upload_pending":
-        return "An upload is in progress, or never reported back."
-    if status == "approved":
-        return "Approved. It will be uploaded to Merit."
-    if status == "sheets_ready":
-        if row["warning_count"]:
-            return (
-                f"Check the {row['warning_count']} warning(s) against the "
-                f"photos, correct anything wrong, then approve."
-            )
-        return "No warnings. Check the sheets, then approve."
-    missing = [t for t in ("BOX", "PIN", "RH BOX", "RH PIN") if t not in row["photo_types"]]
-    if status in ("read", "reading") and row["photos_read"] == row["photos"]:
-        return (
-            "Every photo is read, but none is marked "
-            + ", ".join(missing)
-            + ". Check each photo's type."
-        )
-    if status in ("found", "reading"):
-        return "Photos waiting to be read: on the next automatic pass, or Process now."
-    return "No photos in this joint's Drive folder yet."
-
-
 def joint_review(repo: Repository, project_id: str, short_number: str, operator_id: str) -> dict:
     """Everything the review page shows about one joint."""
     project, role = checked_access(repo, project_id, operator_id, "viewer")
-    joint = repo.find_joint(project_id, short_number)
-    if joint is None:
-        raise JointNotFound(short_number)
+    record = JointRecord.find(repo, project_id, short_number)
+    joint = record.joint
 
     queue = _queue(repo, project_id)
     row = next(r for r in queue if r["short_number"] == short_number)
     photos = repo.photos_for(joint.id)
-    latest = repo.latest_extractions(joint.id)
 
-    angles = []
-    for ptype in ("BOX", "PIN", "RH BOX", "RH PIN"):
-        rec = latest.get(ptype)
+    types: list[dict] = []
+    for ptype in PHOTO_TYPES:
+        rec = record.latest.get(ptype)
         photo = None
         if rec is not None:
             photo = next((ph for ph in photos if ph.id == rec.photo_id), None)
@@ -241,7 +207,7 @@ def joint_review(repo: Repository, project_id: str, short_number: str, operator_
             else []
         )
         warnings = list(rec.findings.get("warnings") or []) if rec else []
-        angles.append(
+        types.append(
             {
                 "type": ptype,
                 "photo": photo,
@@ -254,39 +220,32 @@ def joint_review(repo: Repository, project_id: str, short_number: str, operator_
                 "signature": rec.findings.get("signature") if rec else None,
             }
         )
-    shown = {a["photo"].id for a in angles if a["photo"]}
-    read_ids = {e.photo_id for e in repo.extraction_history(joint.id)}
+    shown = {t["photo"].id for t in types if t["photo"]}
+    read_ids = {e.photo_id for e in record.history}
     unplaced = [
         {
             "photo": ph,
             "photo_version": ph.drive_version,
-            # Read but not placed (angle unknown, or displaced by
-            # another photo of the same angle) vs never read at all.
+            # Read but not placed (type unknown, or displaced by another
+            # photo of the same type) vs never read at all.
             "read": ph.id in read_ids,
         }
         for ph in photos
         if ph.id not in shown
     ]
 
-    sheets = current_sheets(repo, joint.id)
-    latest_ids = {a["extraction"].id for a in angles if a["extraction"]}
-    stale = bool(sheets) and any(
-        {b.get("extraction_id") for b in (s.built_from or [])} != latest_ids
-        for s in sheets.values()
-    )
     return {
         "project": project,
         "role": role,
         "joint": joint,
         "row": row,
         "queue": queue,
-        "angles": angles,
+        "types": types,
         "unplaced": unplaced,
-        "sheets": sheets,
+        "sheets": record.sheets,
         # Built from findings that have since changed: shown, not hidden.
-        "sheets_stale": stale,
+        "sheets_stale": record.sheets_stale,
         "claim": repo.get_claim(joint.id),
-        "locked": row["status"] == "uploaded",
-        "next_step": next_step(row),
+        "locked": record.locked,
         "inspectors": inspectors.list_active(),
     }

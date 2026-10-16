@@ -12,13 +12,11 @@ the real ``build_merit_payload``, so the Merit fake is the only stand-in.
 import json
 
 import pytest
-from fakes import FakeAuthenticator, FakeDrive, FakeMerit, InMemoryRepository
 from fastapi.testclient import TestClient
-from test_worker import SHORT, ByWidth, _photograph, _reading
 
 from app.deps import get_authenticator, get_drive, get_extractor, get_merit, get_repository
 from app.inspection.corrections import save_findings
-from app.inspection.joint import current_sheets
+from app.inspection.joint import JointRecord
 from app.inspection.sheets import generate_sheets
 from app.main import app
 from app.merit import (
@@ -32,6 +30,9 @@ from app.merit import (
 from app.repository import UploadInProgress
 from app.worker.run import run_project
 from lib.merit.client import MeritAPIError
+
+from fakes import FakeAuthenticator, FakeDrive, FakeMerit, InMemoryRepository
+from fakes.photos import SHORT, ByWidth, photograph, reading
 
 DI = "op-di"
 SITE = "site-1"
@@ -63,7 +64,7 @@ def _ready_project(repo, drive, autonomy="assisted", site=SITE, serial=SERIAL):
     repo.add_member(project.id, DI, "admin")
     if serial:
         repo.set_joint_serial(repo.get_or_create_joint(project.id, SHORT).id, serial)
-    _photograph(drive, project)
+    photograph(drive, project)
     run_project(repo, drive, ByWidth(), project.id)
     return repo.get_project(project.id)
 
@@ -74,7 +75,7 @@ def _joint(repo, project):
 
 def _reviewed(repo, project):
     """What an operator looking at the joint right now would be approving."""
-    current = current_sheets(repo, _joint(repo, project).id)
+    current = JointRecord(repo, _joint(repo, project)).sheets
     return {t: s.content_hash for t, s in current.items()}
 
 
@@ -188,7 +189,7 @@ def test_a_sheet_edited_by_hand_in_drive_is_not_uploaded(repo, drive, merit):
     record's claim about what was sent untrue (ADR-0011)."""
     project = _ready_project(repo, drive)
     _approve(repo, project)
-    box = current_sheets(repo, _joint(repo, project).id)["BOX"]
+    box = JointRecord(repo, _joint(repo, project)).sheets["BOX"]
     drive.replace_file(box.drive_file_id, content=b"edited by hand")
 
     with pytest.raises(UploadRefused, match="edited in Drive"):
@@ -201,7 +202,7 @@ def test_an_incomplete_joint_cannot_be_approved_or_uploaded(repo, drive, merit):
     project = repo.create_project("Rig A", "HMF", drive_folder_id=root, merit_site_id=SITE)
     repo.add_member(project.id, DI, "admin")
     repo.set_joint_serial(repo.get_or_create_joint(project.id, SHORT).id, SERIAL)
-    _photograph(drive, project, types=("BOX", "PIN"))
+    photograph(drive, project, types=("BOX", "PIN"))
     run_project(repo, drive, ByWidth(), project.id)
     generate_sheets(repo, project.id, SHORT, drive=drive)  # BOX + PIN only
 
@@ -228,7 +229,7 @@ def test_approval_names_the_sheets_the_operator_reviewed(repo, drive, merit):
         project.id,
         SHORT,
         "BOX",
-        json.loads(_reading("BOX", condition=5)),
+        json.loads(reading("BOX", condition=5)),
         DI,
         _current_id(repo, project, "BOX"),
     )
@@ -238,7 +239,7 @@ def test_approval_names_the_sheets_the_operator_reviewed(repo, drive, merit):
     # so all three differ from what was reviewed — not only the edited BOX.
     with pytest.raises(ApprovalRefused, match="changed since"):
         approve_joint(repo, project.id, SHORT, DI, seen)
-    current = current_sheets(repo, _joint(repo, project).id)
+    current = JointRecord(repo, _joint(repo, project)).sheets
     assert all(s.approved_at is None for s in current.values())
 
 
@@ -251,7 +252,7 @@ def test_a_regenerated_joint_needs_approving_again(repo, drive, merit):
         project.id,
         SHORT,
         "BOX",
-        json.loads(_reading("BOX", condition=5)),
+        json.loads(reading("BOX", condition=5)),
         DI,
         _current_id(repo, project, "BOX"),
     )
@@ -377,7 +378,7 @@ def test_an_autonomous_project_goes_all_the_way_to_merit(repo, drive, merit):
         "Rig A", "HMF", autonomy="autonomous", drive_folder_id=root, merit_site_id=SITE
     )
     repo.set_joint_serial(repo.get_or_create_joint(project.id, SHORT).id, SERIAL)
-    _photograph(drive, project)
+    photograph(drive, project)
 
     run = run_project(repo, drive, ByWidth(), project.id, merit=merit)
 
@@ -419,10 +420,10 @@ def test_the_site_is_looked_up_once_per_pass(repo, drive):
     merit = FakeMerit(risers={SERIAL: RISER, "SER-18": "riser-18"})
     project = _ready_project(repo, drive)
     repo.set_joint_serial(repo.get_or_create_joint(project.id, "J18").id, "SER-18")
-    _photograph(drive, project, short="J18")
+    photograph(drive, project, short="J18")
     run_project(repo, drive, ByWidth(), project.id)
     _approve(repo, project)
-    j18 = current_sheets(repo, repo.get_or_create_joint(project.id, "J18").id)
+    j18 = JointRecord(repo, repo.get_or_create_joint(project.id, "J18")).sheets
     approve_joint(repo, project.id, "J18", DI, {t: s.content_hash for t, s in j18.items()})
 
     run = run_project(repo, drive, ByWidth(), project.id, merit=merit)

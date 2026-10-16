@@ -18,11 +18,10 @@ from lib.riser_model import IncompleteRiserModel, UnknownRiserModel, get_riser_m
 
 from ..access import ProjectNotFound
 from ..repository import Repository
-from .joint import PHOTO_TYPES, joint_for_editing
+from .joint import JointRecord, joint_for_editing
 from .serialization import extraction_from_dict
 
 SHEETS_SUBFOLDER = "spreadsheets"
-
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -114,9 +113,8 @@ def generate_sheets(
         for ptype, rec in sorted(stored.items())
     ]
 
-    # process_joint writes files, so it gets a scratch directory and the bytes
-    # are read back. Phase 2 replaces this with a Drive destination; the
-    # boundary stays here so that change touches one function.
+    # process_joint writes files, so it gets a scratch directory; the bytes
+    # are read back and filed in Drive.
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
         result = process_joint(by_type, project.riser_model, out, short_number)
@@ -185,17 +183,23 @@ def rebuild_sheets(
     repo: Repository, project_id: str, short_number: str, operator_id: str, drive=None
 ):
     """Build the joint's sheets again from its current findings, on request."""
-    joint = joint_for_editing(repo, project_id, short_number, operator_id)
-    missing = PHOTO_TYPES - set(repo.latest_extractions(joint.id))
-    if missing:
+    record = joint_for_editing(repo, project_id, short_number, operator_id)
+    if not record.complete:
         raise ValueError(
-            "Sheets need all four photo types read; missing " + ", ".join(sorted(missing)) + "."
+            "Sheets need all four photo types read; missing "
+            + ", ".join(record.missing_types)
+            + "."
         )
     return generate_sheets(repo, project_id, short_number, operator_id=operator_id, drive=drive)
 
 
-def rebuild_if_complete(repo, joint, project_id, short_number, operator_id, drive):
-    """Rebuild the joint's sheets if all four types are read; else None."""
-    if PHOTO_TYPES.issubset(repo.latest_extractions(joint.id)):
-        return generate_sheets(repo, project_id, short_number, operator_id=operator_id, drive=drive)
-    return None
+def rebuild_if_complete(repo: Repository, joint, operator_id: str | None = None, drive=None):
+    """After a change: rebuild the joint's sheets if all four types are read.
+
+    None if they are not, which is not a failure — sheets wait for the rest.
+    """
+    if not JointRecord(repo, joint).complete:
+        return None
+    return generate_sheets(
+        repo, joint.project_id, joint.short_number, operator_id=operator_id, drive=drive
+    )

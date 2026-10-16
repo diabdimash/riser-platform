@@ -34,18 +34,12 @@ import logging
 from dataclasses import dataclass, field
 
 from ..drive_sync import reconcile_project
-from ..inspection.joint import PHOTO_TYPES, current_sheets
-from ..inspection.readings import read_photo
+from ..inspection.extraction import read_photo
+from ..inspection.joint import JointRecord
 from ..inspection.sheets import generate_sheets
 from ..merit import UploadRefused, ready_for_upload, upload_joint
 
 logger = logging.getLogger(__name__)
-
-# A joint is ready for sheets once all four angles have been read. Generating
-# from a partial set produces a spreadsheet that is wrong rather than merely
-# incomplete: a component nobody photographed is written as "not inspected" at
-# condition 5, which reads as a finding, not a blank.
-EXPECTED_TYPES = PHOTO_TYPES
 
 # Where the audit copy lives. The leading underscore keeps reconcile from
 # mistaking it for a joint folder.
@@ -133,8 +127,8 @@ def _extract_pending(repo, drive, extractor, project, run, max_extractions) -> N
 def _build_and_gate(repo, drive, project, joint, run) -> None:
     """Build a complete joint's out-of-date sheets; in an Autonomous project,
     approve them if nothing warns, or flag the joint for a person."""
-    latest = repo.latest_extractions(joint.id)
-    if not EXPECTED_TYPES.issubset(latest) or not _out_of_date(repo, joint, latest):
+    record = JointRecord(repo, joint)
+    if not record.needs_sheets():
         return  # not every type read yet, or the sheets already match the findings
     try:
         outcome = generate_sheets(repo, project.id, joint.short_number, drive=drive)
@@ -147,13 +141,14 @@ def _build_and_gate(repo, drive, project, joint, run) -> None:
         return
     run.generated += 1
     if project.autonomy == "autonomous":
-        _autonomous_gate(repo, project, joint, latest, run)
+        _autonomous_gate(repo, project, record, run)
 
 
-def _autonomous_gate(repo, project, joint, latest, run) -> None:
+def _autonomous_gate(repo, project, record, run) -> None:
     """Earned autonomy is not blanket autonomy: a joint the model was unsure
     about still goes to a person (ADR-0009)."""
-    warnings = _warnings(latest)
+    joint = record.joint
+    warnings = record.warnings()
     if warnings:
         run.flagged += 1
         repo.add_audit(
@@ -164,7 +159,8 @@ def _autonomous_gate(repo, project, joint, latest, run) -> None:
             detail={"warnings": warnings},
         )
         return
-    approving = list(current_sheets(repo, joint.id).values())
+    # Fresh: the sheets were built after the record was first read.
+    approving = list(JointRecord(repo, joint).sheets.values())
     with repo.transaction():
         count = repo.approve_sheets([s.id for s in approving], approver_id=None)
         repo.add_audit(
@@ -242,38 +238,6 @@ def _upload_approved(repo, drive, merit, project, run: ProjectRun) -> None:
             run.upload_failures += 1
             run.errors.append(f"upload {joint.short_number}: {e}")
             logger.exception("upload failed for %s", joint.short_number)
-
-
-def _out_of_date(repo, joint, latest) -> bool:
-    """Whether no sheet was built from exactly the current findings.
-
-    Compared by extraction id, not timestamp and not version number. Ids come
-    from the database where no clock is involved, and unlike a version — which
-    counts per photograph — an id cannot collide when a joint's BOX photo is
-    replaced by a different one whose first reading is also version 1.
-    """
-    current = {(t, rec.id) for t, rec in latest.items()}
-    for sheet in repo.sheets_for(joint.id):
-        built = {(b.get("photo_type"), b.get("extraction_id")) for b in (sheet.built_from or [])}
-        if built == current:
-            return False
-    return True
-
-
-def _warnings(latest) -> list:
-    """Every warning on the current findings.
-
-    The bar for passing the gate unattended is none at all. The warnings the
-    extraction layer already raises — an expected component missing, an
-    unknown inspector, an ambiguous qualifier — are exactly where a person's
-    judgement is worth more than the model's confidence.
-    """
-    out = []
-    for rec in latest.values():
-        out.extend(rec.findings.get("warnings") or [])
-        for finding in rec.findings.get("findings") or []:
-            out.extend(finding.get("warnings") or [])
-    return out
 
 
 def export_audit(repo, drive, project) -> str | None:

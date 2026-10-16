@@ -100,7 +100,7 @@ def start(
         threading.Thread(target=work, name=f"process-{project_id}", daemon=True).start()
     else:
         work()
-    return status(project_id)
+    return status(project_id) or run
 
 
 def reset() -> None:

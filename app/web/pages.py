@@ -37,7 +37,7 @@ from ..access import (
     role_allows,
 )
 from ..deps import get_authenticator, get_drive, get_extractor, get_repository
-from ..inspection.joint import JOINT_STATUSES, needs_attention
+from ..inspection.joint import JOINT_STATUSES, PHOTO_TYPES, needs_attention
 from ..inspection.review import review_queue
 from ..repository import Repository
 from ..worker import processing
@@ -218,6 +218,7 @@ templates.env.globals.update(
     STATUS_LABELS=STATUS_LABELS,
     ROLE_LABELS=ROLE_LABELS,
     JOINT_STATUSES=JOINT_STATUSES,
+    PHOTO_TYPES=PHOTO_TYPES,
     joint_url=joint_url,
     same_joint=same_joint,
 )
@@ -315,7 +316,8 @@ def sign_in_callback(
         except sess.SignInFailed as e:
             failure = f"Sign-in failed: {e}"
     if tokens is None:
-        response = RedirectResponse(f"/login?error={quote(failure)}", status_code=303)
+        message = failure or "Sign-in did not complete. Please try again."
+        response = RedirectResponse(f"/login?error={quote(message)}", status_code=303)
     else:
         response = RedirectResponse(_safe_next(next), status_code=303)
         _set_session(response, tokens)

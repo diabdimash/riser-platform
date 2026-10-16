@@ -5,79 +5,17 @@ ones nobody would notice going wrong: that a second run does nothing, that one
 bad photograph or one unshared folder does not stop the rest, that the autonomy
 setting moves only the approval gate, and that a person's correction is picked
 up without anyone having to say so.
-
-The fake extractor decides what "the model said" from the image's width, so a
-test can lay out a Drive folder and know which reading each photo will get
-regardless of the order the queue hands them out in.
 """
 
-import io
 import json
 
 import pytest
-from fakes import FakeDrive, InMemoryRepository
-from PIL import Image
 
 from app.inspection.corrections import save_findings
 from app.worker.run import AUDIT_FOLDER, run_all, run_project
-from lib.riser_model import get_riser_model
 
-SHORT = "J17"
-
-# Width of the test image -> what the model reads off it.
-WIDTH = {"BOX": 8, "PIN": 9, "RH BOX": 10, "RH PIN": 11}
-UNREADABLE = 99
-
-
-def _png(width):
-    buf = io.BytesIO()
-    Image.new("RGB", (width, 8)).save(buf, format="PNG")
-    return buf.getvalue()
-
-
-def _reading(photo_type, condition=3, warnings=(), spelled=None):
-    """A clean reading: every component the model expects on this angle.
-
-    Anything less is not clean. The extraction layer warns about an expected
-    component that is missing, and an Autonomous project rightly refuses to
-    approve a joint with a warning on it.
-    """
-    expected = sorted(get_riser_model("HMF").spec.expected_components[photo_type])
-    return json.dumps(
-        {
-            "joint_number": SHORT,
-            "rfid_present": True,
-            "photo_type": spelled or photo_type,
-            "signature": "INSP-DA",
-            "findings": [
-                {
-                    "component": c,
-                    "raw_text": f"{c}-{condition}#",
-                    "clauses": [{"damage": "Pit", "zones": ["A"], "condition": condition}],
-                }
-                for c in expected
-            ],
-            "warnings": list(warnings),
-        }
-    )
-
-
-class ByWidth:
-    """A vision model whose reading depends only on which photo it is shown."""
-
-    model_id = "test-vision-model"
-
-    def __init__(self, readings=None):
-        by_type = {t: _reading(t) for t in WIDTH}
-        by_type.update(readings or {})
-        self._by_width = {WIDTH[t]: r for t, r in by_type.items()}
-        self.calls = 0
-
-    def extract(self, img, prompt):
-        self.calls += 1
-        if img.width == UNREADABLE:
-            raise RuntimeError("model could not read this photo")
-        return self._by_width[img.width]
+from fakes import FakeDrive, InMemoryRepository
+from fakes.photos import SHORT, UNREADABLE, WIDTH, ByWidth, photograph, png, reading
 
 
 @pytest.fixture
@@ -98,15 +36,6 @@ def _project(repo, drive, name="Rig A", autonomy="assisted"):
     return repo.get_project(project.id)
 
 
-def _photograph(drive, project, short=SHORT, types=tuple(WIDTH)):
-    """Drop a joint's photos into its Drive folder. Returns {type: file id}."""
-    folder = drive.create_folder(project.drive_folder_id, short)
-    return {
-        t: drive.add_file(f"{t.lower().replace(' ', '_')}.png", folder, content=_png(WIDTH[t]))
-        for t in types
-    }
-
-
 def _approved(repo):
     """Every approved sheet, read the way production reads it."""
     return [
@@ -125,7 +54,7 @@ def _events(repo, event):
 
 def test_an_assisted_pass_reads_every_photo_and_builds_sheets(repo, drive):
     project = _project(repo, drive)
-    _photograph(drive, project)
+    photograph(drive, project)
 
     run = run_project(repo, drive, ByWidth(), project.id)
 
@@ -140,7 +69,7 @@ def test_an_assisted_pass_reads_every_photo_and_builds_sheets(repo, drive):
 def test_assisted_projects_leave_approval_to_a_person(repo, drive):
     """ADR-0009: the setting moves only the gate. Everything before it ran."""
     project = _project(repo, drive)
-    _photograph(drive, project)
+    photograph(drive, project)
 
     run = run_project(repo, drive, ByWidth(), project.id)
 
@@ -153,7 +82,7 @@ def test_assisted_projects_leave_approval_to_a_person(repo, drive):
 def test_a_second_pass_with_nothing_changed_does_nothing(repo, drive):
     """Idempotence is what makes the schedule safe to retry or overlap."""
     project = _project(repo, drive)
-    _photograph(drive, project)
+    photograph(drive, project)
     model = ByWidth()
 
     run_project(repo, drive, model, project.id)
@@ -167,11 +96,11 @@ def test_a_second_pass_with_nothing_changed_does_nothing(repo, drive):
     assert len(repo.sheets) == sheets
 
 
-def test_a_joint_missing_an_angle_gets_no_sheets(repo, drive):
+def test_a_joint_missing_a_type_gets_no_sheets(repo, drive):
     """A partial set writes "not inspected, condition 5" for whatever was not
     photographed — a finding, not a blank. Better to wait for the last photo."""
     project = _project(repo, drive)
-    _photograph(drive, project, types=("BOX", "PIN", "RH BOX"))
+    photograph(drive, project, types=("BOX", "PIN", "RH BOX"))
 
     run = run_project(repo, drive, ByWidth(), project.id)
 
@@ -182,10 +111,10 @@ def test_a_joint_missing_an_angle_gets_no_sheets(repo, drive):
 
 def test_the_last_photo_arriving_completes_the_joint(repo, drive):
     project = _project(repo, drive)
-    _photograph(drive, project, types=("BOX", "PIN", "RH BOX"))
+    photograph(drive, project, types=("BOX", "PIN", "RH BOX"))
     run_project(repo, drive, ByWidth(), project.id)
 
-    _photograph(drive, project, types=("RH PIN",))
+    photograph(drive, project, types=("RH PIN",))
     run = run_project(repo, drive, ByWidth(), project.id)
 
     assert run.extracted == 1
@@ -206,8 +135,8 @@ def test_however_the_model_spells_rh_the_main_tube_sheet_is_built(repo, drive, s
     MAIN_TUBE sheet. This checks the whole path, model text to spreadsheet.
     """
     project = _project(repo, drive)
-    _photograph(drive, project)
-    model = ByWidth({"RH BOX": _reading("RH BOX", spelled=spelled)})
+    photograph(drive, project)
+    model = ByWidth({"RH BOX": reading("RH BOX", spelled=spelled)})
 
     run = run_project(repo, drive, model, project.id)
 
@@ -219,8 +148,8 @@ def test_however_the_model_spells_rh_the_main_tube_sheet_is_built(repo, drive, s
 
 def test_a_bare_rh_is_stored_as_unknown_rather_than_guessed(repo, drive):
     project = _project(repo, drive)
-    _photograph(drive, project, types=("RH BOX",))
-    model = ByWidth({"RH BOX": _reading("RH BOX", spelled="RH")})
+    photograph(drive, project, types=("RH BOX",))
+    model = ByWidth({"RH BOX": reading("RH BOX", spelled="RH")})
 
     run_project(repo, drive, model, project.id)
 
@@ -244,7 +173,7 @@ def test_the_fake_rejects_a_spelling_postgres_would(repo):
 
 def test_an_autonomous_project_approves_a_clean_joint(repo, drive):
     project = _project(repo, drive, autonomy="autonomous")
-    _photograph(drive, project)
+    photograph(drive, project)
 
     run = run_project(repo, drive, ByWidth(), project.id)
 
@@ -261,8 +190,8 @@ def test_an_autonomous_project_approves_a_clean_joint(repo, drive):
 def test_an_autonomous_project_still_sends_a_doubtful_joint_to_a_person(repo, drive):
     """Earned autonomy is not blanket autonomy."""
     project = _project(repo, drive, autonomy="autonomous")
-    _photograph(drive, project)
-    model = ByWidth({"PIN": _reading("PIN", warnings=["inspector initials unclear"])})
+    photograph(drive, project)
+    model = ByWidth({"PIN": reading("PIN", warnings=["inspector initials unclear"])})
 
     run = run_project(repo, drive, model, project.id)
 
@@ -282,7 +211,7 @@ def test_an_operators_correction_leaves_the_next_pass_nothing_to_do(repo, drive)
     """A correction rebuilds the sheets itself, so the unattended pass that
     follows finds them current: nothing to read, nothing to rebuild."""
     project = _project(repo, drive)
-    _photograph(drive, project)
+    photograph(drive, project)
     run_project(repo, drive, ByWidth(), project.id)
     repo.add_member(project.id, "op-di", "editor")
     joint = repo.find_joint(project.id, SHORT)
@@ -293,7 +222,7 @@ def test_an_operators_correction_leaves_the_next_pass_nothing_to_do(repo, drive)
         project.id,
         SHORT,
         "BOX",
-        json.loads(_reading("BOX", condition=5)),
+        json.loads(reading("BOX", condition=5)),
         "op-di",
         _current_id(repo, project, "BOX"),
     )
@@ -305,12 +234,12 @@ def test_an_operators_correction_leaves_the_next_pass_nothing_to_do(repo, drive)
 
 def test_a_replaced_photo_is_read_again_and_its_sheets_rebuilt(repo, drive):
     project = _project(repo, drive)
-    files = _photograph(drive, project)
+    files = photograph(drive, project)
     model = ByWidth()
     run_project(repo, drive, model, project.id)
     calls = model.calls
 
-    drive.replace_file(files["PIN"], content=_png(WIDTH["PIN"]), version="2")
+    drive.replace_file(files["PIN"], content=png(WIDTH["PIN"]), version="2")
     run = run_project(repo, drive, model, project.id)
 
     assert model.calls == calls + 1
@@ -320,7 +249,7 @@ def test_a_replaced_photo_is_read_again_and_its_sheets_rebuilt(repo, drive):
 def test_operator_photo_types_are_normalised_too(repo, drive):
     """The URL form an operator's client is likely to send."""
     project = _project(repo, drive)
-    _photograph(drive, project)
+    photograph(drive, project)
     run_project(repo, drive, ByWidth(), project.id)
     repo.add_member(project.id, "op-di", "editor")
 
@@ -329,7 +258,7 @@ def test_operator_photo_types_are_normalised_too(repo, drive):
         project.id,
         SHORT,
         "rh_box",
-        json.loads(_reading("RH BOX", 5)),
+        json.loads(reading("RH BOX", 5)),
         "op-di",
         _current_id(repo, project, "rh_box"),
     )
@@ -344,12 +273,12 @@ def test_operator_photo_types_are_normalised_too(repo, drive):
 
 def test_a_pass_spends_no_more_than_its_cap_and_the_next_one_continues(repo, drive):
     project = _project(repo, drive)
-    _photograph(drive, project)
+    photograph(drive, project)
     model = ByWidth()
 
     first = run_project(repo, drive, model, project.id, max_extractions=3)
     assert first.extracted == 3 and model.calls == 3
-    assert first.generated == 0  # the fourth angle has not been read
+    assert first.generated == 0  # the fourth type has not been read
 
     second = run_project(repo, drive, model, project.id, max_extractions=3)
     assert second.extracted == 1
@@ -358,9 +287,9 @@ def test_a_pass_spends_no_more_than_its_cap_and_the_next_one_continues(repo, dri
 
 def test_one_unreadable_photo_does_not_stop_the_others(repo, drive):
     project = _project(repo, drive)
-    _photograph(drive, project, short="J17")
+    photograph(drive, project, short="J17")
     folder = drive.create_folder(project.drive_folder_id, "J18")
-    bad = drive.add_file("box.png", folder, content=_png(UNREADABLE))
+    bad = drive.add_file("box.png", folder, content=png(UNREADABLE))
 
     run = run_project(repo, drive, ByWidth(), project.id)
 
@@ -390,7 +319,7 @@ def test_one_unshared_folder_does_not_stop_the_other_projects():
     repo = InMemoryRepository()
     broken = _project(repo, drive, name="Rig A")
     working = _project(repo, drive, name="Rig B")
-    _photograph(drive, working)
+    photograph(drive, working)
     drive.forbidden.add(broken.drive_folder_id)
 
     runs = {r.project_id: r for r in run_all(repo, drive, ByWidth())}
@@ -407,7 +336,7 @@ def test_one_unshared_folder_does_not_stop_the_other_projects():
 
 def test_the_audit_trail_is_copied_into_the_projects_folder(repo, drive):
     project = _project(repo, drive)
-    _photograph(drive, project)
+    photograph(drive, project)
 
     run = run_project(repo, drive, ByWidth(), project.id)
 
@@ -426,7 +355,7 @@ def test_the_audit_trail_is_copied_into_the_projects_folder(repo, drive):
 
 def test_the_audit_folder_is_not_mistaken_for_a_joint(repo, drive):
     project = _project(repo, drive)
-    _photograph(drive, project)
+    photograph(drive, project)
 
     run_project(repo, drive, ByWidth(), project.id)
     run_project(repo, drive, ByWidth(), project.id)
@@ -436,7 +365,7 @@ def test_the_audit_folder_is_not_mistaken_for_a_joint(repo, drive):
 
 def test_the_copy_is_rewritten_in_place_not_duplicated(repo, drive):
     project = _project(repo, drive)
-    _photograph(drive, project)
+    photograph(drive, project)
 
     run_project(repo, drive, ByWidth(), project.id)
     run_project(repo, drive, ByWidth(), project.id)

@@ -1,15 +1,28 @@
-"""A joint: its four photo types, where it has got to, and the rules
-that protect its record.
+"""A joint: its four photo types, where it has got to, and the rules that
+protect its record.
+
+:class:`JointRecord` is where those rules live — locked once in Merit,
+stale edits refused, sheets only from all four types, approval only of the
+sheets as they are now — so every path that changes a joint asks the same
+object rather than repeating the check. Writes still go through the
+repository; this decides whether they may.
 """
 
 from __future__ import annotations
 
+from functools import cached_property
+
 from lib.notation import parse_photo_type
 
-from ..access import require_role
-from ..repository import Repository
+from ..access import ProjectNotFound, checked_access
+from ..repository import Project, Repository
 
-PHOTO_TYPES = frozenset({"BOX", "PIN", "RH BOX", "RH PIN"})
+# In the order they are shown.
+PHOTO_TYPES = ("BOX", "PIN", "RH BOX", "RH PIN")
+
+# The sheets a complete joint produces, and what a Merit inspection is built
+# from. merit.py maps each to its layout.
+INSPECTION_SHEETS = ("BOX", "PIN", "MAIN_TUBE")
 
 
 def normalise_photo_type(raw) -> str | None:
@@ -45,13 +58,197 @@ class StaleEdit(Exception):
     """
 
 
-# The sheets a complete joint produces, and what a Merit inspection is built
-# from. merit.py maps each to its layout.
-INSPECTION_SHEETS = ("BOX", "PIN", "MAIN_TUBE")
+# ---------------------------------------------------------------------------
+# The joint's record and its rules
+# ---------------------------------------------------------------------------
 
 
-# Where a joint has got to, furthest first. Keys are stable (the interface
-# and the API use them); labels belong to whoever displays them.
+class JointRecord:
+    """One joint's inspection record, read on demand.
+
+    Each fact is fetched the first time a rule needs it, so a check that
+    needs only one costs one query. Read it again (a new instance) after
+    writing: it describes the record as it was when first asked.
+    """
+
+    def __init__(self, repo: Repository, joint, project: Project | None = None):
+        self.repo = repo
+        self.joint = joint
+        self._project = project
+
+    @classmethod
+    def find(
+        cls, repo: Repository, project_id: str, short_number: str, project: Project | None = None
+    ) -> JointRecord:
+        joint = repo.find_joint(project_id, short_number)
+        if joint is None:
+            raise JointNotFound(short_number)
+        return cls(repo, joint, project)
+
+    @cached_property
+    def project(self) -> Project:
+        project = self._project or self.repo.get_project(self.joint.project_id)
+        if project is None:
+            raise ProjectNotFound(self.joint.project_id)
+        return project
+
+    @cached_property
+    def latest(self) -> dict:
+        """``{photo_type: ExtractionRecord}``: the current extraction of each type."""
+        return self.repo.latest_extractions(self.joint.id)
+
+    @cached_property
+    def all_sheets(self) -> list:
+        return self.repo.sheets_for(self.joint.id)  # oldest first
+
+    @cached_property
+    def sheets(self) -> dict:
+        """``{sheet_type: SheetRecord}``: the newest sheet of each type.
+
+        Older rows are history: they stay exactly as they were, approved or
+        not, and nothing downstream reads them as current.
+        """
+        return {sheet.type: sheet for sheet in self.all_sheets}
+
+    @cached_property
+    def history(self) -> list:
+        """Every extraction of every photo, oldest first."""
+        return self.repo.extraction_history(self.joint.id)
+
+    def extraction_of(self, photo_id: str):
+        """A photo's current extraction, whatever type it is now; None if never read."""
+        return next((e for e in reversed(self.history) if e.photo_id == photo_id), None)
+
+    @cached_property
+    def uploads(self) -> list:
+        return self.repo.merit_uploads_for(self.joint.id)
+
+    # -- Locked once in Merit ------------------------------------------------
+
+    @property
+    def locked(self) -> bool:
+        return any(u.status == "saved" for u in self.uploads)
+
+    def ensure_editable(self) -> None:
+        if self.locked:
+            raise JointLocked(
+                f"{self.joint.short_number} has been uploaded to Merit and can no "
+                f"longer be changed here."
+            )
+
+    # -- Edits are made against the version the operator saw -----------------
+
+    def extraction_to_correct(self, photo_type: str | None, expected_id: str | None):
+        """The current extraction of a type, if the operator was looking at it.
+
+        None if the type has none. :class:`StaleEdit` if it has moved
+        on since: a correction is to what was seen, not to what is there now.
+        """
+        current = self.latest.get(photo_type)
+        if current is not None and current.id != expected_id:
+            raise StaleEdit(
+                f"The {photo_type} photo changed after you opened it. "
+                f"Reload to see the current version; nothing was saved."
+            )
+        return current
+
+    # -- Sheets need all four photo types ------------------------------------
+
+    @property
+    def missing_types(self) -> list:
+        return [t for t in PHOTO_TYPES if t not in self.latest]
+
+    @property
+    def complete(self) -> bool:
+        """Every photo type read. A partial set makes a sheet that is wrong,
+        not incomplete: a component nobody photographed reads as a finding."""
+        return not self.missing_types
+
+    @property
+    def current_ids(self) -> set:
+        return {rec.id for rec in self.latest.values()}
+
+    @property
+    def sheets_stale(self) -> bool:
+        """Sheets exist, and one was built from findings that have changed."""
+        return bool(self.sheets) and any(
+            {b.get("extraction_id") for b in (s.built_from or [])} != self.current_ids
+            for s in self.sheets.values()
+        )
+
+    def needs_sheets(self) -> bool:
+        """Complete, and no sheet was ever built from exactly these findings.
+
+        Compared by extraction id, not timestamp or version: ids involve no
+        clock, and unlike a version — which counts per photo — cannot
+        collide when a type's photo is replaced by another whose first
+        extraction is also version 1.
+        """
+        if not self.complete:
+            return False
+        current = {(t, rec.id) for t, rec in self.latest.items()}
+        return not any(
+            {(b.get("photo_type"), b.get("extraction_id")) for b in (s.built_from or [])} == current
+            for s in self.all_sheets
+        )
+
+    def warnings(self) -> list:
+        """Every warning on the current findings, photo-level and per finding.
+
+        The bar for approval with nobody watching is none at all: a missing
+        component, an unknown inspector or an ambiguous qualifier is where a
+        person's judgement is worth more than the model's confidence.
+        """
+        out: list = []
+        for rec in self.latest.values():
+            out.extend(rec.findings.get("warnings") or [])
+            for finding in rec.findings.get("findings") or []:
+                out.extend(finding.get("warnings") or [])
+        return out
+
+    # -- Approval: all three sheets, as they are now -------------------------
+
+    @property
+    def missing_sheets(self) -> list:
+        return [t for t in INSPECTION_SHEETS if t not in self.sheets]
+
+    @property
+    def unapproved_sheets(self) -> list:
+        return [t for t in INSPECTION_SHEETS if t in self.sheets and not self._approved(t)]
+
+    @property
+    def approved(self) -> bool:
+        return not self.missing_sheets and not self.unapproved_sheets
+
+    def changed_since(self, reviewed: dict) -> list:
+        """Sheets whose content is no longer what the operator reviewed."""
+        return [
+            t
+            for t in INSPECTION_SHEETS
+            if t in self.sheets and (reviewed or {}).get(t) != self.sheets[t].content_hash
+        ]
+
+    def inspection_sheets(self) -> list:
+        return [self.sheets[t] for t in INSPECTION_SHEETS]
+
+    def _approved(self, sheet_type: str) -> bool:
+        return self.sheets[sheet_type].approved_at is not None
+
+
+def joint_for_editing(repo: Repository, project_id, short_number, operator_id) -> JointRecord:
+    """The joint, if this operator may change it and it may still be changed."""
+    project, _ = checked_access(repo, project_id, operator_id, "editor")
+    record = JointRecord.find(repo, project_id, short_number, project)
+    record.ensure_editable()
+    return record
+
+
+# ---------------------------------------------------------------------------
+# Where a joint has got to, from the project overview
+# ---------------------------------------------------------------------------
+
+# Furthest first. Keys are stable (the interface and the API use them);
+# labels belong to whoever displays them.
 JOINT_STATUSES = (
     "uploaded",
     "upload_failed",
@@ -94,39 +291,11 @@ def needs_attention(row: dict) -> bool:
     """Whether a person should look at this joint before anything moves on.
 
     A failed or unresolved upload; sheets built from findings that carry
-    warnings; or every photo read and still an angle missing — which means a
-    photo's angle was misread, and nothing more will happen on its own.
+    warnings; or every photo read and still a type missing — which means a
+    photo's type was misread, and nothing more will happen on its own.
     """
     if row["status"] in ("upload_failed", "upload_pending"):
         return True
     if row["status"] == "sheets_ready" and row["warning_count"]:
         return True
-    return row["status"] == "read" and len(row["photo_types"]) < 4
-
-
-def current_sheets(repo: Repository, joint_id: str) -> dict:
-    """``{sheet_type: SheetRecord}`` — the newest sheet of each type.
-
-    Older rows are history: they stay exactly as they were, approved or not,
-    and nothing downstream reads them as current.
-    """
-    current = {}
-    for sheet in repo.sheets_for(joint_id):  # oldest first
-        current[sheet.type] = sheet
-    return current
-
-
-def ensure_editable(repo: Repository, joint) -> None:
-    if any(u.status == "saved" for u in repo.merit_uploads_for(joint.id)):
-        raise JointLocked(
-            f"{joint.short_number} has been uploaded to Merit and can no longer be changed here."
-        )
-
-
-def joint_for_editing(repo, project_id, short_number, operator_id):
-    require_role(repo, project_id, operator_id, "editor")
-    joint = repo.find_joint(project_id, short_number)
-    if joint is None:
-        raise JointNotFound(short_number)
-    ensure_editable(repo, joint)
-    return joint
+    return row["status"] == "read" and len(row["photo_types"]) < len(PHOTO_TYPES)

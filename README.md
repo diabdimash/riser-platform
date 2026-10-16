@@ -20,7 +20,7 @@ lib/            the domain core, carried over unchanged
 app/            the hosted service, one module or package per area (ADR-0016)
   inspection/     the core: a joint and its record
     joint.py        photo types, status, the rules that protect the record
-    readings.py     reading photos with the vision model
+    extraction.py   reading photos with the vision model
     corrections.py  operators' corrections, type changes, restores
     findings.py     what findings mean, for showing beside them
     sheets.py       building a joint's sheets and filing them in Drive
@@ -83,6 +83,7 @@ Everyday commands:
 ```bash
 pytest                               # the whole suite: no database, network or API key
 ruff check . && ruff format .        # lint, then format (CI checks both)
+mypy                                 # type-check app/ (CI checks it too)
 python scripts/run_local.py          # the app on http://localhost:8000, settings from .env
 python -m app.admin --help           # migrations, projects, members, checks
 ```
@@ -102,4 +103,4 @@ pip-compile requirements-dev.in
 ```
 
 and run the suite before committing the new pins. CI (`.github/workflows/ci.yml`)
-runs lint, format and tests on every push to `main`.
+runs lint, format, type checks and tests on every push to `main`.

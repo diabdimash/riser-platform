@@ -324,7 +324,7 @@ def xlsx_grid_html(content: bytes) -> str:
     # Bounds: print area first, scan for last-content as fallback (templates
     # without print_area set max_row=1000 and that produces a 1000-row blank
     # tail that's both slow and visually broken).
-    pa = _parse_print_area(getattr(ws, "print_area", None))
+    pa = _parse_print_area(getattr(ws, "print_area", None) or "")
     if pa:
         r1, c1, r2, c2 = pa
     else:

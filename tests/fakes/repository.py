@@ -335,7 +335,7 @@ class InMemoryRepository:
         # Mirrors the SQL: group by the photo's CURRENT type (not the type a
         # reading once had), skip removed photos, newest reading wins. Keying
         # on each reading's own type let a retyped photo appear under both
-        # angles here and only one in Postgres.
+        # photo types here and only one in Postgres.
         types = {
             p.id: p.type
             for p in self.photos.values()

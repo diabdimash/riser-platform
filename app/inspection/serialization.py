@@ -60,7 +60,8 @@ def finding_from_dict(d: dict) -> Finding:
         warnings=list(d.get("warnings") or []),
     )
     if d.get("is_riser_guard"):
-        f._is_riser_guard = True
+        # lib's own convention: a flag set on the instance, not a field.
+        f._is_riser_guard = True  # type: ignore[attr-defined]
     return f
 
 

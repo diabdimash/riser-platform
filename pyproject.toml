@@ -47,6 +47,8 @@ max-complexity = 12
 
 [tool.ruff.lint.isort]
 known-first-party = ["app", "lib"]
+# The tests' own stand-ins (tests/fakes/), found through pytest's pythonpath.
+known-local-folder = ["fakes"]
 
 [tool.ruff.format]
 # Defaults: double quotes, spaces, magic trailing commas.

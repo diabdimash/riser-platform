@@ -72,29 +72,29 @@ def preview_lines(
     line that cannot be read, otherwise the same row :func:`finding_rows`
     gives a saved finding.
     """
-    spec = get_riser_model(riser_model).spec
-    unused = list(current or [])
-    parsed = []
-    for line in (raw.strip() for raw in lines):
-        if not line:
-            parsed.append(None)
-            continue
-        kept = next((d for d in unused if (d.get("raw_text") or "") == line), None)
-        if kept is not None:
-            unused.remove(kept)
-            parsed.append(kept)
-            continue
-        try:
-            parsed.append(finding_to_dict(parse_finding(line, spec=spec)))
-        except Exception as e:
-            parsed.append({"error": f"Could not read this line: {e}"})
+    parsed = _read_lines(lines, riser_model, current or [])
     readable = [d for d in parsed if d is not None and "error" not in d]
     rows = iter(finding_rows(readable, photo_type, riser_model))
     return [None if d is None else d if "error" in d else next(rows) for d in parsed]
 
 
 def findings_from_lines(lines: list, riser_model: str, current: list):
-    """Lines of inspector shorthand back into findings.
+    """Lines of inspector shorthand back into findings: ``(findings, errors)``,
+    each error a ``(line, message)``."""
+    lines = [raw.strip() for raw in lines]
+    findings, errors = [], []
+    for line, d in zip(lines, _read_lines(lines, riser_model, current), strict=True):
+        if d is None:
+            continue
+        if "error" in d:
+            errors.append((line, d["error"]))
+        else:
+            findings.append(d)
+    return findings, errors
+
+
+def _read_lines(lines: list, riser_model: str, current: list) -> list:
+    """Each line as a finding, ``{"error": ...}``, or None if blank.
 
     A line identical to one already on record keeps that finding as the
     model interpreted it: re-parsing would lose whatever the model read off
@@ -103,17 +103,18 @@ def findings_from_lines(lines: list, riser_model: str, current: list):
     """
     spec = get_riser_model(riser_model).spec
     unused = list(current)
-    findings, errors = [], []
+    out: list = []
     for line in (raw.strip() for raw in lines):
         if not line:
+            out.append(None)
             continue
         kept = next((d for d in unused if (d.get("raw_text") or "") == line), None)
         if kept is not None:
             unused.remove(kept)
-            findings.append(kept)
+            out.append(kept)
             continue
         try:
-            findings.append(finding_to_dict(parse_finding(line, spec=spec)))
+            out.append(finding_to_dict(parse_finding(line, spec=spec)))
         except Exception as e:
-            errors.append((line, f"Could not read this line: {e}"))
-    return findings, errors
+            out.append({"error": f"Could not read this line: {e}"})
+    return out

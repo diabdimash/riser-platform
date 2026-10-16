@@ -1,6 +1,6 @@
 name: CI
 
-# Every push to main and every pull request: lint, format, tests.
+# Every push to main and every pull request: lint, format, types, tests.
 # The live-database tests skip themselves here (no RISER_LIVE_DB), as do any
 # that need real Google, Supabase or Merit credentials.
 
@@ -33,6 +33,9 @@ jobs:
 
       - name: Formatting
         run: ruff format --check .
+
+      - name: Types
+        run: mypy
 
       - name: Tests
         run: pytest

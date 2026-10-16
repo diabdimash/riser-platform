@@ -10,12 +10,13 @@ disk, with nothing mocked but the model itself.
 
 import json
 
-from fakes import FakeVisionExtractor
 from PIL import Image
 
 from lib.domain import DamageClause, Extraction, Finding
 from lib.extraction import extract_from_image
 from lib.joint import process_joint
+
+from fakes import FakeVisionExtractor
 
 MODEL = "HMF"
 SHORT = "J17"

@@ -23,6 +23,7 @@ import os
 import threading
 from contextlib import contextmanager
 
+from psycopg import Connection
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
@@ -86,7 +87,7 @@ class PostgresRepository:
         self._pool = pool
         # The connection a transaction is running on, if one is. Per instance,
         # and an instance belongs to one request, so this needs no locking.
-        self._tx = None
+        self._tx: Connection | None = None
 
     @classmethod
     def from_env(cls) -> PostgresRepository:

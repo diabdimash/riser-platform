@@ -19,8 +19,8 @@
           <td>{{ when(v.recorded_at) }}</td>
           <td class="row-end">
             {% if v.current %}<span class="tag tag-good">current</span>
-            {% elif can_edit and v.id %}
-            <form method="post" action="{{ joint_url(project.id, joint.short_number) }}/restore/{{ v.id }}"
+            {% elif can_edit %}
+            <form method="post" action="{{ joint_url(project.id, joint.short_number) }}/restore/{{ v.extraction_id }}"
                   data-confirm="Make version {{ v.version }} of this photo current again? The sheets will be rebuilt.">
               <button class="button button-small" type="submit" data-busy="Restoring…">Restore</button>
             </form>

@@ -10,10 +10,11 @@ exercisable in milliseconds.
 
 import json
 
-from fakes import FakeVisionExtractor
 from PIL import Image
 
 from lib.extraction import extract_from_image
+
+from fakes import FakeVisionExtractor
 
 
 def _img():

@@ -13,7 +13,7 @@
   document.documentElement.classList.add("js");
 
   // ---- every form: confirm first if asked, then refuse a second submit -----
-  $all("form").forEach(function (form) {
+  function guard(form) {
     form.addEventListener("submit", function (e) {
       var question = form.getAttribute("data-confirm");
       if (question && !window.confirm(question)) { e.preventDefault(); return; }
@@ -27,7 +27,8 @@
         setTimeout(function () { button.disabled = true; }, 0);
       }
     });
-  });
+  }
+  $all("form").forEach(guard);
 
   // ---- photos fade in rather than pop ----------------------------------------
   $all("img").forEach(function (img) {
@@ -318,13 +319,27 @@
 
   // ---- Drive, checked as soon as the page opens -------------------------------
   // The page was built from the database; this asks Drive what is in the
-  // joint's folder right now, records any difference, and says so plainly.
+  // joint's folder right now. The server records any difference and answers
+  // with the banner to show.
   var driveBox = $("[data-drive-check]");
-  function say(html, kind) {
-    driveBox.className = "drive-check" + (kind ? " is-" + kind : "");
-    driveBox.innerHTML = html;
+  function showDrive(html) {
+    var t = document.createElement("template");
+    t.innerHTML = html.trim();
+    var answer = t.content.firstElementChild;
+    if (!answer) return;
+    driveBox.className = "drive-check is-" + (answer.getAttribute("data-kind") || "quiet");
+    driveBox.replaceChildren.apply(driveBox, Array.prototype.slice.call(answer.childNodes));
+    var reload = $("[data-reload]", driveBox);
+    if (reload) reload.addEventListener("click", function () { window.location.reload(); });
+    var form = $("form", driveBox);
+    if (form) {
+      form.addEventListener("submit", function () {
+        var copy = $("[data-shown-copy]", form);
+        if (copy && shownField) copy.value = shownField.value;
+      });
+      guard(form);
+    }
   }
-  function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
   function whenShown(fn) {
     // A page pre-loaded on hover is not being looked at yet: check Drive
     // when it is actually opened, not for every joint the pointer passes.
@@ -333,44 +348,12 @@
   }
   if (driveBox) whenShown(function () {
     post(driveBox.getAttribute("data-drive-check"))
-      .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
-      .then(function (d) {
-        if (!d.ok) { say('<span class="small">Could not check Drive just now. What you see is from the last check.</span>', "quiet"); return; }
-        if (!d.found_folder) { say("<strong>This joint's folder was not found in Drive.</strong> It may have been renamed or moved.", "warn"); return; }
-        var parts = [];
-        if (d.discovered) parts.push(plural(d.discovered, "new photo"));
-        if (d.replaced) parts.push(plural(d.replaced, "replaced photo"));
-        if (d.removed) parts.push(plural(d.removed, "removed photo"));
-        var html = "", kind = "ok";
-        if (parts.length) {
-          html += "<strong>Drive has changed since this page opened:</strong> " + parts.join(", ") +
-                  '. <button type="button" class="button button-small" data-reload>Show the latest</button> ';
-          kind = "warn";
-        }
-        if (d.unread) {
-          html += "<strong>" + plural(d.unread, "photo") + " not read yet.</strong> ";
-          if (driveBox.getAttribute("data-can-edit")) {
-            html += '<form method="post" class="inline-form" action="' + driveBox.getAttribute("data-read-new") + '"' +
-                    ' data-confirm="Read ' + plural(d.unread, "photo") + ' with the vision model now?">' +
-                    '<input type="hidden" name="shown_type" value="' + (shownField ? shownField.value : "") + '">' +
-                    '<button class="button button-small button-primary" type="submit" data-busy="Reading…">Read now</button></form>';
-          } else {
-            html += '<span class="small">The next automatic pass will read ' + (d.unread === 1 ? "it" : "them") + ".</span>";
-          }
-          kind = "warn";
-        }
-        if (!html) { say('<span class="small">✓ Up to date with Drive</span>', "ok"); return; }
-        say(html, kind);
-        var reload = $("[data-reload]", driveBox);
-        if (reload) reload.addEventListener("click", function () { window.location.reload(); });
-        var form = $("form", driveBox);
-        if (form) form.addEventListener("submit", function (e) {
-          if (!window.confirm(form.getAttribute("data-confirm"))) { e.preventDefault(); return; }
-          var b = $("button", form); b.textContent = b.getAttribute("data-busy");
-          setTimeout(function () { b.disabled = true; }, 0);
-        });
-      })
-      .catch(function () { say('<span class="small">Could not check Drive just now. What you see is from the last check.</span>', "quiet"); });
+      .then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
+      .then(showDrive)
+      .catch(function () {
+        driveBox.className = "drive-check is-quiet";
+        driveBox.innerHTML = '<span class="small">Could not check Drive just now. What you see is from the last check.</span>';
+      });
   });
 
   // ---- sheets fit the page ---------------------------------------------------------

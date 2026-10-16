@@ -8,7 +8,6 @@ templates, the core — is real.
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from fakes import FakeAuthenticator, FakeSessions, InMemoryRepository
 from fastapi.testclient import TestClient
 
 from app.access import InvalidToken
@@ -16,6 +15,8 @@ from app.deps import get_authenticator, get_repository
 from app.main import app
 from app.web import session as sess
 from app.web.pages import get_sessions
+
+from fakes import FakeAuthenticator, FakeSessions, InMemoryRepository
 
 BASE = "http://localhost:8000"  # PUBLIC_BASE_URL's default
 SAME_SITE = {"Origin": BASE}

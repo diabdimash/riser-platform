@@ -53,8 +53,8 @@ def main() -> int:
             r.upload_failures,
             len(r.errors),
         )
-        for e in r.errors:
-            logger.warning("%s: %s", r.name or r.project_id, e)
+        for error in r.errors:
+            logger.warning("%s: %s", r.name or r.project_id, error)
 
     # Non-zero only when nothing could run at all, so the scheduler surfaces a
     # broken deployment without paging on one stubborn photograph.

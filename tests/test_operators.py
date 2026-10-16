@@ -13,7 +13,6 @@ import json
 import zipfile
 
 import pytest
-from fakes import FakeAuthenticator, FakeDrive, InMemoryRepository
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -21,6 +20,8 @@ from app.access import InvalidToken
 from app.adapters.supabase_auth import SupabaseAuthenticator
 from app.deps import get_authenticator, get_drive, get_extractor, get_repository
 from app.main import app
+
+from fakes import FakeAuthenticator, FakeDrive, InMemoryRepository
 
 SHORT = "J17"
 DI, LUKE, STRANGER = "op-di", "op-luke", "op-stranger"
@@ -32,13 +33,13 @@ def _png():
     return buf.getvalue()
 
 
-def _if_match(client, project, who, angle="BOX"):
+def _if_match(client, project, who, photo_type="BOX"):
     """The current version of a photo, as an API client learns it: from the
     history, which lists every version's extraction_id."""
     history = client.get(
         f"/api/projects/{project.id}/joints/{SHORT}/history", headers=_as(who)
     ).json()
-    latest = [v for v in history["findings_versions"] if v["photo_type"] == angle][-1]
+    latest = [v for v in history["findings_versions"] if v["photo_type"] == photo_type][-1]
     return {"If-Match": latest["extraction_id"]}
 
 

@@ -38,7 +38,7 @@ from . import access, merit
 from .access import Operator
 from .deps import current_operator, get_drive, get_extractor, get_merit, get_repository
 from .drive_sync import reconcile_project
-from .inspection import corrections, joint, readings, review, sheets
+from .inspection import corrections, extraction, joint, review, sheets
 from .repository import Repository
 
 # The machine interface lives under /api; the readable addresses belong to
@@ -89,12 +89,12 @@ async def upload_photo(
 
     raw = await file.read()
     try:
-        image = readings.open_upright(raw)
+        image = extraction.open_upright(raw)
     except Exception:
         raise HTTPException(400, "Could not read that file as an image.") from None
 
     try:
-        record = readings.extract_photo(
+        record = extraction.extract_photo(
             repo,
             extractor,
             project_id,

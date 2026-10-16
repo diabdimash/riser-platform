@@ -38,8 +38,8 @@ from lib.merit.payload import RISER_TYPE_FOR_MODEL, build_merit_payload
 from lib.riser_model import get_riser_model
 from lib.writer import read_filled_sheet
 
-from .access import ProjectNotFound, require_role
-from .inspection.joint import INSPECTION_SHEETS, current_sheets
+from .access import ProjectNotFound, checked_access, require_role
+from .inspection.joint import INSPECTION_SHEETS, JointRecord
 from .repository import Repository, UploadInProgress
 
 
@@ -65,10 +65,10 @@ class Merit(Protocol):
         ...
 
 
-# What a Merit inspection is built from, and the sheet layout each is read
-# back with. All three or nothing: an inspection with a side missing is a
-# partial record in a system that shows it to the client as complete.
-REQUIRED_SHEETS = dict(zip(INSPECTION_SHEETS, ("Box", "Pin", "MainTube"), strict=True))
+# The layout each inspection sheet is read back with. All three or nothing
+# (JointRecord.approved): an inspection with a side missing is a partial
+# record in a system that shows it to the client as complete.
+SHEET_LAYOUTS = dict(zip(INSPECTION_SHEETS, ("Box", "Pin", "MainTube"), strict=True))
 
 INSPECTION_KIND = "standard"
 
@@ -100,8 +100,7 @@ class UploadFailed(Exception):
 
 
 def set_merit_site(repo: Repository, project_id: str, site_id: str, operator_id: str) -> None:
-    require_role(repo, project_id, operator_id, "admin")
-    project = repo.get_project(project_id)
+    project, _ = checked_access(repo, project_id, operator_id, "admin")
     site_id = (site_id or "").strip()
     if not site_id:
         raise ValueError("A Merit site id is required.")
@@ -164,18 +163,15 @@ def approve_joint(
     approved, and the operator reviews again.
     """
     require_role(repo, project_id, operator_id, "reviewer")
-    joint = repo.get_or_create_joint(project_id, short_number)
-    current = current_sheets(repo, joint.id)
-
-    missing = [t for t in REQUIRED_SHEETS if t not in current]
-    if missing:
-        raise ApprovalRefused(f"No {', '.join(missing)} sheet to approve yet.")
-
-    changed = [t for t in REQUIRED_SHEETS if (reviewed or {}).get(t) != current[t].content_hash]
+    record = JointRecord(repo, repo.get_or_create_joint(project_id, short_number))
+    joint = record.joint
+    if record.missing_sheets:
+        raise ApprovalRefused(f"No {', '.join(record.missing_sheets)} sheet to approve yet.")
+    changed = record.changed_since(reviewed)
     if changed:
         raise ApprovalRefused(f"{', '.join(changed)} changed since it was reviewed; review again.")
 
-    sheets = [current[t] for t in REQUIRED_SHEETS]
+    sheets = record.inspection_sheets()
     with repo.transaction():
         count = repo.approve_sheets([s.id for s in sheets], operator_id)
         repo.add_audit(
@@ -197,10 +193,8 @@ def ready_for_upload(repo: Repository, joint) -> bool:
     a failure unattended would leave a fresh blank inspection in Merit every
     hour.
     """
-    current = current_sheets(repo, joint.id)
-    if not all(t in current and current[t].approved_at is not None for t in REQUIRED_SHEETS):
-        return False
-    return not repo.merit_uploads_for(joint.id)
+    record = JointRecord(repo, joint)
+    return record.approved and not record.uploads
 
 
 # ---------------------------------------------------------------------------
@@ -277,16 +271,14 @@ def _check_ready(repo, project, joint, force):
     if model.name not in RISER_TYPE_FOR_MODEL:
         raise UploadRefused(f"Merit upload is not supported for {model.name}.")
 
-    current = current_sheets(repo, joint.id)
-    missing = [t for t in REQUIRED_SHEETS if t not in current]
-    if missing:
-        raise UploadRefused(f"No {', '.join(missing)} sheet yet.")
-    unapproved = [t for t in REQUIRED_SHEETS if current[t].approved_at is None]
-    if unapproved:
-        raise UploadRefused(f"{', '.join(unapproved)} not approved.")
+    record = JointRecord(repo, joint)
+    if record.missing_sheets:
+        raise UploadRefused(f"No {', '.join(record.missing_sheets)} sheet yet.")
+    if record.unapproved_sheets:
+        raise UploadRefused(f"{', '.join(record.unapproved_sheets)} not approved.")
     if not force:
-        _refuse_if_attempted(repo.merit_uploads_for(joint.id))
-    return model, [current[t] for t in REQUIRED_SHEETS]
+        _refuse_if_attempted(record.uploads)
+    return model, record.inspection_sheets()
 
 
 def _read_approved(drive, model, sheets):
@@ -302,7 +294,7 @@ def _read_approved(drive, model, sheets):
                 f"generated. Correct the findings instead, so the record and "
                 f"the upload agree."
             )
-        fills[sheet.type] = _read_fill(content, model.config(REQUIRED_SHEETS[sheet.type]))
+        fills[sheet.type] = _read_fill(content, model.config(SHEET_LAYOUTS[sheet.type]))
     return fills
 
 

@@ -7,9 +7,10 @@ re-reading everything forever or silently keeping stale findings.
 """
 
 import pytest
-from fakes import FakeDrive, InMemoryRepository
 
 from app.drive_sync import reconcile_project
+
+from fakes import FakeDrive, InMemoryRepository
 
 
 @pytest.fixture

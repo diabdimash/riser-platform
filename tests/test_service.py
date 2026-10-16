@@ -9,14 +9,15 @@ seams existing.
 import json
 
 import pytest
-from fakes import FakeVisionExtractor, InMemoryRepository
 from PIL import Image
 
 from app.access import ProjectNotFound
-from app.inspection.readings import extract_photo
+from app.inspection.extraction import extract_photo
 from app.inspection.serialization import extraction_from_dict, extraction_to_dict
 from app.inspection.sheets import generate_sheets
 from lib.domain import DamageClause, Extraction, Finding
+
+from fakes import FakeVisionExtractor, InMemoryRepository
 
 SHORT = "J17"
 
@@ -292,9 +293,9 @@ def test_generated_sheets_are_filed_into_the_project_folder(repo):
     Regenerating produces different bytes (ADR-0011), so a hash is only
     evidence while the file it describes still exists.
     """
-    from fakes import FakeDrive
-
     from app.inspection.sheets import SHEETS_SUBFOLDER
+
+    from fakes import FakeDrive
 
     drive = FakeDrive()
     root = drive.add_folder("Rig A")

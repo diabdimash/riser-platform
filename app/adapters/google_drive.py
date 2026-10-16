@@ -127,7 +127,7 @@ class GoogleDrive:
 
     @property
     def _shared(self) -> dict:
-        params = {"supportsAllDrives": True, "includeItemsFromAllDrives": True}
+        params: dict = {"supportsAllDrives": True, "includeItemsFromAllDrives": True}
         if self._drive_id:
             params.update(driveId=self._drive_id, corpora="drive")
         return params
@@ -135,7 +135,7 @@ class GoogleDrive:
     # -- Drive --------------------------------------------------------------
 
     def get_start_token(self) -> str:
-        params = {"supportsAllDrives": True}
+        params: dict = {"supportsAllDrives": True}
         if self._drive_id:
             params["driveId"] = self._drive_id
         return self._svc.changes().getStartPageToken(**params).execute()["startPageToken"]
@@ -147,7 +147,8 @@ class GoogleDrive:
         project folder with thousands of joints does — and a missed page is a
         silently half-synced project.
         """
-        out, token = [], None
+        out: list = []
+        token = None
         while True:
             resp = (
                 self._svc.files()
