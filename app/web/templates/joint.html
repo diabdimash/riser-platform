@@ -12,7 +12,7 @@
     <ul class="rail-list">
       {% for r in rail %}
       <li data-rail-item="{{ r.short_number | lower }}">
-        <a href="{{ joint_url(project.id, r.short_number) }}"
+        <a href="{{ joint_url(project.id, r.short_number) }}" data-prerender
            class="rail-link{% if r.short_number == joint.short_number %} is-current{% endif %}"
            {% if r.short_number == joint.short_number %}aria-current="page"{% endif %}>
           <span class="dot dot-{{ r.status }}" title="{{ STATUS_LABELS[r.status] }}"></span>
@@ -28,20 +28,20 @@
     {# ======================= joint bar ======================= #}
     <header class="joint-bar">
       <div class="joint-nav">
-        {% if prev_joint %}<a class="nav-arrow" href="{{ joint_url(project.id, prev_joint) }}" title="Previous joint: {{ prev_joint }}" aria-label="Previous joint">‹</a>{% else %}<span class="nav-arrow is-off">‹</span>{% endif %}
+        {% if prev_joint %}<a class="nav-arrow" href="{{ joint_url(project.id, prev_joint) }}" data-prerender title="Previous joint: {{ prev_joint }}" aria-label="Previous joint">‹</a>{% else %}<span class="nav-arrow is-off">‹</span>{% endif %}
         <div>
           <h1>{{ joint.short_number }} <span class="pill pill-{{ row.status }}">{{ STATUS_LABELS[row.status] }}</span></h1>
           <p class="muted small">Joint {{ position }} of {{ joint_count }} · Serial <span class="mono">{{ joint.serial_number or "not set" }}</span> · {{ row.photos_read }}/{{ row.photos }} photos read</p>
         </div>
-        {% if next_joint %}<a class="nav-arrow" href="{{ joint_url(project.id, next_joint) }}" title="Next joint: {{ next_joint }}" aria-label="Next joint">›</a>{% else %}<span class="nav-arrow is-off">›</span>{% endif %}
+        {% if next_joint %}<a class="nav-arrow" href="{{ joint_url(project.id, next_joint) }}" data-prerender title="Next joint: {{ next_joint }}" aria-label="Next joint">›</a>{% else %}<span class="nav-arrow is-off">›</span>{% endif %}
       </div>
       <div class="joint-actions">
-        {% if claim %}<span class="muted small">Being worked on by <strong>{{ claimed_by }}</strong></span>{% endif %}
+        {% if claim %}<span class="muted small">{{ "You are" if claim.operator_id == operator.id else claimed_by ~ " is" }} working on this joint</span>{% endif %}
         {% if can_edit %}
           {% if claim and claim.operator_id == operator.id %}
-          <form method="post" action="{{ base }}/release"><button class="button" type="submit" data-busy="Releasing…">Release</button></form>
+          <form method="post" action="{{ base }}/release"><button class="button" type="submit" data-busy="Releasing…" title="Let others see you have stopped working on it">Release</button></form>
           {% elif not claim %}
-          <form method="post" action="{{ base }}/claim"><button class="button" type="submit" data-busy="Claiming…" title="Let others see you are working on this joint">Claim</button></form>
+          <form method="post" action="{{ base }}/claim"><button class="button" type="submit" data-busy="Claiming…" title="Show others you are working on this joint, so nobody duplicates your work. Nothing is locked; it lapses after 8 hours.">Claim</button></form>
           {% endif %}
         {% endif %}
       </div>
@@ -54,21 +54,29 @@
     {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 
     <nav class="tabs">
-      <a class="tab{% if tab == 'review' %} is-active{% endif %}" href="{{ joint_url(project.id, joint.short_number, angle=selected) }}">Review</a>
+      <a class="tab{% if tab == 'review' %} is-active{% endif %}" href="{{ joint_url(project.id, joint.short_number, type=selected) }}">Review</a>
       <a class="tab{% if tab == 'history' %} is-active{% endif %}" href="{{ joint_url(project.id, joint.short_number, tab='history') }}">History</a>
     </nav>
 
     {% if tab == "review" %}
-    {# ======================= angle switcher ======================= #}
-    <div class="angles" role="tablist" aria-label="Photo angles">
+    {# One form for the whole joint: every field below names it. Saving sends
+       every photo; the server saves the ones that changed, together. #}
+    {% if can_edit %}
+    <form id="joint-form" method="post" action="{{ base }}/save" data-joint-form>
+      <input type="hidden" name="shown_type" value="{{ selected }}" data-shown-type>
+    </form>
+    {% endif %}
+
+    {# ======================= photo types ======================= #}
+    <div class="types" role="tablist" aria-label="Photo types">
       {% for a in angles %}
-      <button type="button" role="tab" class="angle-card{% if a.type == selected %} is-active{% endif %}"
-              data-angle-tab="{{ a.type }}" aria-selected="{{ 'true' if a.type == selected else 'false' }}">
+      <button type="button" role="tab" class="type-card{% if a.type == selected %} is-active{% endif %}"
+              data-type-tab="{{ a.type }}" aria-selected="{{ 'true' if a.type == selected else 'false' }}">
         {% if a.photo and a.photo.drive_file_id %}
-        <img src="/projects/{{ project.id }}/photos/{{ a.photo.id }}?size=thumb&v={{ a.photo_version or '' }}" alt="" loading="lazy">
-        {% else %}<span class="angle-empty">No photo</span>{% endif %}
-        <span class="angle-name">{{ a.type }}</span>
-        <span class="angle-state">
+        <img src="/projects/{{ project.id }}/photos/{{ a.photo.id }}?size=thumb&v={{ a.photo_version or '' }}" alt="">
+        {% else %}<span class="type-empty">No photo</span>{% endif %}
+        <span class="type-name">{{ a.type }} <span class="unsaved-dot" data-unsaved="{{ a.type }}" hidden title="Unsaved changes">●</span></span>
+        <span class="type-state">
           {% if not a.extraction %}<span class="state-off">not read</span>
           {% else %}
             {% if a.extraction.source == "operator" %}<span class="state-edit">corrected</span>{% endif %}
@@ -79,17 +87,18 @@
       {% endfor %}
     </div>
 
-    {# ======================= one workspace per angle ======================= #}
+    {# ======================= one workspace per type ======================= #}
     {% for a in angles %}
     {% set reading = a.extraction.findings if a.extraction else {} %}
-    <div class="workspace" data-angle-panel="{{ a.type }}"{% if a.type != selected %} hidden{% endif %}>
+    {% set p = a.type ~ "::" %}
+    <div class="workspace" data-type-panel="{{ a.type }}"{% if a.type != selected %} hidden{% endif %}>
 
       {# ---- photo ---- #}
       <div class="photo-col">
         {% if a.photo and a.photo.drive_file_id %}
         <div class="viewer" data-viewer>
           <img src="/projects/{{ project.id }}/photos/{{ a.photo.id }}?size=full&v={{ a.photo_version or '' }}"
-               alt="{{ a.type }} photo of {{ joint.short_number }}" draggable="false" loading="lazy">
+               alt="{{ a.type }} photo of {{ joint.short_number }}" draggable="false"{% if a.type != selected %} loading="lazy"{% endif %}>
           <div class="viewer-tools" role="toolbar" aria-label="Photo tools">
             <button type="button" data-zoom="left" title="Rotate left">⟲</button>
             <button type="button" data-zoom="right" title="Rotate right">⟳</button>
@@ -99,8 +108,8 @@
             <button type="button" data-zoom="reset" title="Fit to frame">Fit</button>
             <button type="button" data-zoom="full" title="Full screen">⛶</button>
           </div>
-          <button type="button" class="step step-prev" data-step="-1" title="Previous angle" aria-label="Previous angle">‹</button>
-          <button type="button" class="step step-next" data-step="1" title="Next angle" aria-label="Next angle">›</button>
+          <button type="button" class="step step-prev" data-step="-1" title="Previous photo" aria-label="Previous photo">‹</button>
+          <button type="button" class="step step-next" data-step="1" title="Next photo" aria-label="Next photo">›</button>
           <span class="counter">{{ loop.index }} / 4 · {{ a.type }}</span>
         </div>
         <div class="photo-foot">
@@ -109,93 +118,93 @@
           <form method="post" action="{{ base }}/photos/{{ a.photo.id }}/reread" data-reread
                 data-confirm="Read this photo again with the vision model?&#10;&#10;The new reading replaces the current one, including any corrections. Everything before stays in History and can be restored.">
             <input type="hidden" name="rotation" value="0" data-rotation>
-            <input type="hidden" name="angle" value="{{ a.type }}">
+            <input type="hidden" name="shown_type" value="{{ a.type }}">
             <button class="button button-small" type="submit" data-busy="Reading… (about 10 seconds)">Read again</button>
           </form>
           {% endif %}
         </div>
-        <p class="muted tiny">Scroll to zoom, drag to move. Rotate first if the photo is sideways — "Read again" reads it the way you see it.</p>
+        <p class="muted tiny">Scroll to zoom, drag to move. If the photo is sideways, rotate it first: "Read again" reads it the way you see it.</p>
         {% else %}
         <div class="viewer viewer-empty"><p>No {{ a.type }} photo in this joint's Drive folder.</p></div>
         {% endif %}
       </div>
 
-      {# ---- details + findings: one form, one save, one version ---- #}
-      <div class="record-col">
+      {# ---- details + findings ---- #}
+      <div class="record-col" data-record="{{ a.type }}"
+           data-preview-url="{{ base }}/findings/{{ a.type | urlencode }}/preview">
         {% if not a.extraction %}
         <div class="empty">
-          <p>{% if a.photo %}This photo has not been read yet.{% else %}No photo shows this angle.{% endif %}</p>
-          <p class="muted">{% if a.photo %}The next automatic pass reads it, or use Read again.{% else %}If one of the Other photos below is this angle, set it there.{% endif %}</p>
+          <p>{% if a.photo %}This photo has not been read yet.{% else %}No photo is marked {{ a.type }}.{% endif %}</p>
+          <p class="muted">{% if a.photo %}The next automatic pass reads it, or use Read again.{% else %}If one of the Other photos below is {{ a.type }}, set its type there.{% endif %}</p>
         </div>
         {% else %}
-        <form method="post" class="record-form" action="{{ base }}/findings/{{ a.type | urlencode }}"
-              data-preview-url="{{ base }}/findings/{{ a.type | urlencode }}/preview">
-          <input type="hidden" name="expected" value="{{ a.extraction.id }}">
+        {% if can_edit %}<input type="hidden" name="{{ p }}expected" value="{{ a.extraction.id }}" form="joint-form">{% endif %}
 
-          <fieldset class="details"{% if not can_edit %} disabled{% endif %}>
-            <legend>Photo details
-              <span class="muted small">Version {{ a.extraction.version }} · {% if a.extraction.source == "operator" %}corrected{% else %}as read by the vision model{% endif %}</span>
-            </legend>
-            <label>Angle
-              <select name="new_type">
-                {% for t in ANGLES %}<option value="{{ t }}"{% if t == a.type %} selected{% endif %}>{{ t }}</option>{% endfor %}
-              </select>
-            </label>
-            <label>Joint # on photo
-              <input type="text" name="joint_number" value="{{ reading.joint_number or '' }}" maxlength="40" autocomplete="off" spellcheck="false">
-              {% if reading.joint_number and not same_joint(reading.joint_number, joint.short_number) %}<span class="hint-warn">Differs from the folder, {{ joint.short_number }}</span>{% endif %}
-            </label>
-            <label>RFID tag
-              <select name="rfid_present">
-                <option value="yes"{% if reading.rfid_present == true %} selected{% endif %}>Present</option>
-                <option value="no"{% if reading.rfid_present == false %} selected{% endif %}>Missing</option>
-                <option value="unknown"{% if reading.rfid_present is none %} selected{% endif %}>Not visible</option>
-              </select>
-            </label>
-            <label>Inspector
-              <select name="signature">
-                <option value=""{% if not reading.signature %} selected{% endif %}>No signature</option>
-                {% set known = inspectors | map(attribute='initials') | list %}
-                {% for i in inspectors %}<option value="{{ i.initials }}"{% if reading.signature == i.initials %} selected{% endif %}>{{ i.initials }} — {{ i.name }}</option>{% endfor %}
-                {% if reading.signature and reading.signature not in known %}<option value="{{ reading.signature }}" selected>{{ reading.signature }} — not in the inspector list</option>{% endif %}
-              </select>
-            </label>
-          </fieldset>
+        <fieldset class="details"{% if not can_edit %} disabled{% endif %}>
+          <legend>Photo details
+            <span class="muted small">Version {{ a.extraction.version }} · {% if a.extraction.source == "operator" %}corrected{% else %}as read by the vision model{% endif %}</span>
+          </legend>
+          <label>Type
+            <select name="{{ p }}new_type" form="joint-form">
+              {% for t in ANGLES %}<option value="{{ t }}"{% if t == a.type %} selected{% endif %}>{{ t }}</option>{% endfor %}
+            </select>
+          </label>
+          <label>Joint # on photo
+            <input type="text" name="{{ p }}joint_number" form="joint-form" value="{{ reading.joint_number or '' }}" maxlength="40" autocomplete="off" spellcheck="false">
+            {% if reading.joint_number and not same_joint(reading.joint_number, joint.short_number) %}<span class="hint-warn">Differs from the folder, {{ joint.short_number }}</span>{% endif %}
+          </label>
+          <label>RFID tag
+            <select name="{{ p }}rfid_present" form="joint-form">
+              <option value="yes"{% if reading.rfid_present == true %} selected{% endif %}>Present</option>
+              <option value="no"{% if reading.rfid_present == false %} selected{% endif %}>Missing</option>
+              <option value="unknown"{% if reading.rfid_present is none %} selected{% endif %}>Not visible</option>
+            </select>
+          </label>
+          <label>Inspector
+            <select name="{{ p }}signature" form="joint-form">
+              <option value=""{% if not reading.signature %} selected{% endif %}>No signature</option>
+              {% set known = inspectors | map(attribute='initials') | list %}
+              {% for i in inspectors %}<option value="{{ i.initials }}"{% if reading.signature == i.initials %} selected{% endif %}>{{ i.initials }} — {{ i.name }}</option>{% endfor %}
+              {% if reading.signature and reading.signature not in known %}<option value="{{ reading.signature }}" selected>{{ reading.signature }} — not in the inspector list</option>{% endif %}
+            </select>
+          </label>
+        </fieldset>
 
-          {% if a.warnings %}
-          <div class="warnings" role="note">
-            <strong>{{ a.warnings | length }} warning{{ "s" if a.warnings | length != 1 }} to check against the photo</strong>
-            <ul>{% for w in a.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
-          </div>
-          {% endif %}
+        {% if a.warnings %}
+        <div class="warnings" role="note">
+          <strong>{{ a.warnings | length }} warning{{ "s" if a.warnings | length != 1 }} to check against the photo</strong>
+          <ul>{% for w in a.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+        </div>
+        {% endif %}
 
-          <table class="findings">
-            <thead><tr><th>Component</th><th class="num">Cond.</th><th>Marking</th><th>On the sheet</th>{% if can_edit %}<th><span class="sr-only">Remove</span></th>{% endif %}</tr></thead>
-            <tbody data-rows>
-              {% for f in a.rows %}{% include "_finding_row.html" %}{% endfor %}
-            </tbody>
-          </table>
-
-          {% if can_edit %}
-          <template data-row-template>{% with f=None %}{% include "_finding_row.html" %}{% endwith %}</template>
-          <div class="save-bar">
-            <button type="button" class="button" data-add-row>+ Add finding</button>
-            <span class="dirty-note" data-dirty hidden>Unsaved changes</span>
-            <button type="reset" class="button" data-discard hidden>Discard</button>
-            <button type="submit" class="button button-primary" data-busy="Saving and rebuilding sheets…">Save {{ a.type }}</button>
-          </div>
-          {% endif %}
-        </form>
+        <table class="findings">
+          <thead><tr><th>Component</th><th class="num">Cond.</th><th>Marking</th><th>On the sheet</th>{% if can_edit %}<th><span class="sr-only">Remove</span></th>{% endif %}</tr></thead>
+          <tbody data-rows>
+            {% for f in a.rows %}{% include "_finding_row.html" %}{% endfor %}
+          </tbody>
+        </table>
+        {% if can_edit %}
+        <template data-row-template>{% with f=None %}{% include "_finding_row.html" %}{% endwith %}</template>
+        <button type="button" class="button button-small add-row" data-add-row>+ Add finding</button>
+        {% endif %}
         {% endif %}
       </div>
     </div>
     {% endfor %}
 
+    {% if can_edit %}
+    <div class="save-bar" data-save-bar>
+      <span class="save-state" data-save-state>All changes saved</span>
+      <button type="button" class="button" data-discard hidden>Discard changes</button>
+      <button type="submit" form="joint-form" class="button button-primary" data-busy="Saving and rebuilding sheets…" data-save>Save changes</button>
+    </div>
+    {% endif %}
+
     {# ======================= other photos ======================= #}
     {% if unplaced %}
     <section class="other-photos">
       <h2>Other photos</h2>
-      <p class="muted small">In this joint's folder but not shown above: not read yet, angle unknown, or a second photo of an angle.</p>
+      <p class="muted small">In this joint's folder but not shown above: not read yet, type unknown, or a second photo of a type.</p>
       <div class="other-list">
         {% for u in unplaced %}{% if u.photo.drive_file_id %}
         <figure class="other">
@@ -203,18 +212,17 @@
           <figcaption class="mono small">{{ u.photo.filename }}</figcaption>
           {% if can_edit %}
             {% if u.read %}
-            <form method="post" action="{{ base }}/photos/{{ u.photo.id }}/angle" class="inline-form">
-              <select name="angle" aria-label="Angle of {{ u.photo.filename }}">{% for t in ANGLES %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select>
-              <button class="button button-small" type="submit" data-busy="Saving…">Set angle</button>
+            <form method="post" action="{{ base }}/photos/{{ u.photo.id }}/type" class="inline-form">
+              <select name="photo_type" aria-label="Type of {{ u.photo.filename }}">{% for t in ANGLES %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select>
+              <button class="button button-small" type="submit" data-busy="Saving…">Set type</button>
             </form>
             {% else %}
-            <form method="post" action="{{ base }}/photos/{{ u.photo.id }}/reread"
-                  data-confirm="Read this photo with the vision model now?">
+            <form method="post" action="{{ base }}/photos/{{ u.photo.id }}/reread" data-confirm="Read this photo with the vision model now?">
               <input type="hidden" name="rotation" value="0">
               <button class="button button-small" type="submit" data-busy="Reading…">Read this photo</button>
             </form>
             {% endif %}
-          {% else %}<span class="muted small">{{ "Angle unknown" if u.read else "Not read yet" }}</span>{% endif %}
+          {% else %}<span class="muted small">{{ "Type unknown" if u.read else "Not read yet" }}</span>{% endif %}
         </figure>
         {% endif %}{% endfor %}
       </div>
@@ -227,15 +235,14 @@
         <h2>Sheets</h2>
         {% if can_edit and row.photo_types | length == 4 %}
         <form method="post" action="{{ base }}/rebuild">
-          <input type="hidden" name="angle" value="{{ selected }}">
-          <button class="button button-small" type="submit" data-busy="Rebuilding…"
-                  title="Build the sheets again from the current findings">Rebuild sheets</button>
+          <input type="hidden" name="shown_type" value="{{ selected }}">
+          <button class="button button-small" type="submit" data-busy="Rebuilding…" title="Build the sheets again from the current findings">Rebuild sheets</button>
         </form>
         {% endif %}
       </div>
       {% if sheets_stale %}<p class="alert">These sheets were built from earlier findings. Rebuild them so they match what is shown above.</p>{% endif %}
       {% if not sheets %}
-      <div class="empty"><p>Sheets are built once all four angles are read.</p></div>
+      <div class="empty"><p>Sheets are built once all four photo types are read.</p></div>
       {% else %}
       <nav class="tabs" role="tablist">
         {% for t in SHEETS %}{% if t in sheets %}
@@ -243,11 +250,13 @@
           {% if sheets[t].approved_at %}<span class="tag tag-good">approved</span>{% endif %}</button>
         {% endif %}{% endfor %}
       </nav>
-      {% for t in SHEETS %}{% if t in sheets %}
-      <div class="sheet-panel" data-sheet-panel="{{ t }}" data-load-url="{{ base }}/sheets/{{ t }}"{% if not loop.first %} hidden{% endif %}>
-        <p class="muted">Loading the {{ t | replace("_", " ") }} sheet from Drive…</p>
+      <div class="sheet-stage">
+        {% for t in SHEETS %}{% if t in sheets %}
+        <div class="sheet-panel" data-sheet-panel="{{ t }}" data-load-url="{{ base }}/sheets/{{ t }}"{% if not loop.first %} hidden{% endif %}>
+          <div class="sheet-loading"><span class="spinner" aria-hidden="true"></span> Loading the {{ t | replace("_", " ") }} sheet from Drive…</div>
+        </div>
+        {% endif %}{% endfor %}
       </div>
-      {% endif %}{% endfor %}
       {% endif %}
     </section>
 

@@ -7,6 +7,12 @@
   <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
   <script src="/static/app.js?v={{ asset_version }}" defer></script>
   {% block scripts %}{% endblock %}
+  {# Joint links start loading when the pointer rests on them, so the page is
+     usually ready by the click. Pages are read-only on GET, so loading one
+     early changes nothing. Browsers without this simply load on click. #}
+  <script type="speculationrules">
+  {"prerender": [{"where": {"selector_matches": "a[data-prerender]"}, "eagerness": "moderate"}]}
+  </script>
 </head>
 <body>
   <header class="topbar">

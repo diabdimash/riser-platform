@@ -62,6 +62,8 @@ class Photo:
     filename: Optional[str] = None
     drive_file_id: Optional[str] = None
     type: Optional[str] = None
+    # Drive's content marker when last seen; what cached images are keyed on.
+    drive_version: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -190,6 +192,14 @@ class Repository(Protocol):
         A joint may also be created ahead of time by loading a project's joint
         dictionary — in which case this finds the existing row and leaves its
         serial number alone.
+        """
+        ...
+
+    def project_access(self, project_id: str, operator_id: str):
+        """``(project, role)`` in one read; ``None`` if no such project.
+
+        ``role`` is None when the operator is not a member. Every guarded
+        request asks this first, so it is one round trip, not two.
         """
         ...
 
@@ -598,6 +608,12 @@ class InMemoryRepository:
     def member_role(self, project_id, operator_id):
         return self.members.get((project_id, operator_id))
 
+    def project_access(self, project_id, operator_id):
+        project = self.projects.get(project_id)
+        if project is None:
+            return None
+        return project, self.members.get((project_id, operator_id))
+
     def add_member(self, project_id, operator_id, role):
         if role not in self._ROLES:
             raise ValueError(f"invalid input value for enum project_role: {role!r}")
@@ -682,7 +698,8 @@ class InMemoryRepository:
         return self.joints.get(joint_id)
 
     def photos_for(self, joint_id):
-        return [p for p in self.photos.values()
+        return [replace(p, drive_version=self.photo_versions.get(p.id))
+                for p in self.photos.values()
                 if p.joint_id == joint_id and p.id not in self.removed_photos]
 
     # -- claims -------------------------------------------------------------

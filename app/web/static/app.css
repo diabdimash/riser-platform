@@ -187,9 +187,14 @@ table.joints { width: 100%; border-collapse: collapse; }
 }
 .angle.is-read { background: var(--info-soft); color: var(--info); }
 .warn { color: var(--warn); font-weight: 650; }
-.cond { display: inline-block; min-width: 22px; text-align: center; border-radius: 4px; font-weight: 650; }
-.cond-4 { background: var(--warn-soft); color: var(--warn); }
-.cond-5 { background: var(--bad-soft); color: var(--bad); }
+.cond {
+  display: inline-block; min-width: 24px; padding: 1px 6px; text-align: center;
+  border-radius: 5px; font-weight: 700; font-variant-numeric: tabular-nums;
+  background: var(--grey-soft); color: var(--text);
+}
+/* 4 and 5 are what a reviewer must not miss: solid, unmistakable. */
+.cond-4 { background: #d92d20; color: #fff; }
+.cond-5 { background: #101828; color: #fff; }
 
 .empty {
   text-align: center; padding: 48px 24px; color: var(--muted);
@@ -262,21 +267,21 @@ fieldset:disabled select, fieldset:disabled input { background: var(--grey-soft)
 .tab:hover { color: var(--text); text-decoration: none; }
 .tab.is-active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
 
-/* angle switcher: the four photos of a joint */
-.angles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
-.angle-card {
+/* type switcher: the four photos of a joint */
+.types { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.type-card {
   display: grid; grid-template-columns: 76px 1fr; grid-template-rows: auto auto; column-gap: 10px;
   align-items: center; padding: 6px; text-align: left; font: inherit; cursor: pointer;
   background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
 }
-.angle-card:hover { border-color: var(--line-strong); }
-.angle-card.is-active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: #fbfdff; }
-.angle-card img, .angle-empty {
+.type-card:hover { border-color: var(--line-strong); }
+.type-card.is-active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: #fbfdff; }
+.type-card img, .type-empty {
   grid-row: 1 / 3; width: 76px; height: 56px; object-fit: cover; border-radius: 6px; background: var(--grey-soft);
 }
-.angle-empty { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 11px; }
-.angle-name { font-weight: 650; align-self: end; }
-.angle-state { font-size: 12px; align-self: start; display: flex; gap: 6px; flex-wrap: wrap; }
+.type-empty { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 11px; }
+.type-name { font-weight: 650; align-self: end; }
+.type-state { font-size: 12px; align-self: start; display: flex; gap: 6px; flex-wrap: wrap; }
 .state-off { color: var(--muted); }
 .state-ok { color: var(--good); }
 .state-warn { color: var(--warn); font-weight: 600; }
@@ -354,16 +359,19 @@ table.findings { width: 100%; border-collapse: collapse; background: var(--surfa
   color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer;
 }
 .icon-button:hover { background: var(--bad-soft); color: var(--bad); }
-.cond-1, .cond-2, .cond-3 { background: var(--grey-soft); color: var(--text); }
 
+.add-row { margin-top: 8px; }
 .save-bar {
-  position: sticky; bottom: 0; z-index: 2;
-  display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 10px 0;
-  background: linear-gradient(to top, var(--bg) 75%, rgba(246, 247, 249, 0));
+  position: sticky; bottom: 12px; z-index: 3; margin: 6px 0 22px;
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 16px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 6px 24px rgba(16, 24, 40, .08);
+  transition: border-color .2s ease, box-shadow .2s ease;
 }
-.save-bar .button-primary { margin-left: auto; }
-.save-bar [data-discard] + .button-primary { margin-left: 0; }
-.dirty-note { color: var(--warn); font-size: 12px; font-weight: 650; margin-left: auto; }
+.save-bar.is-dirty { border-color: #f5b68a; box-shadow: 0 6px 24px rgba(181, 71, 8, .14); }
+.save-state { color: var(--muted); font-size: 13px; margin-right: auto; }
+.save-state.is-dirty { color: var(--warn); font-weight: 650; }
+.unsaved-dot { color: var(--warn); font-size: 10px; vertical-align: 2px; }
 
 /* other photos */
 .other-photos { margin: 4px 0 26px; }
@@ -381,7 +389,13 @@ table.findings { width: 100%; border-collapse: collapse; background: var(--surfa
 /* sheets */
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .section-head form { margin: 0; }
-.sheet-panel[hidden] { display: none; }
+.sheet-stage { min-height: 700px; }
+.sheet-loading {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  height: 680px; color: var(--muted); border: 1px dashed var(--line-strong);
+  border-radius: 10px; background: var(--surface);
+}
+.sheet-panel.is-ready { animation: fade-in .18s ease-out; }
 .sheet-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
 .sheet-meta .alert { width: 100%; margin: 0; }
 .sheet-error { padding: 24px; color: var(--bad); }
@@ -412,7 +426,7 @@ table.plain { width: 100%; border-collapse: collapse; background: var(--surface)
   .photo-col { position: static; }
   .viewer { height: 460px; }
   .details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .angles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .types { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* dashboard extras */
@@ -430,3 +444,27 @@ table.plain { width: 100%; border-collapse: collapse; background: var(--surface)
   border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ======================= smoothness ======================= */
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* Photos fade in when they arrive instead of popping. Only when the script
+   runs (html.js), so a page without it still shows every image. */
+.js img { transition: opacity .2s ease-out; }
+.js img:not(.is-loaded) { opacity: 0; }
+
+.workspace:not([hidden]) { animation: fade-in .15s ease-out; }
+.viewer img { transition: transform .12s ease-out, opacity .2s ease-out; }
+.viewer.is-dragging img { transition: opacity .2s ease-out; }
+
+/* Moving between joints: the browser cross-fades the old page into the new
+   one instead of flashing white (Chrome and Edge; elsewhere it is simply a
+   normal page load). The bar, the joint list and the top bar stay put. */
+@view-transition { navigation: auto; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .16s; }
+.topbar { view-transition-name: topbar; }
+.rail { view-transition-name: rail; }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  .workspace:not([hidden]), .sheet-panel.is-ready { animation: none; }
+}

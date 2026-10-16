@@ -65,8 +65,14 @@ def _shared_pool() -> ConnectionPool:
                 # whichever connection is free, and a statement prepared on
                 # one is unknown on the next. Session mode would cope, but
                 # the URL in use should not decide whether queries work.
+                # autocommit: a lone read is one round trip. Without it every
+                # statement was wrapped in an implicit BEGIN ... COMMIT, three
+                # round trips where one would do — measured at three times
+                # the latency on every page. Writes that must land together
+                # still do: transaction() opens a real one.
                 _POOL = ConnectionPool(dsn, min_size=1, max_size=10, open=True,
-                                       kwargs={"prepare_threshold": None})
+                                       kwargs={"prepare_threshold": None,
+                                               "autocommit": True})
                 # Closed at exit, or a short-lived process (the worker, an
                 # admin command) ends with the pool's threads still running
                 # and psycopg warning that it could not stop them.
@@ -96,7 +102,10 @@ class PostgresRepository:
         if self._tx is not None:
             yield                       # nested — join the one in progress
             return
-        with self._pool.connection() as con:
+        # The connections are autocommit, so the transaction is explicit:
+        # BEGIN here, COMMIT when the block leaves cleanly, ROLLBACK if it
+        # raises.
+        with self._pool.connection() as con, con.transaction():
             self._tx = con
             try:
                 yield
@@ -144,6 +153,25 @@ class PostgresRepository:
                 (project_id, short_number),
             ).fetchone()
         return Joint(str(row[0]), str(row[1]), row[2], row[3])
+
+    def project_access(self, project_id, operator_id):
+        with self._conn() as con:
+            row = con.execute(
+                """
+                select p.id, p.name, p.riser_model, p.autonomy::text,
+                       p.drive_folder_id, p.output_drive_folder_id,
+                       p.merit_site_id, m.role::text
+                from project p
+                left join project_member m
+                       on m.project_id = p.id and m.operator_id = %s
+                where p.id = %s and p.archived_at is null
+                """,
+                (operator_id, project_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return (Project(str(row[0]), row[1], row[2], row[3], row[4], row[5], row[6]),
+                row[7])
 
     def member_role(self, project_id: str, operator_id: str) -> Optional[str]:
         with self._conn() as con:
@@ -363,12 +391,13 @@ class PostgresRepository:
     def photos_for(self, joint_id) -> list:
         with self._conn() as con:
             rows = con.execute(
-                "select id, joint_id, filename, drive_file_id, type::text "
+                "select id, joint_id, filename, drive_file_id, type::text, "
+                "       drive_version "
                 "from photo where joint_id = %s and removed_at is null "
                 "order by first_seen_at",
                 (joint_id,),
             ).fetchall()
-        return [Photo(str(r[0]), str(r[1]), r[2], r[3], r[4]) for r in rows]
+        return [Photo(str(r[0]), str(r[1]), r[2], r[3], r[4], r[5]) for r in rows]
 
     def list_joints(self, project_id: str) -> list:
         with self._conn() as con:

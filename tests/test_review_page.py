@@ -86,20 +86,20 @@ def test_the_page_shows_every_angle_and_its_findings(client, project):
 
     assert r.status_code == 200
     for angle in ("BOX", "PIN", "RH BOX", "RH PIN"):
-        assert f'data-angle-panel="{angle}"' in r.text
+        assert f'data-type-panel="{angle}"' in r.text
     assert "Kill Line" in r.text and "K-3#" in r.text
     assert "Sheets ready" in r.text
 
 
 def test_a_viewer_reads_but_cannot_edit(client, project):
     text = _as(client, "viewer").get(_url(project)).text
-    assert 'name="lines"' not in text and "Save BOX" not in text
+    assert '::lines"' not in text and "Save changes" not in text
     assert ">Claim<" not in text
 
 
 def test_an_editor_gets_the_corrections_form(client, project):
     text = _as(client, "editor").get(_url(project)).text
-    assert 'name="lines"' in text and "Save BOX" in text
+    assert 'name="BOX::lines"' in text and "Save changes" in text
 
 
 def test_a_joint_that_does_not_exist_is_not_found_and_not_created(client, repo, project):
@@ -204,6 +204,18 @@ def _lines(repo, project, angle="BOX"):
     return [f["raw_text"] for f in _current(repo, project, angle).findings["findings"]]
 
 
+def _form(ptype, expected, lines, **details):
+    """One photo's fields as the joint form names them: "BOX::lines"..."""
+    data = {f"{ptype}::expected": expected, f"{ptype}::lines": lines, "shown_type": ptype}
+    data.update({f"{ptype}::{k}": v for k, v in details.items()})
+    return data
+
+
+def _save(client, project, ptype, expected, lines, headers=SAME_SITE, **details):
+    return client.post(_url(project, "/save"), headers=headers,
+                       data=_form(ptype, expected, lines, **details))
+
+
 def test_a_correction_is_saved_as_a_new_version_and_rebuilds_the_sheets(client, repo, project):
     joint = repo.find_joint(project.id, SHORT)
     before = _current(repo, project)
@@ -211,8 +223,7 @@ def test_a_correction_is_saved_as_a_new_version_and_rebuilds_the_sheets(client, 
     lines = _lines(repo, project)
     lines[0] = lines[0].replace("-3#", "-5#")
 
-    r = _as(client, "editor").post(_url(project, "/findings/BOX"), headers=SAME_SITE,
-                                   data={"lines": lines, "expected": before.id})
+    r = _save(_as(client, "editor"), project, "BOX", before.id, lines)
 
     assert r.status_code == 303 and "Sheets+rebuilt" in r.headers["location"]
     after = _current(repo, project)
@@ -227,8 +238,7 @@ def test_a_correction_is_saved_as_a_new_version_and_rebuilds_the_sheets(client, 
 def test_saving_what_is_already_there_saves_nothing(client, repo, project):
     before = _current(repo, project)
 
-    r = _as(client, "editor").post(_url(project, "/findings/BOX"), headers=SAME_SITE,
-                                   data={"lines": _lines(repo, project), "expected": before.id})
+    r = _save(_as(client, "editor"), project, "BOX", before.id, _lines(repo, project))
 
     assert "Nothing+had+changed" in r.headers["location"]
     assert _current(repo, project).id == before.id
@@ -240,12 +250,10 @@ def test_a_correction_to_findings_that_moved_on_is_refused(client, repo, project
     opened = _current(repo, project)
     lines = _lines(repo, project)
     client = _as(client, "editor")
-    client.post(_url(project, "/findings/BOX"), headers=SAME_SITE,
-                data={"lines": [l.replace("-3#", "-4#") for l in lines], "expected": opened.id})
+    _save(client, project, "BOX", opened.id, [l.replace("-3#", "-4#") for l in lines])
     first = _current(repo, project)
 
-    r = client.post(_url(project, "/findings/BOX"), headers=SAME_SITE,
-                    data={"lines": [l.replace("-3#", "-2#") for l in lines], "expected": opened.id})
+    r = _save(client, project, "BOX", opened.id, [l.replace("-3#", "-2#") for l in lines])
 
     assert "error=" in r.headers["location"] and "changed+after+you+opened" in r.headers["location"]
     assert _current(repo, project).id == first.id
@@ -254,8 +262,7 @@ def test_a_correction_to_findings_that_moved_on_is_refused(client, repo, project
 def test_a_viewer_cannot_save(client, repo, project):
     before = _current(repo, project)
 
-    r = _as(client, "viewer").post(_url(project, "/findings/BOX"), headers=SAME_SITE,
-                                   data={"lines": ["K-5#"], "expected": before.id})
+    r = _save(_as(client, "viewer"), project, "BOX", before.id, ["K-5#"])
 
     assert r.status_code == 403
     assert _current(repo, project).id == before.id
@@ -264,9 +271,8 @@ def test_a_viewer_cannot_save(client, repo, project):
 def test_a_save_from_another_site_is_refused(client, repo, project):
     before = _current(repo, project)
 
-    r = _as(client, "editor").post(_url(project, "/findings/BOX"),
-                                   headers={"Origin": "https://evil.example"},
-                                   data={"lines": ["K-5#"], "expected": before.id})
+    r = _save(_as(client, "editor"), project, "BOX", before.id, ["K-5#"],
+              headers={"Origin": "https://evil.example"})
 
     assert r.status_code == 403
     assert _current(repo, project).id == before.id
@@ -306,11 +312,6 @@ def test_claim_and_release_from_the_page(client, repo, project):
 # Photo details: angle, joint number, RFID, inspector. One save, one version.
 # ---------------------------------------------------------------------------
 
-def _save(client, project, angle, expected, lines, **details):
-    return client.post(_url(project, f"/findings/{angle}"), headers=SAME_SITE,
-                       data={"lines": lines, "expected": expected, **details})
-
-
 def test_details_and_findings_save_as_one_version(client, repo, project):
     before = _current(repo, project)
 
@@ -331,14 +332,14 @@ def test_changing_the_angle_moves_the_photo_and_says_what_it_displaced(client, r
     r = _save(_as(client, "editor"), project, "BOX", box.id, _lines(repo, project),
               new_type="PIN")
 
-    assert "Moved+from+BOX+to+PIN" in r.headers["location"]
+    assert "BOX+is+now+PIN" in r.headers["location"]
     assert "Other+photos" in r.headers["location"]
     latest = repo.latest_extractions(repo.find_joint(project.id, SHORT).id)
     assert latest["PIN"].photo_id == box.photo_id
     assert "BOX" not in latest
     # The displaced photo is offered under Other photos, ready to be placed.
     page = client.get(_url(project)).text
-    assert "Other photos" in page and f"/photos/{pin_photo}/angle" in page
+    assert "Other photos" in page and f"/photos/{pin_photo}/type" in page
 
 
 def test_a_bad_detail_is_refused_whole(client, repo, project):
@@ -399,7 +400,7 @@ def test_read_again_is_attributed_to_the_operator(with_extractor, repo, project,
 
     r = _as(with_extractor, "editor").post(
         _url(project, f"/photos/{photo.id}/reread"), headers=SAME_SITE,
-        data={"rotation": "90", "angle": "BOX"})
+        data={"rotation": "90", "shown_type": "BOX"})
 
     assert r.status_code == 303 and "read+again" in r.headers["location"]
     after = _current(repo, project)
@@ -452,8 +453,8 @@ def test_a_photo_of_unknown_angle_can_be_placed(client, repo, project):
     repo.add_extraction(stray.id, "vision_model", {"findings": [], "warnings": []},
                         photo_type=None)
 
-    r = _as(client, "editor").post(_url(project, f"/photos/{stray.id}/angle"),
-                                   headers=SAME_SITE, data={"angle": "RH PIN"})
+    r = _as(client, "editor").post(_url(project, f"/photos/{stray.id}/type"),
+                                   headers=SAME_SITE, data={"photo_type": "RH PIN"})
 
     assert r.status_code == 303 and "Photo+set+as+RH+PIN" in r.headers["location"]
     assert repo.latest_extractions(joint.id)["RH PIN"].photo_id == stray.id
@@ -506,7 +507,7 @@ def test_an_uploaded_joint_cannot_be_changed(client, repo, project):
         assert "uploaded+to+Merit" in r.headers["location"]
     assert _current(repo, project).id == before.id
     page = client.get(_url(project)).text
-    assert "locked" in page and 'name="lines"' not in page
+    assert "locked" in page and '::lines"' not in page
 
 
 # ---------------------------------------------------------------------------
@@ -579,3 +580,65 @@ def test_a_photo_drive_cannot_supply_shows_a_message(client, repo, project, driv
 
     assert r.status_code == 200 and r.headers["content-type"] == "image/svg+xml"
     assert b"unavailable" in r.content
+
+
+
+# ---------------------------------------------------------------------------
+# One save for the whole joint
+# ---------------------------------------------------------------------------
+
+def test_one_save_writes_every_changed_photo_and_rebuilds_once(client, repo, project):
+    joint = repo.find_joint(project.id, SHORT)
+    box, pin, rh = (_current(repo, project, t) for t in ("BOX", "PIN", "RH BOX"))
+    sheets_before = len(repo.sheets_for(joint.id))
+    data = {}
+    data.update(_form("BOX", box.id, [l.replace("-3#", "-4#") for l in _lines(repo, project, "BOX")]))
+    data.update(_form("PIN", pin.id, _lines(repo, project, "PIN"), signature="DA"))
+    data.update(_form("RH BOX", rh.id, _lines(repo, project, "RH BOX")))   # unchanged
+
+    r = _as(client, "editor").post(_url(project, "/save"), headers=SAME_SITE, data=data)
+
+    assert r.status_code == 303 and "Saved+BOX" in r.headers["location"]
+    assert _current(repo, project, "BOX").version == box.version + 1
+    assert _current(repo, project, "PIN").findings["signature"] == "DA"
+    assert _current(repo, project, "RH BOX").id == rh.id            # left alone
+    assert len(repo.sheets_for(joint.id)) == sheets_before + 3     # rebuilt once
+
+
+def test_one_bad_photo_means_nothing_is_saved(client, repo, project):
+    """All or nothing: a problem on one photo leaves every photo as it was."""
+    box, pin = _current(repo, project, "BOX"), _current(repo, project, "PIN")
+    data = {}
+    data.update(_form("BOX", box.id, [l.replace("-3#", "-4#") for l in _lines(repo, project, "BOX")]))
+    data.update(_form("PIN", pin.id, _lines(repo, project, "PIN"), signature="not initials"))
+
+    r = _as(client, "editor").post(_url(project, "/save"), headers=SAME_SITE, data=data)
+
+    assert "Nothing+was+saved" in r.headers["location"]
+    assert _current(repo, project, "BOX").id == box.id
+    assert _current(repo, project, "PIN").id == pin.id
+
+
+def test_two_photos_can_swap_types_in_one_save(client, repo, project):
+    box, pin = _current(repo, project, "BOX"), _current(repo, project, "PIN")
+    data = {}
+    data.update(_form("BOX", box.id, _lines(repo, project, "BOX"), new_type="PIN"))
+    data.update(_form("PIN", pin.id, _lines(repo, project, "PIN"), new_type="BOX"))
+
+    _as(client, "editor").post(_url(project, "/save"), headers=SAME_SITE, data=data)
+
+    latest = repo.latest_extractions(repo.find_joint(project.id, SHORT).id)
+    assert latest["PIN"].photo_id == box.photo_id
+    assert latest["BOX"].photo_id == pin.photo_id
+
+
+def test_the_page_remembers_which_photo_type_was_open(client, project):
+    r = _as(client, "viewer").get(_url(project, "?type=RH%20PIN"))
+    assert 'data-type-panel="RH PIN">' in r.text      # the open one carries no hidden
+
+
+def test_conditions_four_and_five_are_marked_for_their_colours(client, repo, project):
+    lines = [l.replace("-3#", "-5#") for l in _lines(repo, project)]
+    _save(_as(client, "editor"), project, "BOX", _current(repo, project).id, lines)
+
+    assert 'class="cond cond-5"' in client.get(_url(project)).text

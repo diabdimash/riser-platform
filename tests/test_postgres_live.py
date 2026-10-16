@@ -95,6 +95,10 @@ def test_the_whole_repository_round_trips(repo):
         assert r.get_photo_by_drive_id("drive-file-1").id == ph.id
         assert r.get_photo(ph.id).joint_id == j.id
         assert [x.id for x in r.photos_for(j.id)] == [ph.id]
+        assert r.photos_for(j.id)[0].drive_version == "md5-a"
+        project, role = r.project_access(p.id, user)
+        assert project.id == p.id and role == "reviewer"
+        assert r.project_access(p.id, "00000000-0000-0000-0000-000000000000")[1] is None
         assert r.pending_extraction(p.id) == [ph.id]
 
         # extraction: versions from the trigger, enum spelling, the queue rule

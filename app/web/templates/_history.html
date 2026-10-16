@@ -8,7 +8,7 @@
     <h2>What was read, and every change since</h2>
     <p class="muted small">Nothing here is ever overwritten. Restoring a version adds it again as the newest one, so a restore can itself be undone.</p>
     <table class="plain">
-      <thead><tr><th>Angle</th><th class="num">Version</th><th>By</th><th class="num">Findings</th><th>When</th><th></th></tr></thead>
+      <thead><tr><th>Type</th><th class="num">Version</th><th>By</th><th class="num">Findings</th><th>When</th><th></th></tr></thead>
       <tbody>
         {% for v in history.findings_versions | reverse %}
         <tr{% if v.current %} class="is-current"{% endif %}>

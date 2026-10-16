@@ -12,7 +12,7 @@ import re
 from typing import Optional
 from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from lib.vision import VisionExtractorError
@@ -69,14 +69,14 @@ def _find_joint(repo, project_id, short_number):
     return joint
 
 
-def _back(project_id, short_number, angle=None, notice=None, error=None, tab=None):
-    return RedirectResponse(joint_url(project_id, short_number, angle=angle, tab=tab,
+def _back(project_id, short_number, shown_type=None, notice=None, error=None, tab=None):
+    return RedirectResponse(joint_url(project_id, short_number, type=shown_type, tab=tab,
                                       notice=notice, error=error), status_code=303)
 
 
 def _rebuilt(generation) -> str:
     if generation is None:
-        return "Sheets are built once all four angles are read."
+        return "Sheets are built once all four photo types are read."
     if generation.written:
         return "Sheets rebuilt."
     return "The sheets could not be rebuilt: " + "; ".join(generation.errors)
@@ -88,7 +88,7 @@ def _rebuilt(generation) -> str:
 
 @router.get("/projects/{project_id}/joints/{short_number}", response_class=HTMLResponse)
 def joint_page(request: Request, project_id: str, short_number: str,
-               angle: Optional[str] = None, tab: str = "review",
+               shown: Optional[str] = Query(None, alias="type"), tab: str = "review",
                notice: Optional[str] = None, error: Optional[str] = None,
                operator: Operator = Depends(web_operator),
                repo: Repository = Depends(get_repository)):
@@ -117,7 +117,7 @@ def joint_page(request: Request, project_id: str, short_number: str,
     names = [r["short_number"] for r in rail]
     here = names.index(short_number)
     read = [a["type"] for a in data["angles"] if a["extraction"]]
-    selected = service.normalise_photo_type(angle) or (read[0] if read else "BOX")
+    selected = service.normalise_photo_type(shown) or (read[0] if read else "BOX")
     claim = data["claim"]
     claimed_by = None
     if claim:
@@ -189,12 +189,12 @@ def sheet_preview(request: Request, project_id: str, short_number: str,
     _member(repo, project_id, operator, "viewer")
     sheet = _current_sheet(repo, project_id, short_number, sheet_type)
     try:
-        content, intact = images.sheet_bytes(drive, sheet)
+        grid, intact = images.sheet_grid(drive, sheet, xlsx_grid_html)
     except Exception:
         return HTMLResponse('<p class="alert">The sheet could not be fetched from '
                             'Drive just now. Try again in a moment.</p>')
     return page(request, "_sheet_preview.html", sheet=sheet, intact=intact,
-                grid=xlsx_grid_html(content),
+                grid=grid,
                 download=f"{joint_url(project_id, short_number)}/sheets/{sheet_type}/download")
 
 
@@ -215,44 +215,61 @@ def sheet_download(project_id: str, short_number: str, sheet_type: str,
 # Changing the record
 # ---------------------------------------------------------------------------
 
-@router.post("/projects/{project_id}/joints/{short_number}/findings/{photo_type}")
-def save_photo(project_id: str, short_number: str, photo_type: str,
-               lines: list[str] = Form(default=[]),
-               expected: str = Form(...),
-               new_type: Optional[str] = Form(None),
-               joint_number: Optional[str] = Form(None),
-               rfid_present: Optional[str] = Form(None),
-               signature: Optional[str] = Form(None),
-               operator: Operator = Depends(web_operator),
-               repo: Repository = Depends(get_repository),
-               drive=Depends(get_drive), _=Depends(same_origin)):
-    """One save for one photo: its details and its findings, one version."""
+# Field names on the joint form carry the photo type they belong to:
+# "BOX::lines", "RH PIN::expected" and so on.
+FIELD_SEP = "::"
+DETAIL_FIELDS = (("photo_type", "new_type"), ("joint_number", "joint_number"),
+                 ("rfid_present", "rfid_present"), ("signature", "signature"))
+
+
+@router.post("/projects/{project_id}/joints/{short_number}/save")
+async def save_joint(request: Request, project_id: str, short_number: str,
+                     operator: Operator = Depends(web_operator),
+                     repo: Repository = Depends(get_repository),
+                     drive=Depends(get_drive), _=Depends(same_origin)):
+    """One save for the whole joint: every photo that changed, or none."""
     _member(repo, project_id, operator, "editor")
-    angle = service.normalise_photo_type(photo_type)
-    details = {k: v for k, v in (("photo_type", new_type), ("joint_number", joint_number),
-                                 ("rfid_present", rfid_present), ("signature", signature))
-               if v is not None}
+    form = await request.form()
+    edits = {}
+    for ptype in ANGLES:
+        expected = form.get(f"{ptype}{FIELD_SEP}expected")
+        if expected is None:
+            continue                       # this type had no form on the page
+        edits[ptype] = {
+            "expected": expected,
+            "lines": form.getlist(f"{ptype}{FIELD_SEP}lines"),
+            "details": {key: form.get(f"{ptype}{FIELD_SEP}{field}")
+                        for key, field in DETAIL_FIELDS
+                        if form.get(f"{ptype}{FIELD_SEP}{field}") is not None},
+        }
+    shown = form.get("shown_type")
+    if not edits:
+        return _back(project_id, short_number, shown, error="There was nothing to save.")
+
+    from starlette.concurrency import run_in_threadpool
     try:
-        result = service.correct_findings(repo, project_id, short_number, photo_type,
-                                          lines, expected, operator.id, drive=drive,
-                                          details=details)
+        result = await run_in_threadpool(service.correct_joint, repo, project_id,
+                                         short_number, edits, operator.id, drive=drive)
     except service.JointNotFound:
         raise PageNotFound()
     except (service.StaleEdit, service.JointLocked, ValueError) as e:
-        return _back(project_id, short_number, angle, error=str(e))
+        return _back(project_id, short_number, shown, error=str(e))
 
-    record = result["record"]
-    if record is None:
-        return _back(project_id, short_number, angle,
+    saved = result["saved"]
+    if not saved:
+        return _back(project_id, short_number, shown,
                      notice="Nothing had changed, so nothing was saved.")
-    landed = service.normalise_photo_type(record.photo_type) or angle
-    notice = f"Saved as version {record.version}. {_rebuilt(result['generation'])}"
-    if result.get("moved_from"):
-        notice = (f"Moved from {result['moved_from']} to {landed}. " + notice)
-        if result.get("displaced"):
-            notice += (f" The photo that was {landed} is now listed under "
-                       f"Other photos — check its angle.")
-    return _back(project_id, short_number, landed, notice=notice)
+    parts = []
+    for item in saved:
+        if item["new_type"] != item["type"]:
+            parts.append(f"{item['type']} is now {item['new_type']} (version {item['version']})")
+        else:
+            parts.append(f"{item['type']} (version {item['version']})")
+    notice = "Saved " + ", ".join(parts) + ". " + _rebuilt(result["generation"])
+    if result["displaced"]:
+        notice += " A photo that already had that type is now under Other photos — check its type."
+    moved_to = next((i["new_type"] for i in saved if i["type"] == shown), shown)
+    return _back(project_id, short_number, moved_to, notice=notice)
 
 
 @router.post("/projects/{project_id}/joints/{short_number}/findings/{photo_type}/preview")
@@ -274,7 +291,7 @@ def preview_findings(project_id: str, short_number: str, photo_type: str,
 
 @router.post("/projects/{project_id}/joints/{short_number}/photos/{photo_id}/reread")
 def reread(project_id: str, short_number: str, photo_id: str,
-           rotation: int = Form(0), angle: Optional[str] = Form(None),
+           rotation: int = Form(0), shown_type: Optional[str] = Form(None),
            operator: Operator = Depends(web_operator),
            repo: Repository = Depends(get_repository),
            drive=Depends(get_drive), extractor=Depends(get_extractor),
@@ -287,28 +304,28 @@ def reread(project_id: str, short_number: str, photo_id: str,
     except service.JointNotFound:
         raise PageNotFound()
     except (service.JointLocked, ValueError) as e:
-        return _back(project_id, short_number, angle, error=str(e))
+        return _back(project_id, short_number, shown_type, error=str(e))
     except VisionExtractorError as e:
-        return _back(project_id, short_number, angle,
+        return _back(project_id, short_number, shown_type,
                      error=f"The vision model could not read the photo: {e}")
     record = result["record"]
     landed = service.normalise_photo_type(record.photo_type)
-    where = f"as {landed}" if landed else "but its angle could not be told; set it under Other photos"
-    return _back(project_id, short_number, landed or angle,
+    where = f"as {landed}" if landed else "but its type could not be told; set it under Other photos"
+    return _back(project_id, short_number, landed or shown_type,
                  notice=f"Photo read again {where} (version {record.version}). "
                         + _rebuilt(result["generation"]))
 
 
-@router.post("/projects/{project_id}/joints/{short_number}/photos/{photo_id}/angle")
-def set_angle(project_id: str, short_number: str, photo_id: str,
-              angle: str = Form(...),
+@router.post("/projects/{project_id}/joints/{short_number}/photos/{photo_id}/type")
+def set_type(project_id: str, short_number: str, photo_id: str,
+             photo_type: str = Form(...),
               operator: Operator = Depends(web_operator),
               repo: Repository = Depends(get_repository),
               drive=Depends(get_drive), _=Depends(same_origin)):
     _member(repo, project_id, operator, "editor")
     try:
         result = service.assign_angle(repo, project_id, short_number, photo_id,
-                                      angle, operator.id, drive=drive)
+                                      photo_type, operator.id, drive=drive)
     except service.JointNotFound:
         raise PageNotFound()
     except (service.JointLocked, ValueError) as e:
@@ -321,7 +338,7 @@ def set_angle(project_id: str, short_number: str, photo_id: str,
 
 
 @router.post("/projects/{project_id}/joints/{short_number}/rebuild")
-def rebuild(project_id: str, short_number: str, angle: Optional[str] = Form(None),
+def rebuild(project_id: str, short_number: str, shown_type: Optional[str] = Form(None),
             operator: Operator = Depends(web_operator),
             repo: Repository = Depends(get_repository),
             drive=Depends(get_drive), _=Depends(same_origin)):
@@ -332,8 +349,8 @@ def rebuild(project_id: str, short_number: str, angle: Optional[str] = Form(None
     except service.JointNotFound:
         raise PageNotFound()
     except (service.JointLocked, ValueError) as e:
-        return _back(project_id, short_number, angle, error=str(e))
-    return _back(project_id, short_number, angle, notice=_rebuilt(generation))
+        return _back(project_id, short_number, shown_type, error=str(e))
+    return _back(project_id, short_number, shown_type, notice=_rebuilt(generation))
 
 
 @router.post("/projects/{project_id}/joints/{short_number}/restore/{extraction_id}")

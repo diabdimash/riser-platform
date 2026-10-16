@@ -22,7 +22,7 @@
     <thead>
       <tr>
         <th>Joint</th><th>Serial</th><th>Status</th>
-        <th class="num">Photos</th><th>Angles read</th>
+        <th class="num">Photos</th><th>Types read</th>
         <th class="num">Findings</th><th class="num">Warnings</th>
         <th class="num">Worst</th><th>Claimed by</th>
       </tr>
@@ -30,7 +30,7 @@
     <tbody>
       {% for r in rows %}
       <tr>
-        <td class="joint"><a href="{{ joint_url(project_id, r.short_number) }}">{{ r.short_number }}</a>{% if r.edited %} <span class="tag" title="Corrected by an operator">edited</span>{% endif %}{% if r.attention %} <span class="tag tag-attention" title="Needs attention">!</span>{% endif %}</td>
+        <td class="joint"><a href="{{ joint_url(project_id, r.short_number) }}" data-prerender>{{ r.short_number }}</a>{% if r.edited %} <span class="tag" title="Corrected by an operator">edited</span>{% endif %}{% if r.attention %} <span class="tag tag-attention" title="Needs attention">!</span>{% endif %}</td>
         <td class="mono">{{ r.serial_number or "—" }}</td>
         <td><span class="pill pill-{{ r.status }}">{{ STATUS_LABELS[r.status] }}</span></td>
         <td class="num">{{ r.photos_read }}/{{ r.photos }}</td>

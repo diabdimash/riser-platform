@@ -25,6 +25,17 @@ def install(app) -> None:
     app.include_router(review_router)
     app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
+    @app.middleware("http")
+    async def _server_timing(request: Request, call_next):
+        # How long the server took, visible in the browser's network panel.
+        # Slowness is fixed by measuring where it is, not by guessing.
+        import time
+        started = time.perf_counter()
+        response = await call_next(request)
+        took = (time.perf_counter() - started) * 1000
+        response.headers["Server-Timing"] = f"app;dur={took:.0f}"
+        return response
+
     @app.exception_handler(LoginRequired)
     async def _login(request: Request, exc: LoginRequired):
         return RedirectResponse(f"/login?next={quote(exc.next_path)}",

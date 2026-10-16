@@ -111,3 +111,26 @@ def sheet_bytes(drive, sheet):
     if intact:
         CACHE.put(key, content)
     return content, intact
+
+
+def sheet_grid(drive, sheet, render):
+    """The sheet drawn as HTML, and whether it is still what was filed.
+
+    Drawing a sheet takes most of a second; keyed by the sheet's recorded
+    hash, it is drawn once. Only an intact sheet is kept — a file found
+    edited is fetched and drawn afresh every time, so its warning shows.
+
+    An edit made in Drive after a sheet was cached shows here only once the
+    cache lets it go. That costs nothing that matters: the preview shows
+    what the record says was filed, and the upload to Merit fetches the file
+    from Drive and checks its hash itself, every time (ADR-0012).
+    """
+    key = ("grid", sheet.id, sheet.content_hash)
+    cached = CACHE.get(key)
+    if cached is not None:
+        return cached.decode("utf-8"), True
+    content, intact = sheet_bytes(drive, sheet)
+    html = render(content)
+    if intact:
+        CACHE.put(key, html.encode("utf-8"))
+    return html, intact
