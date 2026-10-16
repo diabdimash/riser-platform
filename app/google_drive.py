@@ -62,6 +62,15 @@ def credentials_from_env():
                        "or GOOGLE_USER_TOKEN_FILE for testing.")
 
 
+def _quoted(value: str) -> str:
+    """A value for a Drive search query, quoted and escaped.
+
+    Names come from people: a folder called O'Brien would otherwise end the
+    string early and turn the query into an error, or into a different query.
+    """
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
 def _to_file(payload: dict) -> DriveFile:
     """Map Drive's JSON onto our record.
 
@@ -142,7 +151,7 @@ class GoogleDrive:
         out, token = [], None
         while True:
             resp = self._svc.files().list(
-                q=f"'{folder_id}' in parents and trashed = false",
+                q=f"{_quoted(folder_id)} in parents and trashed = false",
                 fields=f"nextPageToken, files({FILE_FIELDS})",
                 pageSize=1000,
                 pageToken=token,
@@ -215,16 +224,9 @@ class GoogleDrive:
         otherwise a second run creates a second ``spreadsheets`` folder and
         output starts landing in two places.
         """
-        existing = self._svc.files().list(
-            q=(f"'{parent_id}' in parents and name = '{name}' "
-               "and mimeType = 'application/vnd.google-apps.folder' "
-               "and trashed = false"),
-            fields="files(id)",
-            pageSize=1,
-            **self._shared,
-        ).execute().get("files", [])
+        existing = self.find_folder(parent_id, name)
         if existing:
-            return existing[0]["id"]
+            return existing
 
         created = self._svc.files().create(
             body={
@@ -236,6 +238,17 @@ class GoogleDrive:
             supportsAllDrives=True,
         ).execute()
         return created["id"]
+
+    def find_folder(self, parent_id: str, name: str) -> Optional[str]:
+        found = self._svc.files().list(
+            q=(f"{_quoted(parent_id)} in parents and name = {_quoted(name)} "
+               "and mimeType = 'application/vnd.google-apps.folder' "
+               "and trashed = false"),
+            fields="files(id)",
+            pageSize=1,
+            **self._shared,
+        ).execute().get("files", [])
+        return found[0]["id"] if found else None
 
     def upload(self, parent_id: str, name: str, content: bytes,
                mime_type: str = "application/octet-stream") -> str:
@@ -252,7 +265,7 @@ class GoogleDrive:
                                   resumable=False)
 
         existing = self._svc.files().list(
-            q=f"'{parent_id}' in parents and name = '{name}' and trashed = false",
+            q=f"{_quoted(parent_id)} in parents and name = {_quoted(name)} and trashed = false",
             fields="files(id)",
             pageSize=1,
             **self._shared,

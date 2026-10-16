@@ -1094,3 +1094,55 @@ def joint_review(repo: Repository, project_id: str, short_number: str,
         "next_step": next_step(row),
         "inspectors": inspectors.list_active(),
     }
+
+
+# ---------------------------------------------------------------------------
+# Keeping a joint in step with Drive while someone looks at it
+# ---------------------------------------------------------------------------
+
+def check_joint_drive(repo: Repository, drive, project_id: str,
+                      short_number: str, operator_id: str):
+    """Look at the joint's Drive folder now and record what changed.
+
+    Anyone who can see the joint may cause this: it reads Drive and records
+    what is there, which is what the periodic pass would do anyway, and costs
+    nothing. Reading new photos costs money and is :func:`read_new_photos`.
+    """
+    from .reconcile import sync_joint
+
+    project, _ = _checked_access(repo, project_id, operator_id, "viewer")
+    joint = repo.find_joint(project_id, short_number)
+    if joint is None:
+        raise JointNotFound(short_number)
+    return sync_joint(repo, drive, project, joint)
+
+
+def read_new_photos(repo: Repository, drive, extractor, project_id: str,
+                    short_number: str, operator_id: str) -> dict:
+    """Read every photo of this joint that has not been read at its current
+    content, then rebuild the sheets if all four types are read."""
+    import io
+
+    from PIL import Image, ImageOps
+
+    joint = _joint_for_editing(repo, project_id, short_number, operator_id)
+    photos = {p.id: p for p in repo.photos_for(joint.id)}
+    pending = [pid for pid in repo.pending_extraction(project_id) if pid in photos]
+    read, failed = [], []
+    for pid in pending:
+        photo = photos[pid]
+        try:
+            image = ImageOps.exif_transpose(
+                Image.open(io.BytesIO(drive.download(photo.drive_file_id))))
+            image.load()
+            read.append(extract_photo(
+                repo, extractor, project_id, short_number, image,
+                filename=photo.filename, drive_file_id=photo.drive_file_id,
+                drive_version=photo.drive_version, operator_id=operator_id))
+        except Exception as e:
+            failed.append(f"{photo.filename}: {e}")
+    generation = None
+    if read and PHOTO_TYPES.issubset(repo.latest_extractions(joint.id)):
+        generation = generate_sheets(repo, project_id, short_number,
+                                     operator_id=operator_id, drive=drive)
+    return {"read": read, "failed": failed, "generation": generation}

@@ -468,3 +468,17 @@ table.plain { width: 100%; border-collapse: collapse; background: var(--surface)
   ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
   .workspace:not([hidden]), .sheet-panel.is-ready { animation: none; }
 }
+
+/* Drive check, presence, sheet tools */
+.drive-check {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  min-height: 34px; margin: -4px 0 12px; padding: 6px 14px; border-radius: var(--radius);
+  font-size: 13px; color: var(--muted); transition: background-color .2s ease;
+}
+.drive-check.is-ok { color: var(--good); }
+.drive-check.is-warn { background: var(--warn-soft); color: #7a2e0e; }
+.drive-check .inline-form { display: inline-flex; }
+.presence { font-size: 13px; color: var(--muted); }
+.presence.is-other { color: var(--warn); font-weight: 600; }
+.sheet-tools { display: inline-flex; gap: 8px; }
+.excel-grid table { transform-origin: top left; }

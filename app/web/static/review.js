@@ -181,17 +181,60 @@
       if (discard) discard.hidden = true;
     }
   }
-  function markDirty(type) { if (type) { dirty.add(type); refreshSaveBar(); } }
+  // ---- claiming: automatic on the first edit -------------------------------
+  // The joint is claimed the moment its first change is made, so others see
+  // who is working on it without anyone remembering to say so. Saving
+  // releases it on the server; discarding or leaving releases it from here.
+  var presence = $("[data-presence]");
+  var claimed = jointForm && jointForm.getAttribute("data-claimed") === "1";
+  var claimAsked = claimed;
+  var submitting = false;
+  function post(url, keepalive) {
+    return fetch(url, { method: "POST", credentials: "same-origin", keepalive: !!keepalive,
+                        headers: { "X-Requested-With": "fetch" } });
+  }
+  function claimNow() {
+    if (claimAsked || !jointForm) return;
+    claimAsked = true;
+    post(jointForm.getAttribute("data-claim-url"))
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (answer) {
+        if (!answer) return;
+        if (answer.granted) {
+          claimed = true;
+          if (presence) { presence.textContent = "You are working on this joint"; presence.classList.remove("is-other"); }
+        } else if (presence) {
+          presence.textContent = (answer.held_by || "Someone else") +
+            " is also working on this joint. If they save first, you will be asked to reload.";
+          presence.classList.add("is-other");
+        }
+      })
+      .catch(function () { claimAsked = false; });
+  }
+  function releaseNow(keepalive) {
+    if (!claimed || !jointForm) return Promise.resolve();
+    claimed = false;
+    return post(jointForm.getAttribute("data-release-url"), keepalive).catch(function () {});
+  }
+
+  function markDirty(type) {
+    if (!type) return;
+    dirty.add(type);
+    refreshSaveBar();
+    claimNow();
+  }
 
   window.addEventListener("beforeunload", function (e) {
     if (dirty.size) { e.preventDefault(); e.returnValue = ""; }
   });
-  if (jointForm) jointForm.addEventListener("submit", function () { dirty.clear(); });
+  // Leaving after confirming, or with a claim but nothing changed: free it.
+  window.addEventListener("pagehide", function () { if (!submitting) releaseNow(true); });
+  if (jointForm) jointForm.addEventListener("submit", function () { dirty.clear(); submitting = true; });
   if (discard) {
     discard.addEventListener("click", function () {
       if (!window.confirm("Discard your unsaved changes to this joint?")) return;
       dirty.clear();
-      window.location.reload();
+      releaseNow(false).then(function () { window.location.reload(); });
     });
   }
 
@@ -272,6 +315,93 @@
       }
     });
   });
+
+  // ---- Drive, checked as soon as the page opens -------------------------------
+  // The page was built from the database; this asks Drive what is in the
+  // joint's folder right now, records any difference, and says so plainly.
+  var driveBox = $("[data-drive-check]");
+  function say(html, kind) {
+    driveBox.className = "drive-check" + (kind ? " is-" + kind : "");
+    driveBox.innerHTML = html;
+  }
+  function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
+  function whenShown(fn) {
+    // A page pre-loaded on hover is not being looked at yet: check Drive
+    // when it is actually opened, not for every joint the pointer passes.
+    if (document.prerendering) document.addEventListener("prerenderingchange", fn, { once: true });
+    else fn();
+  }
+  if (driveBox) whenShown(function () {
+    post(driveBox.getAttribute("data-drive-check"))
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(function (d) {
+        if (!d.ok) { say('<span class="small">Could not check Drive just now. What you see is from the last check.</span>', "quiet"); return; }
+        if (!d.found_folder) { say("<strong>This joint's folder was not found in Drive.</strong> It may have been renamed or moved.", "warn"); return; }
+        var parts = [];
+        if (d.discovered) parts.push(plural(d.discovered, "new photo"));
+        if (d.replaced) parts.push(plural(d.replaced, "replaced photo"));
+        if (d.removed) parts.push(plural(d.removed, "removed photo"));
+        var html = "", kind = "ok";
+        if (parts.length) {
+          html += "<strong>Drive has changed since this page opened:</strong> " + parts.join(", ") +
+                  '. <button type="button" class="button button-small" data-reload>Show the latest</button> ';
+          kind = "warn";
+        }
+        if (d.unread) {
+          html += "<strong>" + plural(d.unread, "photo") + " not read yet.</strong> ";
+          if (driveBox.getAttribute("data-can-edit")) {
+            html += '<form method="post" class="inline-form" action="' + driveBox.getAttribute("data-read-new") + '"' +
+                    ' data-confirm="Read ' + plural(d.unread, "photo") + ' with the vision model now?">' +
+                    '<input type="hidden" name="shown_type" value="' + (shownField ? shownField.value : "") + '">' +
+                    '<button class="button button-small button-primary" type="submit" data-busy="Reading…">Read now</button></form>';
+          } else {
+            html += '<span class="small">The next automatic pass will read ' + (d.unread === 1 ? "it" : "them") + ".</span>";
+          }
+          kind = "warn";
+        }
+        if (!html) { say('<span class="small">✓ Up to date with Drive</span>', "ok"); return; }
+        say(html, kind);
+        var reload = $("[data-reload]", driveBox);
+        if (reload) reload.addEventListener("click", function () { window.location.reload(); });
+        var form = $("form", driveBox);
+        if (form) form.addEventListener("submit", function (e) {
+          if (!window.confirm(form.getAttribute("data-confirm"))) { e.preventDefault(); return; }
+          var b = $("button", form); b.textContent = b.getAttribute("data-busy");
+          setTimeout(function () { b.disabled = true; }, 0);
+        });
+      })
+      .catch(function () { say('<span class="small">Could not check Drive just now. What you see is from the last check.</span>', "quiet"); });
+  });
+
+  // ---- sheets fit the page ---------------------------------------------------------
+  // Each template has its own column widths, so drawn at actual size the
+  // sheets come out different widths. Fitted, they all fill the panel;
+  // "Actual size" is a click away for small print. The choice is remembered.
+  var fit = true;
+  try { fit = localStorage.getItem("sheet-fit") !== "actual"; } catch (e) { /* private window */ }
+  function fitSheet(panel) {
+    var wrap = panel && $(".excel-grid-wrap", panel);
+    var table = wrap && $("table", wrap);
+    if (!table || panel.hidden) return;
+    table.style.zoom = "1";
+    var natural = table.scrollWidth;
+    var room = wrap.clientWidth - 2;
+    table.style.zoom = fit && natural > 0 ? String(Math.min(1.6, room / natural)) : "1";
+    var toggle = $("[data-fit-toggle]", panel);
+    if (toggle) toggle.textContent = fit ? "Actual size" : "Fit to page";
+  }
+  function fitAll() { $all("[data-sheet-panel]").forEach(fitSheet); }
+  document.addEventListener("click", function (e) {
+    var toggle = e.target.closest("[data-fit-toggle]");
+    if (!toggle) return;
+    fit = !fit;
+    try { localStorage.setItem("sheet-fit", fit ? "fit" : "actual"); } catch (err) { /* ignore */ }
+    fitAll();
+  });
+  var resizeTimer = null;
+  window.addEventListener("resize", function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(fitAll, 120); });
+  // Fit each sheet as it arrives and whenever its tab is shown.
+  new MutationObserver(function () { fitAll(); }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden", "class"] });
 
   // ---- joint list filter -------------------------------------------------------
   var filter = $("[data-rail-filter]");

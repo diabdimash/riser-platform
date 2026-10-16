@@ -223,3 +223,66 @@ def _seen(repo, joint_id: str, f: DriveFile, result: ReconcileResult) -> None:
     if f.name != existing.filename:
         repo.set_photo_drive_state(existing.id, filename=f.name)
 
+
+# ---------------------------------------------------------------------------
+# One joint, on demand
+# ---------------------------------------------------------------------------
+
+@dataclass
+class JointSync:
+    """What looking at one joint's Drive folder found."""
+    found_folder: bool = True
+    photos_discovered: int = 0
+    photos_replaced: int = 0
+    photos_removed: int = 0
+    unread: int = 0
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.photos_discovered or self.photos_replaced or self.photos_removed)
+
+
+def sync_joint(repo: Repository, drive: Drive, project, joint) -> JointSync:
+    """Bring one joint's photos up to date with its Drive folder, now.
+
+    The periodic pass keeps every joint in step eventually; this is for the
+    joint someone is looking at, so what they see is what is in Drive at that
+    moment rather than at the last pass. Two requests: find the folder, list
+    it. The same rules as the pass decide new, replaced and removed — a
+    renamed photo is still not new — so the next pass, seeing the same
+    changes in Drive's change stream, finds nothing left to do.
+
+    It records what Drive holds; it reads nothing. Reading costs money and
+    is asked for separately.
+    """
+    result = JointSync()
+    folder = drive.find_folder(project.drive_folder_id, joint.short_number)
+    if folder is None:
+        result.found_folder = False
+        return result
+
+    pass_result = ReconcileResult()
+    present = set()
+    for f in drive.list_children(folder):
+        if not f.is_image or f.trashed:
+            continue
+        present.add(f.id)
+        _seen(repo, joint.id, f, pass_result)
+    for photo in repo.photos_for(joint.id):
+        if photo.drive_file_id and photo.drive_file_id not in present:
+            repo.set_photo_drive_state(photo.id, removed=True)
+            pass_result.photos_removed += 1
+
+    result.photos_discovered = pass_result.photos_discovered
+    result.photos_replaced = pass_result.photos_replaced
+    result.photos_removed = pass_result.photos_removed
+    if result.changed:
+        repo.add_audit(event="joint.synced_from_drive", actor="system",
+                       project_id=project.id, joint_id=joint.id,
+                       detail={"photos_discovered": result.photos_discovered,
+                               "photos_replaced": result.photos_replaced,
+                               "photos_removed": result.photos_removed})
+    joint_photos = {p.id for p in repo.photos_for(joint.id)}
+    result.unread = sum(1 for pid in repo.pending_extraction(project.id)
+                        if pid in joint_photos)
+    return result

@@ -35,19 +35,20 @@
         </div>
         {% if next_joint %}<a class="nav-arrow" href="{{ joint_url(project.id, next_joint) }}" data-prerender title="Next joint: {{ next_joint }}" aria-label="Next joint">›</a>{% else %}<span class="nav-arrow is-off">›</span>{% endif %}
       </div>
+      {# Claimed automatically by the page on the first edit, released on save,
+         discard or leaving: others see who is working, nobody has to remember. #}
       <div class="joint-actions">
-        {% if claim %}<span class="muted small">{{ "You are" if claim.operator_id == operator.id else claimed_by ~ " is" }} working on this joint</span>{% endif %}
-        {% if can_edit %}
-          {% if claim and claim.operator_id == operator.id %}
-          <form method="post" action="{{ base }}/release"><button class="button" type="submit" data-busy="Releasing…" title="Let others see you have stopped working on it">Release</button></form>
-          {% elif not claim %}
-          <form method="post" action="{{ base }}/claim"><button class="button" type="submit" data-busy="Claiming…" title="Show others you are working on this joint, so nobody duplicates your work. Nothing is locked; it lapses after 8 hours.">Claim</button></form>
-          {% endif %}
-        {% endif %}
+        <span class="presence{% if claim and claim.operator_id != operator.id %} is-other{% endif %}" data-presence>
+          {% if claim and claim.operator_id != operator.id %}{{ claimed_by }} is working on this joint{% endif %}
+        </span>
       </div>
     </header>
 
     <div class="next-step"><strong>Next step</strong> {{ next_step }}</div>
+    <div class="drive-check" data-drive-check="{{ base }}/drive-check" data-read-new="{{ base }}/read-new"
+         data-can-edit="{{ '1' if can_edit else '' }}" aria-live="polite">
+      <span class="muted small">Checking this joint's Drive folder…</span>
+    </div>
     {% if locked %}<p class="readonly">This joint has been uploaded to Merit. Its record is locked and can only be viewed.</p>
     {% elif not can_edit %}<p class="readonly">You have view access to this project. Ask a project admin for editor access to make changes.</p>{% endif %}
     {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
@@ -62,7 +63,9 @@
     {# One form for the whole joint: every field below names it. Saving sends
        every photo; the server saves the ones that changed, together. #}
     {% if can_edit %}
-    <form id="joint-form" method="post" action="{{ base }}/save" data-joint-form>
+    <form id="joint-form" method="post" action="{{ base }}/save" data-joint-form
+          data-claim-url="{{ base }}/claim" data-release-url="{{ base }}/release"
+          data-claimed="{{ '1' if claim and claim.operator_id == operator.id else '' }}">
       <input type="hidden" name="shown_type" value="{{ selected }}" data-shown-type>
     </form>
     {% endif %}

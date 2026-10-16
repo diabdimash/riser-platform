@@ -255,6 +255,9 @@ async def save_joint(request: Request, project_id: str, short_number: str,
     except (service.StaleEdit, service.JointLocked, ValueError) as e:
         return _back(project_id, short_number, shown, error=str(e))
 
+    # The edit is done: let others see the joint is free again.
+    await run_in_threadpool(service.release_joint, repo, project_id,
+                            short_number, operator.id)
     saved = result["saved"]
     if not saved:
         return _back(project_id, short_number, shown,
@@ -375,26 +378,94 @@ def restore(project_id: str, short_number: str, extraction_id: str,
 
 
 # ---------------------------------------------------------------------------
-# Claims
+# Drive, checked when the page opens
 # ---------------------------------------------------------------------------
 
+@router.post("/projects/{project_id}/joints/{short_number}/drive-check")
+def drive_check(project_id: str, short_number: str,
+                operator: Operator = Depends(web_operator),
+                repo: Repository = Depends(get_repository),
+                drive=Depends(get_drive), _=Depends(same_origin)):
+    """Asked by the page as soon as it opens. Records what Drive holds now."""
+    _member(repo, project_id, operator, "viewer")
+    try:
+        found = service.check_joint_drive(repo, drive, project_id, short_number,
+                                          operator.id)
+    except service.JointNotFound:
+        raise PageNotFound()
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": f"Drive could not be checked: {e}"})
+    return JSONResponse({"ok": True, "found_folder": found.found_folder,
+                         "changed": found.changed,
+                         "discovered": found.photos_discovered,
+                         "replaced": found.photos_replaced,
+                         "removed": found.photos_removed,
+                         "unread": found.unread})
+
+
+@router.post("/projects/{project_id}/joints/{short_number}/read-new")
+def read_new(project_id: str, short_number: str,
+             shown_type: Optional[str] = Form(None),
+             operator: Operator = Depends(web_operator),
+             repo: Repository = Depends(get_repository),
+             drive=Depends(get_drive), extractor=Depends(get_extractor),
+             _=Depends(same_origin)):
+    _member(repo, project_id, operator, "editor")
+    try:
+        result = service.read_new_photos(repo, drive, extractor, project_id,
+                                         short_number, operator.id)
+    except service.JointNotFound:
+        raise PageNotFound()
+    except (service.JointLocked, ValueError) as e:
+        return _back(project_id, short_number, shown_type, error=str(e))
+    if not result["read"] and not result["failed"]:
+        return _back(project_id, short_number, shown_type,
+                     notice="Every photo was already read.")
+    notice = f"Read {len(result['read'])} photo(s). " + _rebuilt(result["generation"])
+    if result["failed"]:
+        return _back(project_id, short_number, shown_type, notice=notice,
+                     error="Could not read: " + "; ".join(result["failed"]))
+    return _back(project_id, short_number, shown_type, notice=notice)
+
+
+# ---------------------------------------------------------------------------
+# Claims: taken by the page itself on the first edit, released on save,
+# discard or leaving. The page calls these in the background; called as a
+# plain form they answer with a redirect like everything else.
+# ---------------------------------------------------------------------------
+
+def _from_script(request: Request) -> bool:
+    return request.headers.get("x-requested-with") == "fetch"
+
+
 @router.post("/projects/{project_id}/joints/{short_number}/claim")
-def claim(project_id: str, short_number: str,
+def claim(request: Request, project_id: str, short_number: str,
           operator: Operator = Depends(web_operator),
           repo: Repository = Depends(get_repository), _=Depends(same_origin)):
     _member(repo, project_id, operator, "editor")
     _find_joint(repo, project_id, short_number)
-    result = service.claim_joint(repo, project_id, short_number, operator.id)
-    notice = ("You are working on this joint; others will see that."
-              if result["granted"] else "Someone else is already working on this joint.")
+    try:
+        result = service.claim_joint(repo, project_id, short_number, operator.id)
+    except service.JointLocked as e:
+        return JSONResponse({"granted": False, "error": str(e)})
+    holder = result["claim"]["operator_id"]
+    if _from_script(request):
+        return JSONResponse({
+            "granted": result["granted"],
+            "held_by": None if result["granted"] else
+            repo.emails_for([holder]).get(holder, "someone else")})
+    notice = ("You are working on this joint." if result["granted"]
+              else "Someone else is already working on this joint.")
     return _back(project_id, short_number, notice=notice)
 
 
 @router.post("/projects/{project_id}/joints/{short_number}/release")
-def release(project_id: str, short_number: str,
+def release(request: Request, project_id: str, short_number: str,
             operator: Operator = Depends(web_operator),
             repo: Repository = Depends(get_repository), _=Depends(same_origin)):
     _member(repo, project_id, operator, "editor")
     _find_joint(repo, project_id, short_number)
     service.release_joint(repo, project_id, short_number, operator.id)
+    if _from_script(request):
+        return Response(status_code=204)
     return _back(project_id, short_number, notice="Released.")

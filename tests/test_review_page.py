@@ -296,16 +296,113 @@ def test_the_preview_says_what_each_line_means_without_saving(client, repo, proj
 # Claims
 # ---------------------------------------------------------------------------
 
-def test_claim_and_release_from_the_page(client, repo, project):
-    client = _as(client, "editor")
+FETCH = {**SAME_SITE, "X-Requested-With": "fetch"}
+
+
+def test_the_page_claims_in_the_background_and_others_see_it(client, repo, project):
     joint = repo.find_joint(project.id, SHORT)
+    repo.add_member(project.id, "op-luke", "editor")
+    repo.operators["di@example.com"] = "op-editor"
 
-    r = client.post(_url(project, "/claim"), headers=SAME_SITE)
-    assert r.status_code == 303 and repo.get_claim(joint.id)["operator_id"] == "op-editor"
-    assert "Release" in client.get(_url(project)).text
+    r = _as(client, "editor").post(_url(project, "/claim"), headers=FETCH)
 
-    client.post(_url(project, "/release"), headers=SAME_SITE)
+    assert r.json() == {"granted": True, "held_by": None}
+    assert repo.get_claim(joint.id)["operator_id"] == "op-editor"
+    # A colleague opening the joint sees who is on it...
+    assert "di@example.com is working on this joint" in _as(client, "luke").get(_url(project)).text
+    # ...and a colleague who starts editing too is told, not refused.
+    second = client.post(_url(project, "/claim"), headers=FETCH)
+    assert second.json() == {"granted": False, "held_by": "di@example.com"}
+
+
+def test_saving_ends_the_claim(client, repo, project):
+    joint = repo.find_joint(project.id, SHORT)
+    client = _as(client, "editor")
+    client.post(_url(project, "/claim"), headers=FETCH)
+
+    _save(client, project, "BOX", _current(repo, project).id,
+          [line.replace("-3#", "-4#") for line in _lines(repo, project)])
+
     assert repo.get_claim(joint.id) is None
+
+
+def test_leaving_or_discarding_releases_quietly(client, repo, project):
+    joint = repo.find_joint(project.id, SHORT)
+    client = _as(client, "editor")
+    client.post(_url(project, "/claim"), headers=FETCH)
+
+    r = client.post(_url(project, "/release"), headers=FETCH)
+
+    assert r.status_code == 204 and repo.get_claim(joint.id) is None
+
+
+def test_the_page_has_no_claim_button_to_forget(client, project):
+    text = _as(client, "editor").get(_url(project)).text
+    assert ">Claim<" not in text and ">Release<" not in text
+
+
+# ---------------------------------------------------------------------------
+# Drive, checked when the page opens
+# ---------------------------------------------------------------------------
+
+def test_the_drive_check_finds_nothing_new_on_a_settled_joint(client, project):
+    r = _as(client, "viewer").post(_url(project, "/drive-check"), headers=FETCH)
+
+    assert r.json() == {"ok": True, "found_folder": True, "changed": False,
+                        "discovered": 0, "replaced": 0, "removed": 0, "unread": 0}
+
+
+def test_the_drive_check_records_a_new_photo_at_once(client, repo, drive, project):
+    """No waiting for the next pass: the joint being looked at is current."""
+    folder = drive.find_folder(project.drive_folder_id, SHORT)
+    drive.add_file("extra.png", folder, content=b"x")
+
+    r = _as(client, "viewer").post(_url(project, "/drive-check"), headers=FETCH)
+
+    assert r.json()["discovered"] == 1 and r.json()["unread"] == 1
+    joint = repo.find_joint(project.id, SHORT)
+    assert len(repo.photos_for(joint.id)) == 5
+    # Recorded exactly as the periodic pass would: the next one adds nothing.
+    from app.reconcile import reconcile_project
+    assert reconcile_project(repo, drive, project.id).photos_discovered == 0
+
+
+def test_the_drive_check_notices_removed_and_replaced_photos(client, repo, drive, project):
+    box = _photo(repo, project, "BOX")
+    pin = _photo(repo, project, "PIN")
+    drive.remove_file(box.drive_file_id)
+    drive.replace_file(pin.drive_file_id, content=b"new bytes", version="2")
+
+    d = _as(client, "viewer").post(_url(project, "/drive-check"), headers=FETCH).json()
+
+    assert (d["removed"], d["replaced"], d["unread"]) == (1, 1, 1)
+
+
+def test_the_drive_check_says_when_the_folder_is_gone(client, repo, drive, project):
+    folder = drive.find_folder(project.drive_folder_id, SHORT)
+    drive.files.pop(folder)
+
+    d = _as(client, "viewer").post(_url(project, "/drive-check"), headers=FETCH).json()
+
+    assert d["ok"] and not d["found_folder"]
+
+
+def test_read_now_reads_only_this_joints_new_photos(with_extractor, repo, drive, project, extractor):
+    from test_worker import WIDTH, _png
+    folder = drive.find_folder(project.drive_folder_id, SHORT)
+    pin = _photo(repo, project, "PIN")
+    drive.replace_file(pin.drive_file_id, content=_png(WIDTH["PIN"]), version="2")
+    _as(with_extractor, "editor").post(_url(project, "/drive-check"), headers=FETCH)
+    other = drive.add_folder("J99", project.drive_folder_id)
+    drive.add_file("box.png", other, content=_png(WIDTH["BOX"]))
+
+    r = with_extractor.post(_url(project, "/read-new"), headers=SAME_SITE)
+
+    assert "Read+1+photo" in r.headers["location"]
+    assert len(extractor.sizes) == 1                      # J99 untouched
+    assert repo.pending_extraction(project.id) == [] or         all(repo.get_photo(p).joint_id != repo.find_joint(project.id, SHORT).id
+            for p in repo.pending_extraction(project.id))
+    assert folder
 
 
 # ---------------------------------------------------------------------------

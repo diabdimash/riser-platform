@@ -94,6 +94,13 @@ class Drive(Protocol):
     def create_folder(self, parent_id: str, name: str) -> str:
         ...
 
+    def find_folder(self, parent_id: str, name: str) -> Optional[str]:
+        """The id of a subfolder with this name, or None. One request.
+
+        For looking at one joint without listing a project of thousands.
+        """
+        ...
+
     def upload(self, parent_id: str, name: str, content: bytes,
                mime_type: str) -> str:
         """Create or replace a file by name within a folder. Returns its id."""
@@ -184,10 +191,13 @@ class FakeDrive:
         return getattr(self, "_contents", {})[file_id]
 
     def create_folder(self, parent_id: str, name: str) -> str:
+        return self.find_folder(parent_id, name) or self.add_folder(name, parent_id)
+
+    def find_folder(self, parent_id: str, name: str) -> Optional[str]:
         for f in self.list_children(parent_id):
             if f.is_folder and f.name == name:
                 return f.id
-        return self.add_folder(name, parent_id)
+        return None
 
     def upload(self, parent_id: str, name: str, content: bytes,
                mime_type: str = "application/octet-stream") -> str:
