@@ -6,6 +6,7 @@ model) so the page is looking at exactly what production would hold.
 """
 
 import io
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -92,13 +93,13 @@ def test_the_page_shows_every_angle_and_its_findings(client, project):
 
 def test_a_viewer_reads_but_cannot_edit(client, project):
     text = _as(client, "viewer").get(_url(project)).text
-    assert 'name="lines"' not in text and "Save corrections" not in text
+    assert 'name="lines"' not in text and "Save BOX" not in text
     assert ">Claim<" not in text
 
 
 def test_an_editor_gets_the_corrections_form(client, project):
     text = _as(client, "editor").get(_url(project)).text
-    assert 'name="lines"' in text and "Save corrections" in text
+    assert 'name="lines"' in text and "Save BOX" in text
 
 
 def test_a_joint_that_does_not_exist_is_not_found_and_not_created(client, repo, project):
@@ -229,7 +230,7 @@ def test_saving_what_is_already_there_saves_nothing(client, repo, project):
     r = _as(client, "editor").post(_url(project, "/findings/BOX"), headers=SAME_SITE,
                                    data={"lines": _lines(repo, project), "expected": before.id})
 
-    assert "Nothing+changed" in r.headers["location"]
+    assert "Nothing+had+changed" in r.headers["location"]
     assert _current(repo, project).id == before.id
 
 
@@ -299,3 +300,282 @@ def test_claim_and_release_from_the_page(client, repo, project):
 
     client.post(_url(project, "/release"), headers=SAME_SITE)
     assert repo.get_claim(joint.id) is None
+
+
+# ---------------------------------------------------------------------------
+# Photo details: angle, joint number, RFID, inspector. One save, one version.
+# ---------------------------------------------------------------------------
+
+def _save(client, project, angle, expected, lines, **details):
+    return client.post(_url(project, f"/findings/{angle}"), headers=SAME_SITE,
+                       data={"lines": lines, "expected": expected, **details})
+
+
+def test_details_and_findings_save_as_one_version(client, repo, project):
+    before = _current(repo, project)
+
+    r = _save(_as(client, "editor"), project, "BOX", before.id, _lines(repo, project),
+              new_type="BOX", joint_number="PAR 117", rfid_present="no", signature="DA")
+
+    after = _current(repo, project)
+    assert r.status_code == 303 and after.version == before.version + 1
+    assert (after.findings["joint_number"], after.findings["rfid_present"],
+            after.findings["signature"]) == ("PAR 117", False, "DA")
+    assert after.findings["findings"] == before.findings["findings"]
+
+
+def test_changing_the_angle_moves_the_photo_and_says_what_it_displaced(client, repo, project):
+    box = _current(repo, project, "BOX")
+    pin_photo = _current(repo, project, "PIN").photo_id
+
+    r = _save(_as(client, "editor"), project, "BOX", box.id, _lines(repo, project),
+              new_type="PIN")
+
+    assert "Moved+from+BOX+to+PIN" in r.headers["location"]
+    assert "Other+photos" in r.headers["location"]
+    latest = repo.latest_extractions(repo.find_joint(project.id, SHORT).id)
+    assert latest["PIN"].photo_id == box.photo_id
+    assert "BOX" not in latest
+    # The displaced photo is offered under Other photos, ready to be placed.
+    page = client.get(_url(project)).text
+    assert "Other photos" in page and f"/photos/{pin_photo}/angle" in page
+
+
+def test_a_bad_detail_is_refused_whole(client, repo, project):
+    before = _current(repo, project)
+
+    r = _save(_as(client, "editor"), project, "BOX", before.id, _lines(repo, project),
+              signature="not initials!")
+
+    assert "error=" in r.headers["location"]
+    assert _current(repo, project).id == before.id
+
+
+def test_saving_the_form_unchanged_writes_nothing(client, repo, project):
+    """The form always posts every detail. Posting them as they were is not
+    a change and must not add a version."""
+    before = _current(repo, project)
+    f = before.findings
+    rfid = {True: "yes", False: "no"}.get(f.get("rfid_present"), "unknown")
+
+    _save(_as(client, "editor"), project, "BOX", before.id, _lines(repo, project),
+          new_type="BOX", joint_number=f.get("joint_number") or "",
+          rfid_present=rfid, signature=f.get("signature") or "")
+
+    assert _current(repo, project).id == before.id
+
+
+# ---------------------------------------------------------------------------
+# Reading again, placing photos, rebuilding, restoring
+# ---------------------------------------------------------------------------
+
+class _Recording(ByWidth):
+    """ByWidth that remembers the size of each image it was shown."""
+
+    def __init__(self):
+        super().__init__()
+        self.sizes = []
+
+    def extract(self, img, prompt):
+        self.sizes.append(img.size)
+        return super().extract(img, prompt)
+
+
+@pytest.fixture
+def extractor():
+    return _Recording()
+
+
+@pytest.fixture
+def with_extractor(client, extractor):
+    from app.api import get_extractor
+    app.dependency_overrides[get_extractor] = lambda: extractor
+    return client
+
+
+def test_read_again_is_attributed_to_the_operator(with_extractor, repo, project, extractor):
+    before = _current(repo, project)
+    photo = _photo(repo, project)
+
+    r = _as(with_extractor, "editor").post(
+        _url(project, f"/photos/{photo.id}/reread"), headers=SAME_SITE,
+        data={"rotation": "90", "angle": "BOX"})
+
+    assert r.status_code == 303 and "read+again" in r.headers["location"]
+    after = _current(repo, project)
+    assert after.version == before.version + 1 and after.source == "vision_model"
+    assert extractor.sizes
+    event = [e for e in repo.audit if e["event"] == "photo.extracted"][-1]
+    assert event["actor"] == "operator" and event["operator_id"] == "op-editor"
+
+
+def test_read_again_reads_the_photo_the_way_it_was_turned(repo, drive, project):
+    """Rotate then read: the model sees the photo as the operator does."""
+    from app import service
+
+    joint = repo.find_joint(project.id, SHORT)
+    wide = drive.add_file("wide.png", drive.create_folder(project.drive_folder_id, SHORT),
+                          content=_wide_png())
+    photo = repo.add_photo(joint.id, filename="wide.png", drive_file_id=wide)
+    seen = []
+
+    class Shape:
+        model_id = "shape"
+
+        def extract(self, img, prompt):
+            seen.append(img.size)
+            return json.dumps({"photo_type": "BOX", "findings": [], "warnings": []})
+
+    repo.add_member(project.id, "op-x", "editor")
+    service.reread_photo(repo, drive, Shape(), project.id, SHORT, photo.id, "op-x",
+                         rotation=90)
+
+    assert seen == [(20, 40)]
+
+
+def _wide_png():
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 20)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_rotation_must_be_quarter_turns(with_extractor, repo, project):
+    photo = _photo(repo, project)
+    r = _as(with_extractor, "editor").post(_url(project, f"/photos/{photo.id}/reread"),
+                                           headers=SAME_SITE, data={"rotation": "45"})
+    assert "error=" in r.headers["location"]
+
+
+def test_a_photo_of_unknown_angle_can_be_placed(client, repo, project):
+    joint = repo.find_joint(project.id, SHORT)
+    stray = repo.add_photo(joint.id, filename="extra.jpg", drive_file_id="file-extra")
+    repo.add_extraction(stray.id, "vision_model", {"findings": [], "warnings": []},
+                        photo_type=None)
+
+    r = _as(client, "editor").post(_url(project, f"/photos/{stray.id}/angle"),
+                                   headers=SAME_SITE, data={"angle": "RH PIN"})
+
+    assert r.status_code == 303 and "Photo+set+as+RH+PIN" in r.headers["location"]
+    assert repo.latest_extractions(joint.id)["RH PIN"].photo_id == stray.id
+
+
+def test_rebuild_sheets_on_request(client, repo, project):
+    joint = repo.find_joint(project.id, SHORT)
+    before = len(repo.sheets_for(joint.id))
+
+    r = _as(client, "editor").post(_url(project, "/rebuild"), headers=SAME_SITE)
+
+    assert "Sheets+rebuilt" in r.headers["location"]
+    assert len(repo.sheets_for(joint.id)) == before + 3
+
+
+def test_restore_brings_back_an_earlier_version_as_a_new_one(client, repo, project):
+    client = _as(client, "editor")
+    original = _current(repo, project)
+    _save(client, project, "BOX", original.id,
+          [line.replace("-3#", "-5#") for line in _lines(repo, project)])
+    assert _current(repo, project).id != original.id
+
+    r = client.post(_url(project, f"/restore/{original.id}"), headers=SAME_SITE)
+
+    assert "Restored+as+version+3" in r.headers["location"]
+    restored = _current(repo, project)
+    assert restored.version == 3 and restored.findings == original.findings
+    assert "Restore" in client.get(_url(project, "?tab=history")).text
+
+
+# ---------------------------------------------------------------------------
+# Uploaded joints are locked
+# ---------------------------------------------------------------------------
+
+def _upload_saved(repo, project):
+    joint = repo.find_joint(project.id, SHORT)
+    u = repo.start_merit_upload(joint.id, "riser-1", [])
+    repo.finish_merit_upload(u.id, "saved", payload={})
+
+
+def test_an_uploaded_joint_cannot_be_changed(client, repo, project):
+    _upload_saved(repo, project)
+    before = _current(repo, project)
+    client = _as(client, "editor")
+
+    saved = _save(client, project, "BOX", before.id, ["K-5#"])
+    rebuilt = client.post(_url(project, "/rebuild"), headers=SAME_SITE)
+
+    for r in (saved, rebuilt):
+        assert "uploaded+to+Merit" in r.headers["location"]
+    assert _current(repo, project).id == before.id
+    page = client.get(_url(project)).text
+    assert "locked" in page and 'name="lines"' not in page
+
+
+# ---------------------------------------------------------------------------
+# The dashboard: needs attention, process now
+# ---------------------------------------------------------------------------
+
+def test_needs_attention_lists_joints_whose_sheets_carry_warnings(client, repo, drive):
+    from test_worker import _reading
+
+    root = drive.add_folder("Rig W")
+    p = repo.create_project("Rig W", "HMF", drive_folder_id=root)
+    repo.add_member(p.id, "op-viewer", "viewer")
+    _photograph(drive, p)
+    run_project(repo, drive, ByWidth({"PIN": _reading("PIN", warnings=["smudged"])}), p.id)
+
+    text = _as(client, "viewer").get(f"/projects/{p.id}?status=attention").text
+
+    assert "Needs attention" in text and SHORT in text.split("<tbody>")[1]
+
+
+def test_process_now_runs_one_pass_at_a_time(client, repo, project, monkeypatch):
+    from app import processing
+    from app.api import get_extractor
+    processing.reset()
+    started = []
+
+    def fake_start(repo_, drive_, extractor_, project_id, operator_id, **kw):
+        if started:
+            raise processing.AlreadyRunning(project_id)
+        started.append((project_id, operator_id))
+
+    monkeypatch.setattr(processing, "start", fake_start)
+    app.dependency_overrides[get_extractor] = lambda: ByWidth()
+
+    first = _as(client, "editor").post(f"/projects/{project.id}/process", headers=SAME_SITE)
+    second = client.post(f"/projects/{project.id}/process", headers=SAME_SITE)
+
+    from urllib.parse import unquote_plus
+    assert "Processing started" in unquote_plus(first.headers["location"])
+    assert "Already processing" in unquote_plus(second.headers["location"])
+    assert started == [(project.id, "op-editor")]
+    viewer = _as(client, "viewer").post(f"/projects/{project.id}/process", headers=SAME_SITE)
+    assert viewer.status_code == 403
+
+
+def test_a_processing_run_reports_what_it_did(repo, drive, project):
+    from app import processing
+    processing.reset()
+    _photograph(drive, project, short="J18")
+
+    processing.start(repo, drive, ByWidth(), project.id, "op-editor", background=False)
+
+    run = processing.status(project.id)
+    assert run["state"] == "done" and run["summary"]["extracted"] == 4
+    assert [e for e in repo.audit if e["event"] == "project.processing_requested"]
+
+
+def test_a_number_written_differently_is_the_same_joint():
+    from app.web.review import same_joint
+    assert same_joint("PAR 117", "PAR-117") and same_joint("117", "PAR-117")
+    assert not same_joint("PAR-101", "PAR-101B")
+
+
+def test_a_photo_drive_cannot_supply_shows_a_message(client, repo, project, drive):
+    photo = _photo(repo, project)
+    drive.files.pop(photo.drive_file_id)
+    drive._contents.pop(photo.drive_file_id)
+
+    r = _as(client, "viewer").get(f"/projects/{project.id}/photos/{photo.id}?size=full")
+
+    assert r.status_code == 200 and r.headers["content-type"] == "image/svg+xml"
+    assert b"unavailable" in r.content

@@ -75,17 +75,42 @@ def _operator_facing_functions():
                 yield f"{name}:{node.name}", node
 
 
-def _required_roles(node):
+def _literal_role_calls(node):
     return [c.args[3].value for c in ast.walk(node)
             if isinstance(c, ast.Call) and getattr(c.func, "attr", getattr(c.func, "id", None)) == "require_role"
             and len(c.args) >= 4 and isinstance(c.args[3], ast.Constant)]
+
+
+def _role_helpers():
+    """Private functions that check a literal role, e.g. _joint_for_editing."""
+    helpers = {}
+    for name in ("service.py", "upload.py"):
+        tree = ast.parse((APP / name).read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name.startswith("_"):
+                roles = _literal_role_calls(node)
+                if roles:
+                    helpers[node.name] = roles
+    return helpers
+
+
+def _required_roles(node):
+    """Literal roles checked directly, or through a helper that checks one."""
+    roles = _literal_role_calls(node)
+    helpers = _role_helpers()
+    for c in ast.walk(node):
+        if isinstance(c, ast.Call):
+            name = getattr(c.func, "attr", getattr(c.func, "id", None))
+            roles += helpers.get(name, [])
+    return roles
 
 
 def test_every_operator_facing_function_names_its_minimum_role():
     """No default to forget: each says which role it needs, as a literal."""
     missing = [n for n, node in _operator_facing_functions()
                if n.split(":")[1] not in ("require_role", "role_allows",
-                                          "extract_photo", "generate_sheets")
+                                          "extract_photo", "generate_sheets",
+                                          "_joint_for_editing")
                and not _required_roles(node)]
     assert not missing, f"no role check in: {missing}"
 

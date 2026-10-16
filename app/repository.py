@@ -232,6 +232,10 @@ class Repository(Protocol):
                        merit_site_id: Optional[str] = None) -> Project:
         ...
 
+    def emails_for(self, operator_ids: list) -> dict:
+        """``{operator_id: email}`` for showing people by name, not id."""
+        ...
+
     def operator_id_for_email(self, email: str) -> Optional[str]:
         """The Supabase auth user with this email, if there is one.
 
@@ -661,6 +665,10 @@ class InMemoryRepository:
     def operator_id_for_email(self, email):
         return self.operators.get((email or "").strip().lower())
 
+    def emails_for(self, operator_ids):
+        wanted = set(operator_ids)
+        return {op: email for email, op in self.operators.items() if op in wanted}
+
     def list_joints(self, project_id):
         return [j for j in self.joints.values() if j.project_id == project_id]
 
@@ -748,10 +756,11 @@ class InMemoryRepository:
             drive_version=drive_version,
         )
         self.extractions.append(rec)
-        # The type is whatever the model last read off the photo. An operator
-        # edit does not move it; a fresh reading of replaced content does.
+        # The photo's type follows its latest reading, whoever made it: an
+        # operator who says "this is the PIN photo" is correcting the record
+        # as surely as one who corrects a condition.
         photo = self.photos[photo_id]
-        if photo_type and (photo.type is None or source == "vision_model"):
+        if photo_type:
             self.photos[photo_id] = Photo(
                 photo.id, photo.joint_id, photo.filename,
                 photo.drive_file_id, photo_type,
@@ -759,15 +768,24 @@ class InMemoryRepository:
         return self._detach(rec)
 
     def latest_extractions(self, joint_id):
-        photo_ids = {p.id for p in self.photos.values() if p.joint_id == joint_id}
+        # Mirrors the SQL: group by the photo's CURRENT type (not the type a
+        # reading once had), skip removed photos, newest reading wins. Keying
+        # on each reading's own type let a retyped photo appear under both
+        # angles here and only one in Postgres.
+        types = {p.id: p.type for p in self.photos.values()
+                 if p.joint_id == joint_id and p.type
+                 and p.id not in self.removed_photos}
         latest: dict = {}
-        for rec in self.extractions:
-            if rec.photo_id not in photo_ids or not rec.photo_type:
+        for order, rec in enumerate(self.extractions):
+            ptype = types.get(rec.photo_id)
+            if ptype is None:
                 continue
-            held = latest.get(rec.photo_type)
-            if held is None or rec.version > held.version or held.photo_id != rec.photo_id:
-                latest[rec.photo_type] = rec
-        return {ptype: self._detach(rec) for ptype, rec in latest.items()}
+            key = (rec.created_at, rec.version, order)
+            held = latest.get(ptype)
+            if held is None or key > held[0]:
+                latest[ptype] = (key, rec)
+        return {ptype: replace(self._detach(rec), photo_type=ptype)
+                for ptype, (_, rec) in latest.items()}
 
     @staticmethod
     def _detach(rec: ExtractionRecord) -> ExtractionRecord:

@@ -1,13 +1,33 @@
 // The joint review page. Everything shown is rendered by the server; this
-// only switches what is visible, zooms photos, manages the rows of the
-// corrections form and asks the server what a typed line means.
+// only switches what is visible, zooms and rotates photos, manages the rows
+// of each photo's form, asks the server what a typed line means, and guards
+// against double submits and lost edits. Every form also works without it.
 (function () {
   "use strict";
 
   function $(sel, root) { return (root || document).querySelector(sel); }
   function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
 
-  // ---- angles ---------------------------------------------------------
+  // ---- every form: confirm first if asked, then refuse a second submit --
+  $all("form").forEach(function (form) {
+    form.addEventListener("submit", function (e) {
+      var question = form.getAttribute("data-confirm");
+      if (question && !window.confirm(question)) { e.preventDefault(); return; }
+      if (form.getAttribute("data-submitting")) { e.preventDefault(); return; }
+      form.setAttribute("data-submitting", "1");
+      var button = e.submitter || $("button[type=submit]", form);
+      if (button) {
+        var busy = button.getAttribute("data-busy");
+        if (busy) button.textContent = busy;
+        // Disabled after the browser has taken the click, so the button's
+        // own value is still sent.
+        setTimeout(function () { button.disabled = true; }, 0);
+      }
+    });
+  });
+
+  // ---- angles -------------------------------------------------------------
+  var order = $all("[data-angle-tab]").map(function (b) { return b.getAttribute("data-angle-tab"); });
   function showAngle(type) {
     $all("[data-angle-tab]").forEach(function (b) {
       var on = b.getAttribute("data-angle-tab") === type;
@@ -26,8 +46,15 @@
   $all("[data-angle-tab]").forEach(function (b) {
     b.addEventListener("click", function () { showAngle(b.getAttribute("data-angle-tab")); });
   });
+  $all("[data-step]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var panel = b.closest("[data-angle-panel]").getAttribute("data-angle-panel");
+      var i = order.indexOf(panel) + parseInt(b.getAttribute("data-step"), 10);
+      showAngle(order[(i + order.length) % order.length]);
+    });
+  });
 
-  // ---- sheets: loaded the first time they are shown --------------------
+  // ---- sheets: fetched the first time each is shown -----------------------
   function loadSheet(panel) {
     if (!panel || panel.getAttribute("data-loaded")) return;
     panel.setAttribute("data-loaded", "1");
@@ -36,7 +63,7 @@
       .then(function (html) { panel.innerHTML = html; })
       .catch(function () {
         panel.removeAttribute("data-loaded");
-        panel.innerHTML = '<p class="alert">The sheet could not be loaded from Drive. Try again shortly.</p>';
+        panel.innerHTML = '<p class="alert">The sheet could not be loaded from Drive. Select the tab again to retry.</p>';
       });
   }
   $all("[data-sheet-tab]").forEach(function (b) {
@@ -51,30 +78,26 @@
   });
   loadSheet($("[data-sheet-panel]:not([hidden])"));
 
-  // ---- photo viewer: wheel zoom at the cursor, drag to pan, rotate -----
+  // ---- photo viewer: zoom at the cursor, drag, rotate ----------------------
   $all("[data-viewer]").forEach(function (viewer) {
     var img = $("img", viewer);
+    var workspace = viewer.closest("[data-angle-panel]");
+    var rotationField = workspace ? $("[data-rotation]", workspace) : null;
     var s = { scale: 1, x: 0, y: 0, rot: 0 };
     function apply() {
       img.style.transform = "translate(" + s.x + "px," + s.y + "px) scale(" + s.scale + ") rotate(" + s.rot + "deg)";
+      img.style.transformOrigin = "center center";
       viewer.classList.toggle("is-zoomed", s.scale > 1);
+      if (rotationField) rotationField.value = String(s.rot);
     }
-    function zoom(factor, cx, cy) {
-      var rect = viewer.getBoundingClientRect();
-      cx = cx === undefined ? rect.width / 2 : cx;
-      cy = cy === undefined ? rect.height / 2 : cy;
-      var next = Math.min(8, Math.max(1, s.scale * factor));
-      var k = next / s.scale;
-      s.x = cx - k * (cx - s.x);
-      s.y = cy - k * (cy - s.y);
-      s.scale = next;
-      if (next === 1) { s.x = 0; s.y = 0; }
+    function zoom(factor) {
+      s.scale = Math.min(8, Math.max(1, s.scale * factor));
+      if (s.scale === 1) { s.x = 0; s.y = 0; }
       apply();
     }
     viewer.addEventListener("wheel", function (e) {
       e.preventDefault();
-      var rect = viewer.getBoundingClientRect();
-      zoom(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX - rect.left, e.clientY - rect.top);
+      zoom(e.deltaY < 0 ? 1.2 : 1 / 1.2);
     }, { passive: false });
     var drag = null;
     viewer.addEventListener("pointerdown", function (e) {
@@ -87,14 +110,15 @@
       s.x = e.clientX - drag.x; s.y = e.clientY - drag.y; apply();
     });
     viewer.addEventListener("pointerup", function () { drag = null; });
-    viewer.addEventListener("dblclick", function () { s = { scale: 1, x: 0, y: 0, rot: s.rot }; apply(); });
+    viewer.addEventListener("dblclick", function () { s.scale = 1; s.x = 0; s.y = 0; apply(); });
     $all("[data-zoom]", viewer).forEach(function (b) {
       b.addEventListener("click", function () {
         var what = b.getAttribute("data-zoom");
         if (what === "in") zoom(1.4);
         else if (what === "out") zoom(1 / 1.4);
-        else if (what === "rotate") { s.rot = (s.rot + 90) % 360; apply(); }
-        else if (what === "reset") { s = { scale: 1, x: 0, y: 0, rot: 0 }; apply(); }
+        else if (what === "left") { s.rot = (s.rot + 270) % 360; apply(); }
+        else if (what === "right") { s.rot = (s.rot + 90) % 360; apply(); }
+        else if (what === "reset") { s = { scale: 1, x: 0, y: 0, rot: s.rot }; apply(); }
         else if (what === "full") {
           if (document.fullscreenElement) document.exitFullscreen();
           else if (viewer.requestFullscreen) viewer.requestFullscreen();
@@ -103,23 +127,24 @@
     });
   });
 
-  // ---- corrections form -------------------------------------------------
+  // ---- each photo's form: details + findings ---------------------------------
   var dirtyForms = new Set();
   window.addEventListener("beforeunload", function (e) {
     if (dirtyForms.size) { e.preventDefault(); e.returnValue = ""; }
   });
 
-  $all("form.findings-form").forEach(function (form) {
+  $all("form.record-form").forEach(function (form) {
     var rows = $("[data-rows]", form);
     var template = $("[data-row-template]", form);
     var dirtyNote = $("[data-dirty]", form);
+    var discard = $("[data-discard]", form);
     var timer = null;
 
-    function markDirty() {
+    function markDirty(previewToo) {
       dirtyForms.add(form);
       if (dirtyNote) dirtyNote.hidden = false;
-      clearTimeout(timer);
-      timer = setTimeout(preview, 450);
+      if (discard) discard.hidden = false;
+      if (previewToo) { clearTimeout(timer); timer = setTimeout(preview, 450); }
     }
 
     function setCell(row, name, text, cls) {
@@ -163,10 +188,11 @@
         .catch(function () { /* the preview is a convenience; saving still works */ });
     }
 
-    form.addEventListener("input", markDirty);
+    form.addEventListener("input", function (e) { markDirty(e.target.name === "lines"); });
+    form.addEventListener("change", function (e) { if (e.target.tagName === "SELECT") markDirty(false); });
     form.addEventListener("click", function (e) {
       var remove = e.target.closest("[data-remove-row]");
-      if (remove) { remove.closest("[data-row]").remove(); markDirty(); }
+      if (remove) { remove.closest("[data-row]").remove(); markDirty(true); }
     });
     var add = $("[data-add-row]", form);
     if (add && template) {
@@ -174,10 +200,19 @@
         rows.appendChild(template.content.firstElementChild.cloneNode(true));
         var inputs = $all("input[name=lines]", rows);
         inputs[inputs.length - 1].focus();
+        markDirty(false);
+      });
+    }
+    if (discard) {
+      discard.addEventListener("click", function (e) {
+        e.preventDefault();
+        if (!window.confirm("Discard your changes to this photo?")) return;
+        dirtyForms.delete(form);
+        window.location.reload();
       });
     }
     form.addEventListener("submit", function () { dirtyForms.delete(form); });
-    // Enter in a marking box moves on rather than submitting half-finished.
+    // Enter in a marking moves to the next one rather than saving half done.
     form.addEventListener("keydown", function (e) {
       if (e.key === "Enter" && e.target.name === "lines") {
         e.preventDefault();
@@ -188,7 +223,7 @@
     });
   });
 
-  // ---- joint list filter -------------------------------------------------
+  // ---- joint list filter --------------------------------------------------------
   var filter = $("[data-rail-filter]");
   if (filter) {
     filter.addEventListener("input", function () {
@@ -197,12 +232,10 @@
         li.hidden = q && li.getAttribute("data-rail-item").indexOf(q) === -1;
       });
     });
-    // Bring the current joint into view inside the list only; scrolling the
-    // element into view would scroll the whole page past the joint's header.
+    // The current joint brought into view inside the list only: scrolling it
+    // into view would scroll the whole page past the joint's header.
     var current = $(".rail-link.is-current");
     var list = $(".rail-list");
-    if (current && list) {
-      list.scrollTop = current.offsetTop - list.clientHeight / 2;
-    }
+    if (current && list) list.scrollTop = current.offsetTop - list.clientHeight / 2;
   }
 })();

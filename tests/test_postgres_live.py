@@ -107,7 +107,13 @@ def test_the_whole_repository_round_trips(repo):
                               photo_type="RH BOX", operator_id=user)
         assert e2.version == 2
         assert r.latest_extractions(j.id)["RH BOX"].id == e2.id
-        assert [x.version for x in r.extraction_history(j.id)] == [1, 2]
+        # An operator retyping the photo moves it to the other angle.
+        e3 = r.add_extraction(ph.id, "operator", {"findings": [], "warnings": []},
+                              photo_type="RH PIN", operator_id=user)
+        assert set(r.latest_extractions(j.id)) == {"RH PIN"}
+        assert r.latest_extractions(j.id)["RH PIN"].id == e3.id
+        assert r.get_photo(ph.id).type == "RH PIN"
+        assert [x.version for x in r.extraction_history(j.id)] == [1, 2, 3]
         r.set_photo_drive_state(ph.id, drive_version="md5-b")
         assert r.pending_extraction(p.id) == [ph.id]       # replaced -> owed a read
 
@@ -145,6 +151,8 @@ def test_the_whole_repository_round_trips(repo):
         assert r.audit_for(j.id)[-1]["event"] == "live.test"
         assert r.audit_for_project(p.id)[-1]["detail"] == {"ok": True}
         assert r.operator_id_for_email("nobody-at-all@example.invalid") is None
+        assert set(r.emails_for([user])) == {user}
+        assert r.emails_for([]) == {}
 
         seen["project"] = p.id
         return True

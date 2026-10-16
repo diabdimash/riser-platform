@@ -30,7 +30,7 @@ from fastapi.templating import Jinja2Templates
 
 from .. import service
 from ..auth import InvalidToken, Operator
-from ..deps import get_authenticator, get_repository
+from ..deps import get_authenticator, get_drive, get_extractor, get_repository
 from ..repository import Repository
 from . import session as sess
 
@@ -304,10 +304,19 @@ def projects_page(request: Request, operator: Operator = Depends(web_operator),
                 system_admin=repo.is_system_admin(operator.id))
 
 
+# Filters beyond the statuses themselves.
+ATTENTION = "attention"
+
+
 def _dashboard_rows(repo, project_id, operator, status, q):
     rows = service.review_queue(repo, project_id, operator.id)
+    for r in rows:
+        r["attention"] = service.needs_attention(r)
     counts = _counts(rows)
-    if status in service.JOINT_STATUSES:
+    counts[ATTENTION] = sum(1 for r in rows if r["attention"])
+    if status == ATTENTION:
+        rows = [r for r in rows if r["attention"]]
+    elif status in service.JOINT_STATUSES:
         rows = [r for r in rows if r["status"] == status]
     if q:
         needle = q.strip().lower()
@@ -317,18 +326,34 @@ def _dashboard_rows(repo, project_id, operator, status, q):
     return rows, counts
 
 
+def _known_filter(status):
+    return status if status == ATTENTION or status in service.JOINT_STATUSES else None
+
+
+def _processing(repo, project_id):
+    from .. import processing
+    run = processing.status(project_id)
+    if run and run.get("by"):
+        run["by_email"] = repo.emails_for([run["by"]]).get(run["by"])
+    return run
+
+
 @router.get("/projects/{project_id}", response_class=HTMLResponse)
 def dashboard_page(request: Request, project_id: str,
                    status: Optional[str] = None, q: Optional[str] = None,
+                   notice: Optional[str] = None, error: Optional[str] = None,
                    operator: Operator = Depends(web_operator),
                    repo: Repository = Depends(get_repository)):
     role = _member(repo, project_id, operator, "viewer")
     rows, counts = _dashboard_rows(repo, project_id, operator, status, q)
     return page(request, "dashboard.html", operator=operator,
                 project=repo.get_project(project_id), role=role, rows=rows,
-                counts=counts, total=sum(counts.values()),
-                status=status if status in service.JOINT_STATUSES else None,
-                q=q or "")
+                counts=counts,
+                total=sum(counts[s] for s in service.JOINT_STATUSES),
+                status=_known_filter(status), q=q or "",
+                can_edit=service.role_allows(role, "editor"),
+                processing=_processing(repo, project_id),
+                notice=notice, error=error)
 
 
 @router.get("/projects/{project_id}/joints-table", response_class=HTMLResponse)
@@ -337,6 +362,29 @@ def dashboard_table(request: Request, project_id: str,
                     operator: Operator = Depends(web_operator),
                     repo: Repository = Depends(get_repository)):
     """The table alone, for the dashboard's 30-second refresh."""
-    _member(repo, project_id, operator, "viewer")
+    role = _member(repo, project_id, operator, "viewer")
     rows, _ = _dashboard_rows(repo, project_id, operator, status, q)
-    return page(request, "_joints_table.html", project_id=project_id, rows=rows)
+    return page(request, "_joints_table.html", project_id=project_id, rows=rows,
+                processing=_processing(repo, project_id),
+                can_edit=service.role_allows(role, "editor"))
+
+
+@router.post("/projects/{project_id}/process")
+def process_now(project_id: str, operator: Operator = Depends(web_operator),
+                repo: Repository = Depends(get_repository),
+                drive=Depends(get_drive), extractor=Depends(get_extractor),
+                _=Depends(same_origin)):
+    """Run the unattended pass for this project now, in the background."""
+    from .. import processing
+
+    _member(repo, project_id, operator, "editor")
+    try:
+        processing.start(repo, drive, extractor, project_id, operator.id)
+    except processing.AlreadyRunning:
+        return RedirectResponse(f"/projects/{project_id}?notice=" + quote(
+            "Already processing this project; the table updates as it goes."),
+            status_code=303)
+    return RedirectResponse(f"/projects/{project_id}?notice=" + quote(
+        f"Processing started: new photos are being read (up to "
+        f"{processing.MAX_EXTRACTIONS} this time) and sheets built. The table "
+        f"updates as it goes."), status_code=303)

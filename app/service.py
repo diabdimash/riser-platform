@@ -15,6 +15,7 @@ them would destroy the incremental "extract, review, generate" flow.
 from __future__ import annotations
 
 import hashlib
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,6 +56,14 @@ class ProjectNotFound(Exception):
 
 class JointNotFound(Exception):
     """No joint by that short number in the project."""
+
+
+class JointLocked(Exception):
+    """The joint is in Merit; its record no longer changes here.
+
+    Editing after upload would leave the client-visible inspection and this
+    system's record disagreeing, with nothing to show which is right.
+    """
 
 
 class StaleEdit(Exception):
@@ -112,8 +121,12 @@ def extract_photo(
     drive_file_id: Optional[str] = None,
     api_key: str = "",
     drive_version: Optional[str] = None,
+    operator_id: Optional[str] = None,
 ):
     """Run the vision model on one photo and record what it said.
+
+    ``operator_id`` is set when a person asked for the reading (re-reading a
+    photo from the review page); unattended readings leave it None.
 
     Returns the stored :class:`ExtractionRecord`. The photo's type comes from
     the extraction rather than from the filename — the type is painted on the
@@ -152,9 +165,10 @@ def extract_photo(
 
         repo.add_audit(
             event="photo.extracted",
-            actor="system",
+            actor="operator" if operator_id else "system",
             project_id=project_id,
             joint_id=joint.id,
+            operator_id=operator_id,
             detail={
                 "photo_id": photo.id,
                 "filename": filename,
@@ -700,48 +714,286 @@ def _findings_from_lines(lines: list, riser_model: str, current: list):
     return findings, errors
 
 
-def correct_findings(repo: Repository, project_id: str, short_number: str,
-                     photo_type: str, lines: list, expected_extraction_id: str,
-                     operator_id: str, drive=None):
-    """Save an operator's corrections to one photo's findings, then rebuild.
+def _ensure_editable(repo: Repository, joint) -> None:
+    if any(u.status == "saved" for u in repo.merit_uploads_for(joint.id)):
+        raise JointLocked(f"{joint.short_number} has been uploaded to Merit and "
+                          f"can no longer be changed here.")
 
-    ``expected_extraction_id`` is the version the operator was looking at;
-    if the findings have moved on since, nothing is saved (StaleEdit).
-    Sheets are rebuilt at once when the joint has all four angles, so what
-    the operator sees next is what their correction produced.
 
-    Returns ``(record, generation)``; ``record`` is None when nothing
-    changed, ``generation`` None when no rebuild was due.
-    """
+def _joint_for_editing(repo, project_id, short_number, operator_id):
     require_role(repo, project_id, operator_id, "editor")
-    project = repo.get_project(project_id)
     joint = repo.find_joint(project_id, short_number)
     if joint is None:
         raise JointNotFound(short_number)
+    _ensure_editable(repo, joint)
+    return joint
+
+
+_INITIALS = re.compile(r"^[A-Z]{2,4}$")
+
+
+def clean_details(details: dict) -> dict:
+    """An operator's photo details, checked and in stored form.
+
+    Type must be one of the four angles. Joint number is free text (it is
+    what was painted, which is the point of recording it). RFID is yes, no
+    or unknown. Inspector is initials, or none.
+    """
+    out = {}
+    if "photo_type" in details:
+        ptype = normalise_photo_type(details["photo_type"])
+        if ptype is None:
+            raise ValueError("Choose the photo's angle: BOX, PIN, RH BOX or RH PIN.")
+        out["photo_type"] = ptype
+    if "joint_number" in details:
+        number = (details["joint_number"] or "").strip()
+        if len(number) > 40:
+            raise ValueError("The joint number read off the photo is too long.")
+        out["joint_number"] = number or None
+    if "rfid_present" in details:
+        value = (details["rfid_present"] or "").strip().lower()
+        if value not in ("yes", "no", "unknown", ""):
+            raise ValueError("RFID must be yes, no or unknown.")
+        out["rfid_present"] = {"yes": True, "no": False}.get(value)
+    if "signature" in details:
+        initials = (details["signature"] or "").strip().upper()
+        if initials and not _INITIALS.match(initials):
+            raise ValueError("The inspector must be 2 to 4 letters of initials.")
+        out["signature"] = initials or None
+    return out
+
+
+def correct_findings(repo: Repository, project_id: str, short_number: str,
+                     photo_type: str, lines: list, expected_extraction_id: str,
+                     operator_id: str, drive=None, details: Optional[dict] = None):
+    """Save an operator's corrections to one photo, then rebuild the sheets.
+
+    One save covers the photo's details (angle, joint number read off it,
+    RFID, inspector) and its findings, and produces one new version — so
+    what changed together is recorded together.
+
+    ``expected_extraction_id`` is the version the operator was looking at;
+    if the photo's findings have moved on since, nothing is saved
+    (StaleEdit). Sheets are rebuilt at once when the joint has all four
+    angles, so what the operator sees next is what their correction made.
+
+    Returns a dict: ``record`` (None when nothing changed), ``generation``
+    (None when no rebuild was due), ``moved_from`` / ``displaced`` when the
+    photo was given a different angle.
+    """
+    joint = _joint_for_editing(repo, project_id, short_number, operator_id)
+    project = repo.get_project(project_id)
     photo_type = normalise_photo_type(photo_type)
     if photo_type is None:
         raise ValueError("Unknown photo type.")
-    current = repo.latest_extractions(joint.id).get(photo_type)
+    latest = repo.latest_extractions(joint.id)
+    current = latest.get(photo_type)
     if current is None:
         raise ValueError(f"No {photo_type} findings on record for {short_number}.")
     if current.id != expected_extraction_id:
-        raise StaleEdit(f"The {photo_type} findings changed after you opened "
-                        f"them. Reload to see the current version.")
+        raise StaleEdit(f"The {photo_type} photo changed after you opened it. "
+                        f"Reload to see the current version.")
 
     existing = current.findings.get("findings") or []
     findings, errors = _findings_from_lines(lines, project.riser_model, existing)
     if errors:
         raise ValueError("; ".join(f"{line}: {msg}" for line, msg in errors))
-    if findings == existing:
-        return None, None
+    changes = clean_details(details or {})
+    new_type = changes.pop("photo_type", photo_type)
 
-    record = save_findings(repo, project_id, short_number, photo_type,
-                           {**current.findings, "findings": findings}, operator_id)
+    revised = {**current.findings, **changes, "findings": findings,
+               "photo_type": new_type}
+    if revised == {**current.findings, "photo_type": photo_type} and new_type == photo_type:
+        return {"record": None, "generation": None}
+
+    displaced = None
+    if new_type != photo_type and new_type in latest:
+        displaced = latest[new_type].photo_id
+
+    with repo.transaction():
+        record = repo.add_extraction(
+            photo_id=current.photo_id, source="operator", findings=revised,
+            photo_type=new_type, operator_id=operator_id)
+        repo.add_audit(
+            event="findings.edited", actor="operator", project_id=project_id,
+            joint_id=joint.id, operator_id=operator_id,
+            detail={"photo_type": new_type, "from_version": current.version,
+                    "to_version": record.version,
+                    "moved_from": photo_type if new_type != photo_type else None,
+                    "displaced_photo_id": displaced,
+                    "details": {k: v for k, v in changes.items()
+                                if current.findings.get(k) != v}})
+
     generation = None
     if PHOTO_TYPES.issubset(repo.latest_extractions(joint.id)):
         generation = generate_sheets(repo, project_id, short_number,
                                      operator_id=operator_id, drive=drive)
-    return record, generation
+    return {"record": record, "generation": generation,
+            "moved_from": photo_type if new_type != photo_type else None,
+            "displaced": displaced}
+
+
+def reread_photo(repo: Repository, drive, extractor, project_id: str,
+                 short_number: str, photo_id: str, operator_id: str,
+                 rotation: int = 0):
+    """Have the vision model read one photo again, optionally turned first.
+
+    The new reading becomes the current version; everything before it,
+    corrections included, stays in the history and can be restored. Sheets
+    are rebuilt when the joint has all four angles.
+    """
+    joint = _joint_for_editing(repo, project_id, short_number, operator_id)
+    photo = repo.get_photo(photo_id)
+    if photo is None or photo.joint_id != joint.id or not photo.drive_file_id:
+        raise JointNotFound(short_number)
+    if rotation % 90:
+        raise ValueError("Rotation must be a multiple of 90 degrees.")
+
+    import io
+
+    from PIL import Image, ImageOps
+
+    version = repo.get_photo_drive_version(photo.id)
+    image = ImageOps.exif_transpose(Image.open(io.BytesIO(drive.download(photo.drive_file_id))))
+    if rotation % 360:
+        # The page rotates clockwise; Pillow counts counter-clockwise.
+        image = image.rotate(-(rotation % 360), expand=True)
+    image.load()
+    record = extract_photo(repo, extractor, project_id, short_number, image,
+                           filename=photo.filename, drive_file_id=photo.drive_file_id,
+                           drive_version=version, operator_id=operator_id)
+    generation = None
+    if PHOTO_TYPES.issubset(repo.latest_extractions(joint.id)):
+        generation = generate_sheets(repo, project_id, short_number,
+                                     operator_id=operator_id, drive=drive)
+    return {"record": record, "generation": generation}
+
+
+def assign_angle(repo: Repository, project_id: str, short_number: str,
+                 photo_id: str, angle: str, operator_id: str, drive=None):
+    """Say which angle a photo shows, keeping what was read off it.
+
+    For a photo the model read but could not place, or placed wrongly, when
+    reading it again would only cost money. Needs a reading to correct: a
+    photo never read is read first.
+    """
+    joint = _joint_for_editing(repo, project_id, short_number, operator_id)
+    photo = repo.get_photo(photo_id)
+    if photo is None or photo.joint_id != joint.id:
+        raise JointNotFound(short_number)
+    new_type = normalise_photo_type(angle)
+    if new_type is None:
+        raise ValueError("Choose the photo's angle: BOX, PIN, RH BOX or RH PIN.")
+    current = next((e for e in reversed(repo.extraction_history(joint.id))
+                    if e.photo_id == photo_id), None)
+    if current is None:
+        raise ValueError("This photo has not been read yet. Read it first.")
+
+    displaced = repo.latest_extractions(joint.id).get(new_type)
+    with repo.transaction():
+        record = repo.add_extraction(photo_id=photo_id, source="operator",
+                                     findings={**current.findings, "photo_type": new_type},
+                                     photo_type=new_type, operator_id=operator_id)
+        repo.add_audit(event="findings.edited", actor="operator",
+                       project_id=project_id, joint_id=joint.id,
+                       operator_id=operator_id,
+                       detail={"photo_type": new_type, "from_version": current.version,
+                               "to_version": record.version,
+                               "moved_from": current.photo_type,
+                               "displaced_photo_id": displaced.photo_id if displaced else None})
+    generation = None
+    if PHOTO_TYPES.issubset(repo.latest_extractions(joint.id)):
+        generation = generate_sheets(repo, project_id, short_number,
+                                     operator_id=operator_id, drive=drive)
+    return {"record": record, "generation": generation,
+            "displaced": displaced.photo_id if displaced else None}
+
+
+def rebuild_sheets(repo: Repository, project_id: str, short_number: str,
+                   operator_id: str, drive=None):
+    """Build the joint's sheets again from its current findings, on request."""
+    joint = _joint_for_editing(repo, project_id, short_number, operator_id)
+    missing = PHOTO_TYPES - set(repo.latest_extractions(joint.id))
+    if missing:
+        raise ValueError("Sheets need all four angles read; missing "
+                         + ", ".join(sorted(missing)) + ".")
+    return generate_sheets(repo, project_id, short_number,
+                           operator_id=operator_id, drive=drive)
+
+
+def restore_version(repo: Repository, project_id: str, short_number: str,
+                    extraction_id: str, operator_id: str, drive=None):
+    """Make an earlier version of a photo's findings current again.
+
+    By adding it as a new version, never by deleting what came after: the
+    restore is itself recorded, and can itself be undone.
+    """
+    joint = _joint_for_editing(repo, project_id, short_number, operator_id)
+    old = next((e for e in repo.extraction_history(joint.id) if e.id == extraction_id), None)
+    if old is None:
+        raise JointNotFound(short_number)
+    current = next((e for e in reversed(repo.extraction_history(joint.id))
+                    if e.photo_id == old.photo_id), None)
+    if current is not None and current.findings == old.findings:
+        return {"record": None, "generation": None}
+
+    ptype = old.findings.get("photo_type") or old.photo_type
+    with repo.transaction():
+        record = repo.add_extraction(photo_id=old.photo_id, source="operator",
+                                     findings=old.findings,
+                                     photo_type=normalise_photo_type(ptype),
+                                     operator_id=operator_id)
+        repo.add_audit(event="findings.restored", actor="operator",
+                       project_id=project_id, joint_id=joint.id,
+                       operator_id=operator_id,
+                       detail={"restored_version": old.version,
+                               "to_version": record.version,
+                               "photo_id": old.photo_id})
+    generation = None
+    if PHOTO_TYPES.issubset(repo.latest_extractions(joint.id)):
+        generation = generate_sheets(repo, project_id, short_number,
+                                     operator_id=operator_id, drive=drive)
+    return {"record": record, "generation": generation}
+
+
+def needs_attention(row: dict) -> bool:
+    """Whether a person should look at this joint before anything moves on.
+
+    A failed or unresolved upload; sheets built from findings that carry
+    warnings; or every photo read and still an angle missing — which means a
+    photo's angle was misread, and nothing more will happen on its own.
+    """
+    if row["status"] in ("upload_failed", "upload_pending"):
+        return True
+    if row["status"] == "sheets_ready" and row["warning_count"]:
+        return True
+    return row["status"] == "read" and len(row["photo_types"]) < 4
+
+
+def next_step(row: dict) -> str:
+    """One sentence on what this joint is waiting for."""
+    status = row["status"]
+    if status == "uploaded":
+        return "Uploaded to Merit. The record is locked."
+    if status == "upload_failed":
+        return "The Merit upload failed. See History for what is in Merit."
+    if status == "upload_pending":
+        return "An upload is in progress, or never reported back."
+    if status == "approved":
+        return "Approved. It will be uploaded to Merit."
+    if status == "sheets_ready":
+        if row["warning_count"]:
+            return (f"Check the {row['warning_count']} warning(s) against the "
+                    f"photos, correct anything wrong, then approve.")
+        return "No warnings. Check the sheets, then approve."
+    missing = [t for t in ("BOX", "PIN", "RH BOX", "RH PIN")
+               if t not in row["photo_types"]]
+    if status in ("read", "reading") and row["photos_read"] == row["photos"]:
+        return ("Every photo is read, but no photo shows "
+                + ", ".join(missing) + ". Check each photo's angle.")
+    if status in ("found", "reading"):
+        return "Photos waiting to be read: on the next automatic pass, or Process now."
+    return "No photos in this joint's Drive folder yet."
 
 
 def joint_review(repo: Repository, project_id: str, short_number: str,
@@ -766,20 +1018,35 @@ def joint_review(repo: Repository, project_id: str, short_number: str,
             photo = next((ph for ph in photos if ph.id == rec.photo_id), None)
         if photo is None:
             photo = next((ph for ph in photos if ph.type == ptype), None)
+        rows = finding_rows(rec.findings.get("findings") or [], ptype,
+                            project.riser_model) if rec else []
+        warnings = list(rec.findings.get("warnings") or []) if rec else []
         angles.append({
             "type": ptype,
             "photo": photo,
             "photo_version": repo.get_photo_drive_version(photo.id) if photo else None,
             "extraction": rec,
-            "rows": finding_rows(rec.findings.get("findings") or [], ptype,
-                                 project.riser_model) if rec else [],
-            "warnings": list(rec.findings.get("warnings") or []) if rec else [],
+            "rows": rows,
+            "warnings": warnings,
+            # Photo-level and per-finding together: what the gate counts.
+            "warning_count": len(warnings) + sum(len(r["warnings"]) for r in rows),
             "signature": rec.findings.get("signature") if rec else None,
         })
     shown = {a["photo"].id for a in angles if a["photo"]}
-    unplaced = [{"photo": ph, "photo_version": repo.get_photo_drive_version(ph.id)}
+    read_ids = {e.photo_id for e in repo.extraction_history(joint.id)}
+    unplaced = [{"photo": ph, "photo_version": repo.get_photo_drive_version(ph.id),
+                 # Read but not placed (angle unknown, or displaced by
+                 # another photo of the same angle) vs never read at all.
+                 "read": ph.id in read_ids}
                 for ph in photos if ph.id not in shown]
 
+    from lib import inspectors
+
+    sheets = current_sheets(repo, joint.id)
+    latest_ids = {a["extraction"].id for a in angles if a["extraction"]}
+    stale = bool(sheets) and any(
+        {b.get("extraction_id") for b in (s.built_from or [])} != latest_ids
+        for s in sheets.values())
     return {
         "project": project,
         "role": role,
@@ -788,6 +1055,11 @@ def joint_review(repo: Repository, project_id: str, short_number: str,
         "queue": queue,
         "angles": angles,
         "unplaced": unplaced,
-        "sheets": current_sheets(repo, joint.id),
+        "sheets": sheets,
+        # Built from findings that have since changed: shown, not hidden.
+        "sheets_stale": stale,
         "claim": repo.get_claim(joint.id),
+        "locked": row["status"] == "uploaded",
+        "next_step": next_step(row),
+        "inspectors": inspectors.list_active(),
     }

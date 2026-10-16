@@ -322,6 +322,17 @@ class PostgresRepository:
         return Project(str(row[0]), name, riser_model, autonomy,
                        drive_folder_id, output_drive_folder_id, merit_site_id)
 
+    def emails_for(self, operator_ids) -> dict:
+        ids = [i for i in set(operator_ids) if i]
+        if not ids:
+            return {}
+        with self._conn() as con:
+            rows = con.execute(
+                "select id, email from auth.users where id = any(%s::uuid[])",
+                (ids,),
+            ).fetchall()
+        return {str(r[0]): r[1] for r in rows}
+
     def operator_id_for_email(self, email) -> Optional[str]:
         # auth.users belongs to Supabase Auth; the service role may read it.
         with self._conn() as con:
@@ -479,14 +490,13 @@ class PostgresRepository:
                  summary["warning_count"], vision_model, drive_version),
             ).fetchone()
 
-            # The type is whatever the model last read off the photo. An
-            # operator edit does not move it; a fresh reading of replaced
-            # content does.
+            # The photo's type follows its latest reading, whoever made it:
+            # an operator who says "this is the PIN photo" is correcting the
+            # record as surely as one who corrects a condition.
             if photo_type:
                 con.execute(
-                    "update photo set type = %s::photo_type "
-                    "where id = %s and (type is null or %s = 'vision_model')",
-                    (photo_type, photo_id, source),
+                    "update photo set type = %s::photo_type where id = %s",
+                    (photo_type, photo_id),
                 )
 
         return ExtractionRecord(

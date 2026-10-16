@@ -74,6 +74,16 @@ def render_photo(content: bytes, size: str) -> bytes:
     return out.getvalue()
 
 
+def unavailable_svg() -> bytes:
+    """Shown in place of a photo Drive could not provide: a message, not a
+    broken-image icon that looks like a page fault."""
+    return (b'<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320" '
+            b'viewBox="0 0 480 320"><rect width="480" height="320" fill="#1d2430"/>'
+            b'<text x="240" y="160" fill="#98a2b3" font-family="sans-serif" '
+            b'font-size="16" text-anchor="middle">Photo unavailable from Drive '
+            b'just now</text></svg>')
+
+
 def photo_bytes(drive, photo, version, size: str) -> bytes:
     key = ("photo", photo.drive_file_id, version, size)
     cached = CACHE.get(key)
