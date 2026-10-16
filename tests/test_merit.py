@@ -13,17 +13,16 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from test_worker import SHORT, ByWidth, _photograph, _reading
 
 from app import service, upload
-from app.api import (app, get_authenticator, get_drive, get_extractor,
-                     get_merit, get_repository)
+from app.api import app, get_authenticator, get_drive, get_extractor, get_merit, get_repository
 from app.auth import FakeAuthenticator
 from app.drive import FakeDrive
 from app.merit import FakeMerit
 from app.repository import InMemoryRepository, UploadInProgress
 from app.worker import run_project
 from lib.merit.client import MeritAPIError
-from test_worker import SHORT, ByWidth, _photograph, _reading
 
 DI = "op-di"
 SITE = "site-1"
@@ -49,12 +48,12 @@ def merit():
 def _ready_project(repo, drive, autonomy="assisted", site=SITE, serial=SERIAL):
     """A project with one joint photographed, read and its sheets generated."""
     root = drive.add_folder("Rig A")
-    project = repo.create_project("Rig A", "HMF", autonomy=autonomy,
-                                  drive_folder_id=root, merit_site_id=site)
+    project = repo.create_project(
+        "Rig A", "HMF", autonomy=autonomy, drive_folder_id=root, merit_site_id=site
+    )
     repo.add_member(project.id, DI, "admin")
     if serial:
-        repo.set_joint_serial(repo.get_or_create_joint(project.id, SHORT).id,
-                              serial)
+        repo.set_joint_serial(repo.get_or_create_joint(project.id, SHORT).id, serial)
     _photograph(drive, project)
     run_project(repo, drive, ByWidth(), project.id)
     return repo.get_project(project.id)
@@ -71,8 +70,7 @@ def _reviewed(repo, project):
 
 
 def _approve(repo, project):
-    return upload.approve_joint(repo, project.id, SHORT, DI,
-                                _reviewed(repo, project))
+    return upload.approve_joint(repo, project.id, SHORT, DI, _reviewed(repo, project))
 
 
 def _events(repo, prefix):
@@ -83,12 +81,12 @@ def _events(repo, prefix):
 # The ordinary upload
 # ---------------------------------------------------------------------------
 
+
 def test_an_approved_joint_is_uploaded_and_recorded(repo, drive, merit):
     project = _ready_project(repo, drive)
     _approve(repo, project)
 
-    record = upload.upload_joint(repo, drive, merit, project.id, SHORT,
-                                 operator_id=DI)
+    record = upload.upload_joint(repo, drive, merit, project.id, SHORT, operator_id=DI)
 
     assert record.status == "saved"
     assert merit.created == [record.inspection_id]
@@ -96,7 +94,10 @@ def test_an_approved_joint_is_uploaded_and_recorded(repo, drive, merit):
     assert record.riser_id == RISER
     assert record.uploaded_by == DI
     assert _events(repo, "merit.") == [
-        "merit.upload_started", "merit.inspection_created", "merit.uploaded"]
+        "merit.upload_started",
+        "merit.inspection_created",
+        "merit.uploaded",
+    ]
 
 
 def test_the_record_says_exactly_what_merit_received(repo, drive, merit):
@@ -104,8 +105,7 @@ def test_the_record_says_exactly_what_merit_received(repo, drive, merit):
     project = _ready_project(repo, drive)
     _approve(repo, project)
 
-    record = upload.upload_joint(repo, drive, merit, project.id, SHORT,
-                                 operator_id=DI)
+    record = upload.upload_joint(repo, drive, merit, project.id, SHORT, operator_id=DI)
 
     assert record.payload == merit.saved[0]
     sent = {s["type"]: s["content_hash"] for s in record.sheets}
@@ -130,6 +130,7 @@ def test_what_is_sent_is_read_from_the_approved_files(repo, drive, merit):
 # ---------------------------------------------------------------------------
 # Refusals — nothing reaches Merit
 # ---------------------------------------------------------------------------
+
 
 def _nothing_sent(repo, project, merit):
     assert merit.created == []
@@ -188,8 +189,7 @@ def test_a_sheet_edited_by_hand_in_drive_is_not_uploaded(repo, drive, merit):
 
 def test_an_incomplete_joint_cannot_be_approved_or_uploaded(repo, drive, merit):
     root = drive.add_folder("Rig A")
-    project = repo.create_project("Rig A", "HMF", drive_folder_id=root,
-                                  merit_site_id=SITE)
+    project = repo.create_project("Rig A", "HMF", drive_folder_id=root, merit_site_id=SITE)
     repo.add_member(project.id, DI, "admin")
     repo.set_joint_serial(repo.get_or_create_joint(project.id, SHORT).id, SERIAL)
     _photograph(drive, project, types=("BOX", "PIN"))
@@ -207,16 +207,23 @@ def test_an_incomplete_joint_cannot_be_approved_or_uploaded(repo, drive, merit):
 # Approval is of what was reviewed
 # ---------------------------------------------------------------------------
 
+
 def test_approval_names_the_sheets_the_operator_reviewed(repo, drive, merit):
     """The worker can regenerate a joint while someone is looking at it.
     Approving "whatever is newest" would approve sheets nobody saw."""
     project = _ready_project(repo, drive)
     seen = _reviewed(repo, project)
 
-    service.save_findings(repo, project.id, SHORT, "BOX",
-                          json.loads(_reading("BOX", condition=5)), DI,
-                          _current_id(repo, project, "BOX"))
-    run_project(repo, drive, ByWidth(), project.id)        # regenerates
+    service.save_findings(
+        repo,
+        project.id,
+        SHORT,
+        "BOX",
+        json.loads(_reading("BOX", condition=5)),
+        DI,
+        _current_id(repo, project, "BOX"),
+    )
+    run_project(repo, drive, ByWidth(), project.id)  # regenerates
 
     # Every sheet is rebuilt, and xlsx bytes are not reproducible (ADR-0011),
     # so all three differ from what was reviewed — not only the edited BOX.
@@ -230,9 +237,15 @@ def test_a_regenerated_joint_needs_approving_again(repo, drive, merit):
     project = _ready_project(repo, drive)
     _approve(repo, project)
 
-    service.save_findings(repo, project.id, SHORT, "BOX",
-                          json.loads(_reading("BOX", condition=5)), DI,
-                          _current_id(repo, project, "BOX"))
+    service.save_findings(
+        repo,
+        project.id,
+        SHORT,
+        "BOX",
+        json.loads(_reading("BOX", condition=5)),
+        DI,
+        _current_id(repo, project, "BOX"),
+    )
     run_project(repo, drive, ByWidth(), project.id)
 
     with pytest.raises(upload.UploadRefused, match="not approved"):
@@ -243,6 +256,7 @@ def test_a_regenerated_joint_needs_approving_again(repo, drive, merit):
 # No duplicates, no orphans nobody knows about
 # ---------------------------------------------------------------------------
 
+
 def test_a_second_upload_is_refused_unless_forced(repo, drive, merit):
     project = _ready_project(repo, drive)
     _approve(repo, project)
@@ -252,8 +266,7 @@ def test_a_second_upload_is_refused_unless_forced(repo, drive, merit):
         upload.upload_joint(repo, drive, merit, project.id, SHORT, operator_id=DI)
     assert len(merit.created) == 1
 
-    again = upload.upload_joint(repo, drive, merit, project.id, SHORT,
-                                operator_id=DI, force=True)
+    again = upload.upload_joint(repo, drive, merit, project.id, SHORT, operator_id=DI, force=True)
     assert again.status == "saved"
     assert len(merit.created) == 2
 
@@ -270,7 +283,7 @@ def test_a_failed_save_records_the_inspection_it_left_behind(repo, drive, merit)
     assert record.status == "failed"
     assert record.inspection_id == merit.created[0] == failed.value.inspection_id
     assert "HTTP 500" in record.error
-    assert record.payload is not None          # what we tried to send
+    assert record.payload is not None  # what we tried to send
     assert "merit.upload_failed" in _events(repo, "merit.")
 
 
@@ -291,8 +304,8 @@ def test_a_riser_merit_has_tagged_as_another_model_is_caught(repo, drive):
     """The payload builder's own check, reached through the real path. It
     can only run once Merit has handed over a template, so the blank
     inspection it leaves is recorded."""
-    merit = FakeMerit(risers={SERIAL: RISER}, riser_type=2)     # FT-H
-    project = _ready_project(repo, drive)                       # HMF
+    merit = FakeMerit(risers={SERIAL: RISER}, riser_type=2)  # FT-H
+    project = _ready_project(repo, drive)  # HMF
     _approve(repo, project)
 
     with pytest.raises(upload.UploadFailed, match="riserType"):
@@ -311,8 +324,7 @@ def test_an_operator_may_retry_a_failure(repo, drive, merit):
         upload.upload_joint(repo, drive, merit, project.id, SHORT, operator_id=DI)
 
     merit.fail_save = None
-    record = upload.upload_joint(repo, drive, merit, project.id, SHORT,
-                                 operator_id=DI)
+    record = upload.upload_joint(repo, drive, merit, project.id, SHORT, operator_id=DI)
     assert record.status == "saved"
 
 
@@ -329,8 +341,7 @@ def test_an_attempt_that_never_reported_back_blocks_until_forced(repo, drive, me
         upload.upload_joint(repo, drive, merit, project.id, SHORT, operator_id=DI)
     assert merit.created == []
 
-    record = upload.upload_joint(repo, drive, merit, project.id, SHORT,
-                                 operator_id=DI, force=True)
+    record = upload.upload_joint(repo, drive, merit, project.id, SHORT, operator_id=DI, force=True)
     statuses = {u.id: u.status for u in repo.merit_uploads_for(joint.id)}
     assert statuses == {crashed.id: "abandoned", record.id: "saved"}
     assert "merit.upload_abandoned" in _events(repo, "merit.")
@@ -350,10 +361,12 @@ def test_only_one_attempt_can_be_in_flight(repo):
 # The unattended pass
 # ---------------------------------------------------------------------------
 
+
 def test_an_autonomous_project_goes_all_the_way_to_merit(repo, drive, merit):
     root = drive.add_folder("Rig A")
-    project = repo.create_project("Rig A", "HMF", autonomy="autonomous",
-                                  drive_folder_id=root, merit_site_id=SITE)
+    project = repo.create_project(
+        "Rig A", "HMF", autonomy="autonomous", drive_folder_id=root, merit_site_id=SITE
+    )
     repo.set_joint_serial(repo.get_or_create_joint(project.id, SHORT).id, SERIAL)
     _photograph(drive, project)
 
@@ -362,7 +375,7 @@ def test_an_autonomous_project_goes_all_the_way_to_merit(repo, drive, merit):
     assert run.approved == 1 and run.uploaded == 1
     [record] = repo.merit_uploads_for(_joint(repo, project).id)
     assert record.status == "saved"
-    assert record.uploaded_by is None                       # the system did it
+    assert record.uploaded_by is None  # the system did it
     uploaded = [e for e in repo.audit if e["event"] == "merit.uploaded"]
     assert uploaded[0]["actor"] == "system"
 
@@ -401,8 +414,7 @@ def test_the_site_is_looked_up_once_per_pass(repo, drive):
     run_project(repo, drive, ByWidth(), project.id)
     _approve(repo, project)
     j18 = service.current_sheets(repo, repo.get_or_create_joint(project.id, "J18").id)
-    upload.approve_joint(repo, project.id, "J18", DI,
-                         {t: s.content_hash for t, s in j18.items()})
+    upload.approve_joint(repo, project.id, "J18", DI, {t: s.content_hash for t, s in j18.items()})
 
     run = run_project(repo, drive, ByWidth(), project.id, merit=merit)
 
@@ -437,6 +449,7 @@ def test_without_merit_configured_the_pass_still_runs(repo, drive):
 # Configuration
 # ---------------------------------------------------------------------------
 
+
 def test_importing_serials_is_recorded(repo, drive):
     project = _ready_project(repo, drive, serial=None)
 
@@ -459,6 +472,7 @@ def test_a_blank_serial_is_rejected_whole(repo, drive):
 # Over HTTP
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture
 def client(repo, drive, merit):
     app.dependency_overrides[get_repository] = lambda: repo
@@ -474,14 +488,13 @@ def test_approve_then_upload_over_http(client, repo, drive, merit):
     project = _ready_project(repo, drive)
     base = f"/api/projects/{project.id}/joints/{SHORT}"
 
-    assert client.post(f"{base}/merit-upload").status_code == 409   # unapproved
-    assert client.post(f"{base}/approve",
-                       json=_reviewed(repo, project)).json() == {"approved": 3}
+    assert client.post(f"{base}/merit-upload").status_code == 409  # unapproved
+    assert client.post(f"{base}/approve", json=_reviewed(repo, project)).json() == {"approved": 3}
 
     r = client.post(f"{base}/merit-upload")
     assert r.status_code == 200
     assert r.json()["status"] == "saved"
-    assert client.post(f"{base}/merit-upload").status_code == 409   # again
+    assert client.post(f"{base}/merit-upload").status_code == 409  # again
     assert client.post(f"{base}/merit-upload?force=true").status_code == 200
 
     history = client.get(f"{base}/history").json()
@@ -513,8 +526,10 @@ def test_a_stranger_cannot_upload_and_merit_is_never_asked(client, repo, drive, 
     project = _ready_project(repo, drive)
     _approve(repo, project)
 
-    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/merit-upload",
-                    headers={"Authorization": "Bearer op-stranger"})
+    r = client.post(
+        f"/api/projects/{project.id}/joints/{SHORT}/merit-upload",
+        headers={"Authorization": "Bearer op-stranger"},
+    )
 
     assert r.status_code == 404
     assert merit.lookups == 0 and merit.created == []
@@ -523,10 +538,13 @@ def test_a_stranger_cannot_upload_and_merit_is_never_asked(client, repo, drive, 
 def test_site_and_serials_over_http(client, repo, drive):
     project = _ready_project(repo, drive, site=None, serial=None)
 
-    assert client.put(f"/api/projects/{project.id}/merit-site",
-                      json={"site_id": "site-9"}).status_code == 200
-    assert client.put(f"/api/projects/{project.id}/serials",
-                      json={SHORT: SERIAL}).json() == {"imported": 1}
+    assert (
+        client.put(f"/api/projects/{project.id}/merit-site", json={"site_id": "site-9"}).status_code
+        == 200
+    )
+    assert client.put(f"/api/projects/{project.id}/serials", json={SHORT: SERIAL}).json() == {
+        "imported": 1
+    }
     assert repo.get_project(project.id).merit_site_id == "site-9"
 
     [row] = client.get(f"/api/projects/{project.id}/queue").json()["joints"]
@@ -537,5 +555,6 @@ def test_site_and_serials_over_http(client, repo, drive):
 def _current_id(repo, project, photo_type):
     """The version a correction is made against: the current one."""
     from app.service import normalise_photo_type
+
     joint = repo.find_joint(project.id, SHORT)
     return repo.latest_extractions(joint.id)[normalise_photo_type(photo_type)].id

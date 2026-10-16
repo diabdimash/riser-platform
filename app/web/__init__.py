@@ -13,8 +13,7 @@ from fastapi import Request
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from .pages import (LoginRequired, PageForbidden, PageNotFound, page,
-                    router)
+from .pages import LoginRequired, PageForbidden, PageNotFound, page, router
 from .review import router as review_router
 
 STATIC = Path(__file__).parent / "static"
@@ -30,6 +29,7 @@ def install(app) -> None:
         # How long the server took, visible in the browser's network panel.
         # Slowness is fixed by measuring where it is, not by guessing.
         import time
+
         started = time.perf_counter()
         response = await call_next(request)
         took = (time.perf_counter() - started) * 1000
@@ -38,17 +38,21 @@ def install(app) -> None:
 
     @app.exception_handler(LoginRequired)
     async def _login(request: Request, exc: LoginRequired):
-        return RedirectResponse(f"/login?next={quote(exc.next_path)}",
-                                status_code=303)
+        return RedirectResponse(f"/login?next={quote(exc.next_path)}", status_code=303)
 
     @app.exception_handler(PageNotFound)
     async def _not_found(request: Request, exc: PageNotFound):
         # The same answer for "does not exist" and "not yours" (ADR-0006).
-        return page(request, "error.html", status_code=404,
-                    title="Not found",
-                    message="There is no such page, or it is not shared with you.")
+        return page(
+            request,
+            "error.html",
+            status_code=404,
+            title="Not found",
+            message="There is no such page, or it is not shared with you.",
+        )
 
     @app.exception_handler(PageForbidden)
     async def _forbidden(request: Request, exc: PageForbidden):
-        return page(request, "error.html", status_code=403,
-                    title="Not allowed", message=exc.message)
+        return page(
+            request, "error.html", status_code=403, title="Not allowed", message=exc.message
+        )

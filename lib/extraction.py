@@ -1,4 +1,3 @@
-
 """Vision-model extraction of inspection findings from a riser photo.
 
 This module owns the API call and the JSON parsing. The per-model
@@ -16,11 +15,10 @@ import re
 
 from PIL import Image
 
-from .domain import Extraction, Finding, DamageClause
+from . import inspectors as inspector_registry
+from .domain import DamageClause, Extraction, Finding
 from .models import get_spec
 from .vision import ApiVisionExtractor, VisionExtractor
-from . import inspectors as inspector_registry
-
 
 # ----------------------------------------------------------------------
 # Backward-compatible module-level prompt constant.
@@ -38,6 +36,7 @@ EXTRACTION_PROMPT = get_spec("HMF").vision_prompt
 # ----------------------------------------------------------------------
 # JSON -> domain objects
 # ----------------------------------------------------------------------
+
 
 def _clause_from_json(raw: dict, spec, warnings: list = None) -> DamageClause:
     """Build a DamageClause from one JSON clause object.
@@ -64,6 +63,7 @@ def _clause_from_json(raw: dict, spec, warnings: list = None) -> DamageClause:
     explicitly so the right damage-code canonicalization is used.
     """
     from .notation import _damage_canonical
+
     damage_canonical = _damage_canonical(spec)
 
     damage = raw.get("damage") or raw.get("type") or ""
@@ -132,9 +132,7 @@ def _resolve_signature(raw, warnings: list) -> str | None:
     if raw is None:
         return None
     if not isinstance(raw, str):
-        warnings.append(
-            f"Inspector signature is not a string: {raw!r}; ignored."
-        )
+        warnings.append(f"Inspector signature is not a string: {raw!r}; ignored.")
         return None
     candidate = raw.strip()
     if not candidate:
@@ -143,9 +141,7 @@ def _resolve_signature(raw, warnings: list) -> str | None:
     if candidate.upper().startswith("INSP-"):
         candidate = candidate[5:].strip()
     if not _SIGNATURE_RE.match(candidate):
-        warnings.append(
-            f"Inspector signature {raw!r} is not 2-3 letters; ignored."
-        )
+        warnings.append(f"Inspector signature {raw!r} is not 2-3 letters; ignored.")
         return None
     initials = candidate.upper()
     if inspector_registry.lookup(initials) is None:
@@ -179,6 +175,7 @@ def _parse_finding(raw: dict, spec) -> Finding:
     explicitly so the right component alias resolution is used.
     """
     from .notation import resolve_component
+
     s = spec
 
     clauses_raw = raw.get("clauses")
@@ -187,10 +184,7 @@ def _parse_finding(raw: dict, spec) -> Finding:
 
     # Collect clause-level warnings from the JSON builder.
     clause_warnings = []
-    clauses = [
-        _clause_from_json(c, s, warnings=clause_warnings)
-        for c in clauses_raw if c
-    ]
+    clauses = [_clause_from_json(c, s, warnings=clause_warnings) for c in clauses_raw if c]
 
     # Legacy: if model still outputs finding-level condition, use it as
     # fallback for clauses that lack their own condition.
@@ -247,6 +241,7 @@ def _parse_finding(raw: dict, spec) -> Finding:
 # Main extraction function
 # ----------------------------------------------------------------------
 
+
 def extract_from_image(
     img: Image.Image,
     api_key: str,
@@ -302,11 +297,7 @@ def extract_from_image(
         )
 
     findings = [_parse_finding(f, spec) for f in data.get("findings", [])]
-    all_warnings = (
-        fallback_warnings
-        + (data.get("warnings", []) or [])
-        + parse_warnings
-    )
+    all_warnings = fallback_warnings + (data.get("warnings", []) or []) + parse_warnings
 
     # ─────────────────────────────────────────────────────────────────
     # Inspector signature.
@@ -381,11 +372,12 @@ def extract_from_image(
     # may write "RH-BOX" or "RHBOX", and upper-casing alone silently skipped
     # the RH expected-components check for those spellings.
     from .notation import parse_photo_type
-    photo_type = parse_photo_type(
-        (data.get("photo_type") or "").replace("_", " ")) or ""
+
+    photo_type = parse_photo_type((data.get("photo_type") or "").replace("_", " ")) or ""
     expected = set(spec.expected_components.get(photo_type, frozenset()))
     if expected and findings:
         from .notation import resolve_component
+
         found_comps = set()
         for f in findings:
             resolved = resolve_component(f.component, spec)
@@ -413,6 +405,7 @@ def extract_from_image(
 # Robust JSON parser (handles extra prose, trailing content, etc.)
 # ----------------------------------------------------------------------
 
+
 def _robust_json_parse(text: str):
     """Parse the model's response tolerantly. Returns (data, warnings)."""
     # Fast path: strict parse
@@ -431,20 +424,16 @@ def _robust_json_parse(text: str):
     try:
         obj, end = decoder.raw_decode(candidate)
         trailing = candidate[end:].strip()
-        return obj, [
-            f"Extra content after JSON ({len(trailing)} chars); used first object only."
-        ]
+        return obj, [f"Extra content after JSON ({len(trailing)} chars); used first object only."]
     except json.JSONDecodeError:
         pass
 
     # Recovery: trim to last '}'
     last_brace = text.rfind("}")
     if last_brace != -1:
-        trimmed = text[first_brace:last_brace + 1]
+        trimmed = text[first_brace : last_brace + 1]
         try:
-            return json.loads(trimmed), [
-                "Trimmed extra content to extract JSON object."
-            ]
+            return json.loads(trimmed), ["Trimmed extra content to extract JSON object."]
         except json.JSONDecodeError:
             pass
 

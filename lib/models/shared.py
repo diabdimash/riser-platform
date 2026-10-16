@@ -50,21 +50,32 @@ from shared, never from each other.
 # this if they ever add a model-specific damage code, but in practice
 # new codes belong here.
 
-DAMAGE_CODES = frozenset({
-    "GS", "Scor", "Gal", "MD", "Cor", "Pit", "TD", "HP", "REPLACE", "Slick",
-})
+DAMAGE_CODES = frozenset(
+    {
+        "GS",
+        "Scor",
+        "Gal",
+        "MD",
+        "Cor",
+        "Pit",
+        "TD",
+        "HP",
+        "REPLACE",
+        "Slick",
+    }
+)
 
 DAMAGE_NAMES = {
-    "GS":      "galling and scoring",
-    "Scor":    "scoring",
-    "Gal":     "galling",
-    "Pit":     "pitting",
-    "Cor":     "corrosion",
-    "MD":      "mechanical damage",
-    "TD":      "thread damage",
-    "HP":      "heavy polishing",
+    "GS": "galling and scoring",
+    "Scor": "scoring",
+    "Gal": "galling",
+    "Pit": "pitting",
+    "Cor": "corrosion",
+    "MD": "mechanical damage",
+    "TD": "thread damage",
+    "HP": "heavy polishing",
     "REPLACE": "component needs to be replaced",
-    "Slick":   "Slick Joint, no buoyancy",
+    "Slick": "Slick Joint, no buoyancy",
 }
 
 
@@ -124,22 +135,22 @@ BASE_COMPONENTS = {
     "MT": "Main Tube",
     "H1": "Hydraulic Line 1",
     "H2": "Hydraulic Line 2",
-    "C":  "Choke Line",
-    "K":  "Kill Line",
-    "B":  "Booster (Mud Boost)",
+    "C": "Choke Line",
+    "K": "Kill Line",
+    "B": "Booster (Mud Boost)",
     "LP": "Lifting Tool Profile",
     "FL": "Flange",
     "RH": "Riser Hardware",
     # RH sub-components
-    "TI":  "Threaded Inserts",
-    "RW":  "Retaining Washer",
-    "SL":  "Spirolox",
+    "TI": "Threaded Inserts",
+    "RW": "Retaining Washer",
+    "SL": "Spirolox",
     "ARK": "Anti-Rotation Key",
-    "TC":  "Thrust Collar",
-    "LC":  "Locking Collar",
-    "AC":  "Aux Line Clamp",
-    "BM":  "Buoyancy Module",
-    "EC":  "External Coating",
+    "TC": "Thrust Collar",
+    "LC": "Locking Collar",
+    "AC": "Aux Line Clamp",
+    "BM": "Buoyancy Module",
+    "EC": "External Coating",
 }
 
 
@@ -158,23 +169,23 @@ BASE_COMPONENTS = {
 # building its component_aliases.
 
 BASE_COMPONENT_ALIASES = {
-    "CK":       "C",
-    "Ch":       "C",
-    "Choke":    "C",
-    "Kill":     "K",
-    "MB":       "B",
-    "Boost":    "B",
-    "Booster":  "B",
+    "CK": "C",
+    "Ch": "C",
+    "Choke": "C",
+    "Kill": "K",
+    "MB": "B",
+    "Boost": "B",
+    "Booster": "B",
     "Maintube": "MT",
-    "Main":     "MT",
-    "LTP":      "LP",
-    "LT":       "LP",
-    "INS":      "TI",
-    "AS":       "LC",       # legacy: Adjustment Sleeves → Locking Collar
-    "RG":       "BM",       # Riser Guard routes to BM cells
+    "Main": "MT",
+    "LTP": "LP",
+    "LT": "LP",
+    "INS": "TI",
+    "AS": "LC",  # legacy: Adjustment Sleeves → Locking Collar
+    "RG": "BM",  # Riser Guard routes to BM cells
     "SPIROLOX": "SL",
-    "ARC":      "ARK",      # OCR misread
-    "AR":       "ARK",      # shorthand
+    "ARC": "ARK",  # OCR misread
+    "AR": "ARK",  # shorthand
 }
 
 
@@ -220,18 +231,18 @@ BASE_LOCATION_ZONE_CLAMPS = {
 BASE_RH_SUBCOMPONENTS = frozenset({"TI", "RW", "SL", "ARK", "TC", "LC", "AC"})
 
 BASE_RH_SUBCOMPONENT_NAMES = {
-    "TI":  "Threaded Inserts",
-    "RW":  "Retaining Washer",
-    "SL":  "Spirolox",
+    "TI": "Threaded Inserts",
+    "RW": "Retaining Washer",
+    "SL": "Spirolox",
     "ARK": "Anti-Rotation Key",
-    "TC":  "Thrust Collar",
-    "LC":  "Locking Collar",
+    "TC": "Thrust Collar",
+    "LC": "Locking Collar",
     # AC (Aux Line Clamp) is OPTIONAL — present on some joints, both
     # Box and Pin. It is a graded subcomponent (same level as TC), so
     # it carries a condition and folds into the RH roll-up. Being
     # optional, it is deliberately NOT in any expected_components set,
     # so its absence never raises a missing-component warning.
-    "AC":  "Aux Line Clamp",
+    "AC": "Aux Line Clamp",
 }
 
 

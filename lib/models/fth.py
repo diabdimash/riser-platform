@@ -33,10 +33,9 @@ DPG status: placeholder.
     * the vision-prompt section below
 """
 
-from . import shared
 from . import hmf as _hmf
+from . import shared
 from .base import ModelSpec
-
 
 # ---------------------------------------------------------------------
 # Vision prompt — FT-H
@@ -157,9 +156,7 @@ _FTH_DAMAGE_NAMES = shared.DAMAGE_NAMES
 # accepts both, but the fill layer rejects DP on anything other than
 # SS findings with a warning.
 
-_FTH_LOCATION_QUALIFIERS = frozenset(
-    set(shared.BASE_LOCATION_QUALIFIERS) | {"DPG", "DP"}
-)
+_FTH_LOCATION_QUALIFIERS = frozenset(set(shared.BASE_LOCATION_QUALIFIERS) | {"DPG", "DP"})
 
 _FTH_LOCATION_NAMES = dict(shared.BASE_LOCATION_NAMES)
 _FTH_LOCATION_NAMES["DPG"] = "dowel pin groove"
@@ -185,16 +182,12 @@ _FTH_LOCATION_ZONE_CLAMPS["DP"] = ["A"]
 
 SPEC = ModelSpec(
     name="FTH",
-
     components=_FTH_COMPONENTS,
     component_aliases=_FTH_COMPONENT_ALIASES,
-
     damage_codes=_FTH_DAMAGE_CODES,
     damage_names=_FTH_DAMAGE_NAMES,
-
     location_qualifiers=_FTH_LOCATION_QUALIFIERS,
     location_names=_FTH_LOCATION_NAMES,
-
     # SG/TB still Box-only (universal). DPG and DP are Pin-only additions.
     # DP additionally is SS-only (enforced at fill time, not in the spec).
     box_only_locations=shared.BOX_ONLY_LOCATIONS_BASE,
@@ -206,28 +199,24 @@ SPEC = ModelSpec(
     # and into TI on Pin.
     box_only_components=frozenset({"RW"}),
     pin_only_components=frozenset({"TI", "SL"}),
-
     # LE clamps to C (universal). DPG and DP clamp to A on the Pin side
     # (matches the placeholder DPG spec; DP per the published B.5 SS
     # routing matrix where only zone A is meaningful on the SS section).
     location_zone_clamps=_FTH_LOCATION_ZONE_CLAMPS,
     damage_zone_clamps=shared.DAMAGE_ZONE_CLAMPS,
-
     # SL/ARK are part of FT-H's RH composition (same as HMF, but
     # declared independently because RH composition is the kind of
     # thing future models might genuinely differ on).
     rh_subcomponents=shared.BASE_RH_SUBCOMPONENTS,
     rh_subcomponent_names=shared.BASE_RH_SUBCOMPONENT_NAMES,
     rh_whole_joint=shared.RH_WHOLE_JOINT,
-
     expected_components={
         # No LP expected on FT-H Box: there's no LP section in the
         # template. LP on Pin still expected (FT-H Pin has LP on MT).
-        "BOX":    frozenset({"H1", "H2", "C", "K", "B", "MT"}),
-        "PIN":    frozenset({"H1", "H2", "C", "K", "B", "MT", "LP"}),
+        "BOX": frozenset({"H1", "H2", "C", "K", "B", "MT"}),
+        "PIN": frozenset({"H1", "H2", "C", "K", "B", "MT", "LP"}),
         "RH BOX": frozenset({"RW", "ARK", "TC", "BM", "EC"}),
         "RH PIN": frozenset({"TI", "SL", "ARK", "TC", "LC", "BM", "EC"}),
     },
-
     vision_prompt=_FTH_EXTRACTION_PROMPT,
 )

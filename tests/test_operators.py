@@ -23,7 +23,7 @@ from app.api import (
     get_extractor,
     get_repository,
 )
-from app.auth import FakeAuthenticator, InvalidToken, Operator, SupabaseAuthenticator
+from app.auth import FakeAuthenticator, InvalidToken, SupabaseAuthenticator
 from app.drive import FakeDrive
 from app.repository import InMemoryRepository
 
@@ -40,20 +40,29 @@ def _png():
 def _if_match(client, project, who, angle="BOX"):
     """The current version of a photo, as an API client learns it: from the
     history, which lists every version's extraction_id."""
-    history = client.get(f"/api/projects/{project.id}/joints/{SHORT}/history",
-                         headers=_as(who)).json()
+    history = client.get(
+        f"/api/projects/{project.id}/joints/{SHORT}/history", headers=_as(who)
+    ).json()
     latest = [v for v in history["findings_versions"] if v["photo_type"] == angle][-1]
     return {"If-Match": latest["extraction_id"]}
 
 
 def _canned(photo_type, condition=3):
-    return json.dumps({
-        "joint_number": SHORT, "photo_type": photo_type, "signature": "DA",
-        "findings": [{"component": "K", "raw_text": f"K-{condition}#",
-                      "clauses": [{"damage": "Pit", "zones": ["A"],
-                                   "condition": condition}]}],
-        "warnings": [],
-    })
+    return json.dumps(
+        {
+            "joint_number": SHORT,
+            "photo_type": photo_type,
+            "signature": "DA",
+            "findings": [
+                {
+                    "component": "K",
+                    "raw_text": f"K-{condition}#",
+                    "clauses": [{"damage": "Pit", "zones": ["A"], "condition": condition}],
+                }
+            ],
+            "warnings": [],
+        }
+    )
 
 
 class _Queued:
@@ -96,7 +105,7 @@ def client(repo, drive):
     app.dependency_overrides[get_extractor] = lambda: _Queued(responses)
     app.dependency_overrides[get_authenticator] = lambda: FakeAuthenticator()
     c = TestClient(app)
-    c.queue = responses            # type: ignore[attr-defined]
+    c.queue = responses  # type: ignore[attr-defined]
     yield c
     app.dependency_overrides.clear()
 
@@ -118,13 +127,13 @@ def _seed(client, project, photo_type="BOX", condition=3):
 # Identity
 # ---------------------------------------------------------------------------
 
+
 def test_a_request_without_a_token_is_refused(client, project):
     assert client.get(f"/api/projects/{project.id}/queue").status_code == 401
 
 
 def test_a_malformed_authorization_header_is_refused(client, project):
-    r = client.get(f"/api/projects/{project.id}/queue",
-                   headers={"Authorization": "Basic hunter2"})
+    r = client.get(f"/api/projects/{project.id}/queue", headers={"Authorization": "Basic hunter2"})
     assert r.status_code == 401
 
 
@@ -147,6 +156,7 @@ def test_me_returns_the_signed_in_operator(client):
 # Membership — the check that RLS cannot make for us
 # ---------------------------------------------------------------------------
 
+
 def test_a_stranger_cannot_read_a_project_queue(client, project):
     """Authenticated is not authorised.
 
@@ -161,14 +171,14 @@ def test_a_stranger_cannot_edit_findings(client, project):
     _seed(client, project)
     r = client.put(
         f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
-        json={"findings": []}, headers=_as(STRANGER),
+        json={"findings": []},
+        headers=_as(STRANGER),
     )
     assert r.status_code == 404
 
 
 def test_a_stranger_cannot_claim_a_joint(client, project):
-    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim",
-                    headers=_as(STRANGER))
+    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(STRANGER))
     assert r.status_code == 404
 
 
@@ -180,8 +190,9 @@ def test_a_non_member_gets_404_not_403(client, project):
     same thing to a stranger as a genuinely wrong id does.
     """
     real = client.get(f"/api/projects/{project.id}/queue", headers=_as(STRANGER))
-    fake = client.get("/api/projects/00000000-0000-0000-0000-000000000000/queue",
-                      headers=_as(STRANGER))
+    fake = client.get(
+        "/api/projects/00000000-0000-0000-0000-000000000000/queue", headers=_as(STRANGER)
+    )
     assert real.status_code == fake.status_code == 404
     assert real.json() == fake.json()
 
@@ -190,17 +201,16 @@ def test_a_non_member_gets_404_not_403(client, project):
 # Claims — advisory
 # ---------------------------------------------------------------------------
 
+
 def test_claiming_a_free_joint_succeeds(client, project):
-    body = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim",
-                       headers=_as(DI)).json()
+    body = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI)).json()
     assert body["granted"] is True
     assert body["held_by"] == DI
 
 
 def test_a_second_operator_is_told_who_holds_it(client, project):
     client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
-    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim",
-                    headers=_as(LUKE))
+    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(LUKE))
 
     # 200, not 409: the request succeeded and the answer is that somebody got
     # there first. That is information, not an error.
@@ -218,37 +228,39 @@ def test_a_claim_does_not_prevent_the_other_operator_working(client, project):
     _seed(client, project)
     client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
 
-    r = client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
-                   json={"findings": []},
-                   headers={**_as(LUKE), **_if_match(client, project, LUKE)})
+    r = client.put(
+        f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
+        json={"findings": []},
+        headers={**_as(LUKE), **_if_match(client, project, LUKE)},
+    )
 
     assert r.status_code == 200
     assert r.json()["edited_by"] == LUKE
 
 
 def test_re_claiming_your_own_joint_extends_it(client, project):
-    first = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim",
-                        headers=_as(DI)).json()
-    again = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim",
-                        headers=_as(DI)).json()
+    first = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI)).json()
+    again = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI)).json()
     assert again["granted"] is True
     assert again["expires_at"] >= first["expires_at"]
 
 
 def test_releasing_frees_the_joint(client, project):
     client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
-    assert client.delete(f"/api/projects/{project.id}/joints/{SHORT}/claim",
-                         headers=_as(DI)).json()["released"] is True
+    assert (
+        client.delete(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI)).json()[
+            "released"
+        ]
+        is True
+    )
 
-    body = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim",
-                       headers=_as(LUKE)).json()
+    body = client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(LUKE)).json()
     assert body["granted"] is True
 
 
 def test_you_cannot_release_somebody_elses_claim(client, project):
     client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
-    r = client.delete(f"/api/projects/{project.id}/joints/{SHORT}/claim",
-                      headers=_as(LUKE))
+    r = client.delete(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(LUKE))
     assert r.json()["released"] is False
 
 
@@ -256,16 +268,28 @@ def test_you_cannot_release_somebody_elses_claim(client, project):
 # Editing findings — append, attributed
 # ---------------------------------------------------------------------------
 
+
 def test_saving_findings_appends_a_version_attributed_to_the_operator(client, project, repo):
     _seed(client, project, condition=3)
 
-    edited = {"photo_type": "BOX", "findings": [
-        {"component": "K", "condition": 5, "raw_text": "K-5#",
-         "clauses": [{"damage": "Pit", "zones": ["A"], "condition": 5}]}
-    ], "warnings": []}
+    edited = {
+        "photo_type": "BOX",
+        "findings": [
+            {
+                "component": "K",
+                "condition": 5,
+                "raw_text": "K-5#",
+                "clauses": [{"damage": "Pit", "zones": ["A"], "condition": 5}],
+            }
+        ],
+        "warnings": [],
+    }
 
-    r = client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
-                   json=edited, headers={**_as(DI), **_if_match(client, project, DI)})
+    r = client.put(
+        f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
+        json=edited,
+        headers={**_as(DI), **_if_match(client, project, DI)},
+    )
 
     assert r.status_code == 200
     assert r.json()["version"] == 2
@@ -279,29 +303,43 @@ def test_saving_findings_appends_a_version_attributed_to_the_operator(client, pr
     entry = repo.audit[-1]
     assert entry["event"] == "findings.edited"
     assert entry["operator_id"] == DI
-    assert {"photo_type": "BOX", "from_version": 1,
-                               "to_version": 2}.items() <= entry["detail"].items()
+    assert {"photo_type": "BOX", "from_version": 1, "to_version": 2}.items() <= entry[
+        "detail"
+    ].items()
 
 
 def test_editing_a_photo_type_with_no_findings_is_rejected(client, project):
-    _seed(client, project)              # a joint with a BOX reading, no PIN
-    r = client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/PIN",
-                   json={"findings": []}, headers={**_as(DI), "If-Match": "any"})
+    _seed(client, project)  # a joint with a BOX reading, no PIN
+    r = client.put(
+        f"/api/projects/{project.id}/joints/{SHORT}/findings/PIN",
+        json={"findings": []},
+        headers={**_as(DI), "If-Match": "any"},
+    )
     assert r.status_code == 422
 
 
 def test_generated_sheets_use_the_edited_findings(client, project):
     """The point of the whole review step."""
     _seed(client, project, condition=3)
-    edited = {"photo_type": "BOX", "findings": [
-        {"component": "K", "condition": 5, "raw_text": "K-5#",
-         "clauses": [{"damage": "Pit", "zones": ["A"], "condition": 5}]}
-    ], "warnings": []}
-    client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
-               json=edited, headers={**_as(DI), **_if_match(client, project, DI)})
+    edited = {
+        "photo_type": "BOX",
+        "findings": [
+            {
+                "component": "K",
+                "condition": 5,
+                "raw_text": "K-5#",
+                "clauses": [{"damage": "Pit", "zones": ["A"], "condition": 5}],
+            }
+        ],
+        "warnings": [],
+    }
+    client.put(
+        f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
+        json=edited,
+        headers={**_as(DI), **_if_match(client, project, DI)},
+    )
 
-    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets",
-                    headers=_as(DI))
+    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets", headers=_as(DI))
     assert r.status_code == 200
     with zipfile.ZipFile(io.BytesIO(r.content)) as z:
         assert z.read(f"BOX_{SHORT}.xlsx")[:2] == b"PK"
@@ -311,12 +349,12 @@ def test_generated_sheets_use_the_edited_findings(client, project):
 # The queue
 # ---------------------------------------------------------------------------
 
+
 def test_the_queue_shows_state_and_who_holds_what(client, project):
     _seed(client, project, condition=4)
     client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
 
-    rows = client.get(f"/api/projects/{project.id}/queue",
-                      headers=_as(LUKE)).json()["joints"]
+    rows = client.get(f"/api/projects/{project.id}/queue", headers=_as(LUKE)).json()["joints"]
 
     assert len(rows) == 1
     row = rows[0]
@@ -329,12 +367,13 @@ def test_the_queue_shows_state_and_who_holds_what(client, project):
 
 def test_the_queue_marks_a_joint_an_operator_has_edited(client, project):
     _seed(client, project)
-    client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
-               json={"photo_type": "BOX", "findings": [], "warnings": []},
-               headers={**_as(DI), **_if_match(client, project, DI)})
+    client.put(
+        f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
+        json={"photo_type": "BOX", "findings": [], "warnings": []},
+        headers={**_as(DI), **_if_match(client, project, DI)},
+    )
 
-    rows = client.get(f"/api/projects/{project.id}/queue",
-                      headers=_as(DI)).json()["joints"]
+    rows = client.get(f"/api/projects/{project.id}/queue", headers=_as(DI)).json()["joints"]
     assert rows[0]["edited"] is True
 
 
@@ -347,10 +386,12 @@ def test_the_queue_marks_a_joint_an_operator_has_edited(client, project):
 # verification — the real PyJWT decode runs on every token here.
 
 PROJECT = "https://abc.supabase.co"
+LEGACY_SECRET = "legacy-project-shared-secret-32-bytes"
 
 
 def _ec_key():
     from cryptography.hazmat.primitives.asymmetric import ec
+
     return ec.generate_private_key(ec.SECP256R1())
 
 
@@ -365,20 +406,26 @@ class _Keys:
 
 
 def _claims(**extra):
-    return {"sub": "user-123", "email": "di@example.com",
-            "aud": "authenticated", "iss": f"{PROJECT}/auth/v1",
-            "user_metadata": {"full_name": "Di Abdimash"}, **extra}
+    return {
+        "sub": "user-123",
+        "email": "di@example.com",
+        "aud": "authenticated",
+        "iss": f"{PROJECT}/auth/v1",
+        "user_metadata": {"full_name": "Di Abdimash"},
+        **extra,
+    }
 
 
 def _signed(private_key, **extra):
     import jwt
-    return jwt.encode(_claims(**extra), private_key, algorithm="ES256",
-                      headers={"kid": "k1"})
+
+    return jwt.encode(_claims(**extra), private_key, algorithm="ES256", headers={"kid": "k1"})
 
 
 def _auth(public_key=None, legacy_secret=None):
-    return SupabaseAuthenticator(PROJECT, legacy_secret=legacy_secret,
-                                 jwks_client=_Keys(public_key))
+    return SupabaseAuthenticator(
+        PROJECT, legacy_secret=legacy_secret, jwks_client=_Keys(public_key)
+    )
 
 
 def test_a_token_signed_with_the_projects_key_is_accepted():
@@ -394,6 +441,7 @@ def test_a_token_from_a_slightly_fast_clock_is_accepted():
     """Found on the first real sign-in: Supabase's clock ran a second ahead
     of ours, and a token "issued in the future" was refused."""
     import time
+
     key = _ec_key()
     token = _signed(key, iat=int(time.time()) + 5)
 
@@ -402,6 +450,7 @@ def test_a_token_from_a_slightly_fast_clock_is_accepted():
 
 def test_a_token_issued_well_in_the_future_is_still_refused():
     import time
+
     key = _ec_key()
     token = _signed(key, iat=int(time.time()) + 600)
 
@@ -411,6 +460,7 @@ def test_a_token_issued_well_in_the_future_is_still_refused():
 
 def test_an_expired_token_is_refused():
     import time
+
     key = _ec_key()
     token = _signed(key, exp=int(time.time()) - 600)
 
@@ -436,6 +486,7 @@ def test_a_token_from_another_supabase_project_is_refused():
 
 def test_an_unsigned_token_is_refused():
     import jwt
+
     token = jwt.encode(_claims(), None, algorithm="none")
 
     with pytest.raises(InvalidToken):
@@ -445,7 +496,8 @@ def test_an_unsigned_token_is_refused():
 def test_hs256_is_refused_unless_a_legacy_secret_is_configured():
     """Otherwise anyone could pick HS256 and sign with a key they chose."""
     import jwt
-    token = jwt.encode(_claims(), "anything", algorithm="HS256")
+
+    token = jwt.encode(_claims(), "any-secret-the-attacker-picked-32b!", algorithm="HS256")
 
     with pytest.raises(InvalidToken):
         _auth(_ec_key().public_key()).authenticate(token)
@@ -453,38 +505,49 @@ def test_hs256_is_refused_unless_a_legacy_secret_is_configured():
 
 def test_legacy_projects_still_work_with_their_shared_secret():
     import jwt
-    token = jwt.encode(_claims(), "shh", algorithm="HS256")
 
-    assert _auth(legacy_secret="shh").authenticate(token).id == "user-123"
+    token = jwt.encode(_claims(), LEGACY_SECRET, algorithm="HS256")
+
+    assert _auth(legacy_secret=LEGACY_SECRET).authenticate(token).id == "user-123"
 
 
 def test_a_token_signed_with_the_wrong_secret_is_refused():
     import jwt
-    token = jwt.encode(_claims(), "not-our-secret", algorithm="HS256")
+
+    token = jwt.encode(_claims(), "a-different-secret-of-proper-length-xx", algorithm="HS256")
 
     with pytest.raises(InvalidToken):
-        _auth(legacy_secret="shh").authenticate(token)
-
+        _auth(legacy_secret=LEGACY_SECRET).authenticate(token)
 
 
 # ---------------------------------------------------------------------------
 # The API corrects by the same rules as the pages
 # ---------------------------------------------------------------------------
 
+
 def test_an_api_correction_must_name_the_version_it_corrects(client, project):
     _seed(client, project)
-    r = client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
-                   json={"findings": []}, headers=_as(DI))
+    r = client.put(
+        f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
+        json={"findings": []},
+        headers=_as(DI),
+    )
     assert r.status_code == 428
 
 
 def test_an_api_correction_to_a_version_that_moved_on_is_refused(client, project):
     _seed(client, project)
     stale = _if_match(client, project, DI)
-    client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
-               json={"findings": []}, headers={**_as(DI), **stale})
+    client.put(
+        f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
+        json={"findings": []},
+        headers={**_as(DI), **stale},
+    )
 
-    r = client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
-                   json={"findings": []}, headers={**_as(LUKE), **stale})
+    r = client.put(
+        f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
+        json={"findings": []},
+        headers={**_as(LUKE), **stale},
+    )
 
     assert r.status_code == 412

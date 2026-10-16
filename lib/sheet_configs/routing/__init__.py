@@ -1,5 +1,3 @@
-
-
 """Routing matrices, per model.
 
 Each model has its own complete set of matrices. There is no sharing
@@ -28,8 +26,8 @@ Sentinels:
     NA  = combination is not valid; clause is dropped with a warning
 """
 
-from . import hmf as _hmf
 from . import fth as _fth
+from . import hmf as _hmf
 
 # Re-export the sentinels at the package level so callers keep
 # importing them from `routing` as before.

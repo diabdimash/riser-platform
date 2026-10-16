@@ -24,15 +24,16 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Optional, Protocol
+from typing import Protocol
 
 
 @dataclass(frozen=True)
 class Operator:
     """A signed-in person. ``id`` is the Supabase auth user id."""
+
     id: str
-    email: Optional[str] = None
-    name: Optional[str] = None
+    email: str | None = None
+    name: str | None = None
 
     @property
     def display_name(self) -> str:
@@ -70,8 +71,13 @@ class SupabaseAuthenticator:
     other Supabase project is validly signed, just not by us.
     """
 
-    def __init__(self, project_url: str, legacy_secret: Optional[str] = None,
-                 audience: str = "authenticated", jwks_client=None):
+    def __init__(
+        self,
+        project_url: str,
+        legacy_secret: str | None = None,
+        audience: str = "authenticated",
+        jwks_client=None,
+    ):
         self._project_url = project_url.rstrip("/")
         self._issuer = f"{self._project_url}/auth/v1"
         self._legacy_secret = legacy_secret
@@ -79,7 +85,7 @@ class SupabaseAuthenticator:
         self._jwks_client = jwks_client
 
     @classmethod
-    def from_env(cls) -> "SupabaseAuthenticator":
+    def from_env(cls) -> SupabaseAuthenticator:
         """The process-wide instance, so the key cache outlives a request."""
         global _SHARED
         if _SHARED is None:
@@ -92,14 +98,16 @@ class SupabaseAuthenticator:
     def _jwks(self):
         if self._jwks_client is None:
             import jwt
+
             self._jwks_client = jwt.PyJWKClient(
                 f"{self._issuer}/.well-known/jwks.json",
-                cache_keys=True, lifespan=600,
+                cache_keys=True,
+                lifespan=600,
             )
         return self._jwks_client
 
     def authenticate(self, token: str) -> Operator:
-        import jwt          # PyJWT
+        import jwt  # PyJWT
 
         try:
             algorithm = jwt.get_unverified_header(token).get("alg")
@@ -110,7 +118,8 @@ class SupabaseAuthenticator:
             else:
                 raise InvalidToken(f"unacceptable algorithm {algorithm!r}")
             claims = jwt.decode(
-                token, key,
+                token,
+                key,
                 algorithms=[algorithm],
                 audience=self._audience,
                 issuer=self._issuer,
@@ -140,7 +149,7 @@ class SupabaseAuthenticator:
         )
 
 
-_SHARED: Optional[SupabaseAuthenticator] = None
+_SHARED: SupabaseAuthenticator | None = None
 
 
 class FakeAuthenticator:
@@ -150,7 +159,7 @@ class FakeAuthenticator:
     their id. It refuses the empty string so that "no token" still fails.
     """
 
-    def __init__(self, known: Optional[dict] = None):
+    def __init__(self, known: dict | None = None):
         self.known = known or {}
 
     def authenticate(self, token: str) -> Operator:

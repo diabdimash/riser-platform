@@ -16,7 +16,7 @@ from app.repository import InMemoryRepository
 from app.web import session as sess
 from app.web.pages import get_sessions
 
-BASE = "http://localhost:8000"          # PUBLIC_BASE_URL's default
+BASE = "http://localhost:8000"  # PUBLIC_BASE_URL's default
 SAME_SITE = {"Origin": BASE}
 
 
@@ -81,6 +81,7 @@ def _set_cookies(response) -> dict:
 # ---------------------------------------------------------------------------
 # Signing in
 # ---------------------------------------------------------------------------
+
 
 def test_pages_send_a_stranger_to_sign_in_and_back(client):
     r = client.get("/projects?x=1")
@@ -162,7 +163,7 @@ def test_an_expired_session_is_renewed_on_the_way_through(client):
 
     assert r.status_code == 200
     assert "Rig A" in r.text
-    assert sess.ACCESS_COOKIE in _set_cookies(r)        # the new one, written back
+    assert sess.ACCESS_COOKIE in _set_cookies(r)  # the new one, written back
 
 
 def test_a_dead_session_goes_back_to_sign_in(client):
@@ -187,11 +188,15 @@ def test_signing_out_ends_the_session_everywhere(client, sessions):
 # The cross-site guard
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("headers", [
-    {"Origin": "https://evil.example"},
-    {"Referer": "https://evil.example/page"},
-    {},
-])
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "https://evil.example"},
+        {"Referer": "https://evil.example/page"},
+        {},
+    ],
+)
 def test_a_change_from_another_site_is_refused(client, sessions, headers):
     """The browser sends our cookies with any site's form; this is the stop."""
     _signed_in(client)
@@ -205,6 +210,7 @@ def test_a_change_from_another_site_is_refused(client, sessions, headers):
 # ---------------------------------------------------------------------------
 # Projects and the dashboard
 # ---------------------------------------------------------------------------
+
 
 def test_projects_lists_only_your_own_with_your_role(client):
     r = _signed_in(client).get("/projects")

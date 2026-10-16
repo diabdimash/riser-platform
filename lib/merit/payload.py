@@ -35,12 +35,13 @@ Validation:
 
 import copy
 import logging
-from datetime import datetime, timezone, timedelta
-from typing import Optional, Dict, Any
+from datetime import datetime, timedelta, timezone
+from typing import Dict, Optional
 
 logger = logging.getLogger(__name__)
 
 MERIT_DATE_TZ = timezone(timedelta(hours=-5))
+
 
 def _today_midnight_epoch() -> int:
     """Epoch SECONDS for midnight of today in Merit's reference timezone."""
@@ -48,30 +49,31 @@ def _today_midnight_epoch() -> int:
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     return int(midnight.timestamp())
 
+
 # Our riser model → Merit's riserType enum value.
 # Reference: merton.data.risers.RiserType (view_inspectionedit.js).
 RISER_TYPE_FOR_MODEL = {
-    "HMF": 0,   # FLANGE
-    "FTH": 2,   # FT-H
+    "HMF": 0,  # FLANGE
+    "FTH": 2,  # FT-H
 }
 
 # Inspection kind → Merit's inspection type enum value.
 # Reference: merton.data.inspections.InspectionTypes (view_inspectionedit.js).
 INSPECTION_TYPE_FOR_KIND = {
     "standard": 2,  # Annual (canonical)
-    "annual":   2,  # synonym
-    "major":    1,
-    "adhoc":    3,
-    "ad_hoc":   3,  # synonym
+    "annual": 2,  # synonym
+    "major": 1,
+    "adhoc": 3,
+    "ad_hoc": 3,  # synonym
 }
 
 # Our component codes → Merit subComponent keys
 SIDE_COMPONENT_MAP = {
-    "C":  "chokeLine",
-    "K":  "killLine",
+    "C": "chokeLine",
+    "K": "killLine",
     "H1": "hydraulicLine1",
     "H2": "hydraulicLine2",
-    "B":  "mudBoost",
+    "B": "mudBoost",
     "MT": "mainTube",
     "RH": "ariserHardware",
 }
@@ -86,12 +88,12 @@ MT_COMPONENT_MAP = {
 # Annual inspections write the pre-repair readings only; post-repair
 # fields are filled by inspectors after work is done (out of scope).
 SUBFIELD_MAP = {
-    "wall":     ("preRepair",),
-    "sg_pit":   ("preRepairSurfaceFinish", "pitting"),
-    "sg_scor":  ("preRepairSurfaceFinish", "scoring"),
-    "isf_pit":  ("preRepairSurfaceFinish", "pitting"),
+    "wall": ("preRepair",),
+    "sg_pit": ("preRepairSurfaceFinish", "pitting"),
+    "sg_scor": ("preRepairSurfaceFinish", "scoring"),
+    "isf_pit": ("preRepairSurfaceFinish", "pitting"),
     "isf_scor": ("preRepairSurfaceFinish", "scoring"),
-    "ltp_pit":  ("liftingToolProfile", "pitting"),
+    "ltp_pit": ("liftingToolProfile", "pitting"),
     "ltp_scor": ("liftingToolProfile", "scoring"),
 }
 
@@ -104,12 +106,13 @@ class MeritPayloadError(ValueError):
     template returned by getNewInspection has a type other than what
     we requested.
     """
-    pass
 
 
 def build_merit_payload(
     template: Dict,
-    box_fill=None, pin_fill=None, mt_fill=None,
+    box_fill=None,
+    pin_fill=None,
+    mt_fill=None,
     box_config: Optional[Dict] = None,
     pin_config: Optional[Dict] = None,
     mt_config: Optional[Dict] = None,
@@ -167,8 +170,7 @@ def build_merit_payload(
     expected_riser_type = RISER_TYPE_FOR_MODEL.get(expected_model)
     if expected_riser_type is None:
         raise MeritPayloadError(
-            f"Unsupported riser model {expected_model!r}. "
-            f"Supported: {sorted(RISER_TYPE_FOR_MODEL)}"
+            f"Unsupported riser model {expected_model!r}. Supported: {sorted(RISER_TYPE_FOR_MODEL)}"
         )
 
     actual_riser = inspection.get("riser") or {}
@@ -226,9 +228,7 @@ def build_merit_payload(
     inspection.pop("isNew", None)
 
     inspection["dateCreated"] = (
-        inspection_date_epoch
-        if inspection_date_epoch is not None
-        else _today_midnight_epoch()
+        inspection_date_epoch if inspection_date_epoch is not None else _today_midnight_epoch()
     )
     # ─────────────────────────────────────────────────────────────
     # Fill the side and MT subComponents.

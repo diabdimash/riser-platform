@@ -22,13 +22,12 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
 _LOCK = threading.Lock()
-_RUNS: dict = {}            # project_id -> status dict
+_RUNS: dict = {}  # project_id -> status dict
 
 # Photos one pressing of the button may read: a folder of two thousand
 # photos should not become one unbounded, unstoppable spend.
@@ -39,14 +38,15 @@ class AlreadyRunning(Exception):
     pass
 
 
-def status(project_id: str) -> Optional[dict]:
+def status(project_id: str) -> dict | None:
     with _LOCK:
         run = _RUNS.get(project_id)
         return dict(run) if run else None
 
 
-def start(repo, drive, extractor, project_id: str, operator_id: str,
-          runner=None, background: bool = True) -> dict:
+def start(
+    repo, drive, extractor, project_id: str, operator_id: str, runner=None, background: bool = True
+) -> dict:
     """Begin a pass for the project. Raises AlreadyRunning if one is going."""
     from . import worker
 
@@ -55,31 +55,46 @@ def start(repo, drive, extractor, project_id: str, operator_id: str,
         current = _RUNS.get(project_id)
         if current and current["state"] == "running":
             raise AlreadyRunning(project_id)
-        run = {"state": "running", "by": operator_id,
-               "started_at": datetime.now(timezone.utc), "finished_at": None,
-               "summary": None}
+        run = {
+            "state": "running",
+            "by": operator_id,
+            "started_at": datetime.now(UTC),
+            "finished_at": None,
+            "summary": None,
+        }
         _RUNS[project_id] = run
 
     with repo.transaction():
-        repo.add_audit(event="project.processing_requested", actor="operator",
-                       project_id=project_id, operator_id=operator_id,
-                       detail={"max_extractions": MAX_EXTRACTIONS})
+        repo.add_audit(
+            event="project.processing_requested",
+            actor="operator",
+            project_id=project_id,
+            operator_id=operator_id,
+            detail={"max_extractions": MAX_EXTRACTIONS},
+        )
 
     def work():
         try:
-            result = runner(repo, drive, extractor, project_id,
-                            max_extractions=MAX_EXTRACTIONS, merit=None)
-            summary = {"extracted": result.extracted,
-                       "extraction_failures": result.extraction_failures,
-                       "generated": result.generated,
-                       "errors": list(result.errors)[:10]}
+            result = runner(
+                repo, drive, extractor, project_id, max_extractions=MAX_EXTRACTIONS, merit=None
+            )
+            summary = {
+                "extracted": result.extracted,
+                "extraction_failures": result.extraction_failures,
+                "generated": result.generated,
+                "errors": list(result.errors)[:10],
+            }
             state = "done" if not result.errors else "done_with_errors"
-        except Exception as e:                         # pragma: no cover - logged
+        except Exception as e:  # pragma: no cover - logged
             logger.exception("processing failed for %s", project_id)
             summary, state = {"errors": [str(e)]}, "failed"
         with _LOCK:
-            _RUNS[project_id] = {**run, "state": state, "summary": summary,
-                                 "finished_at": datetime.now(timezone.utc)}
+            _RUNS[project_id] = {
+                **run,
+                "state": state,
+                "summary": summary,
+                "finished_at": datetime.now(UTC),
+            }
 
     if background:
         threading.Thread(target=work, name=f"process-{project_id}", daemon=True).start()

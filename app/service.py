@@ -19,24 +19,25 @@ import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
 
 from lib.extraction import extract_from_image
-from lib.joint import process_joint
 from lib.fill import render_finding_portions
-from lib.notation import (describe_finding, parse_finding, parse_photo_type,
-                          resolve_component)
+from lib.joint import process_joint
+from lib.notation import describe_finding, parse_finding, parse_photo_type, resolve_component
 from lib.riser_model import IncompleteRiserModel, UnknownRiserModel, get_riser_model
 
 from .repository import Repository
-from .serialization import (extraction_from_dict, extraction_to_dict,
-                            finding_from_dict, finding_to_dict)
-
+from .serialization import (
+    extraction_from_dict,
+    extraction_to_dict,
+    finding_from_dict,
+    finding_to_dict,
+)
 
 PHOTO_TYPES = frozenset({"BOX", "PIN", "RH BOX", "RH PIN"})
 
 
-def normalise_photo_type(raw) -> Optional[str]:
+def normalise_photo_type(raw) -> str | None:
     """The vision model's type marker, in the one spelling the system uses.
 
     The prompt itself warns that "RH BOX" may come back as "RH-BOX", "RHBOX"
@@ -76,8 +77,7 @@ class StaleEdit(Exception):
 
 SHEETS_SUBFOLDER = "spreadsheets"
 
-XLSX_MIME = ("application/vnd.openxmlformats-officedocument"
-             ".spreadsheetml.sheet")
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 @dataclass
@@ -89,12 +89,13 @@ class GeneratedSheet:
     later — and only while these exact bytes survive somewhere, which is why
     they are filed rather than rebuilt on demand (ADR-0011).
     """
+
     sheet_type: str
     filename: str
     content: bytes
     content_hash: str
     cell_count: int
-    drive_file_id: Optional[str] = None
+    drive_file_id: str | None = None
 
 
 @dataclass
@@ -110,6 +111,7 @@ def _hash(data: bytes) -> str:
 # ---------------------------------------------------------------------------
 # Extraction — one photo at a time
 # ---------------------------------------------------------------------------
+
 
 def open_upright(content: bytes):
     """A photo's bytes as an image, turned the way the camera held it.
@@ -127,9 +129,16 @@ def open_upright(content: bytes):
     return image
 
 
-def read_photo(repo: Repository, drive, extractor, project_id: str,
-               short_number: str, photo, operator_id: Optional[str] = None,
-               rotation: int = 0):
+def read_photo(
+    repo: Repository,
+    drive,
+    extractor,
+    project_id: str,
+    short_number: str,
+    photo,
+    operator_id: str | None = None,
+    rotation: int = 0,
+):
     """Read one Drive photo with the vision model and record what it said.
 
     The one way a photo in Drive is read — by the unattended pass, by
@@ -150,9 +159,17 @@ def read_photo(repo: Repository, drive, extractor, project_id: str,
     if rotation % 360:
         # The page rotates clockwise; Pillow counts counter-clockwise.
         image = image.rotate(-(rotation % 360), expand=True)
-    return extract_photo(repo, extractor, project_id, short_number, image,
-                         filename=photo.filename, drive_file_id=photo.drive_file_id,
-                         drive_version=version, operator_id=operator_id)
+    return extract_photo(
+        repo,
+        extractor,
+        project_id,
+        short_number,
+        image,
+        filename=photo.filename,
+        drive_file_id=photo.drive_file_id,
+        drive_version=version,
+        operator_id=operator_id,
+    )
 
 
 def extract_photo(
@@ -161,11 +178,11 @@ def extract_photo(
     project_id: str,
     short_number: str,
     image,
-    filename: Optional[str] = None,
-    drive_file_id: Optional[str] = None,
+    filename: str | None = None,
+    drive_file_id: str | None = None,
     api_key: str = "",
-    drive_version: Optional[str] = None,
-    operator_id: Optional[str] = None,
+    drive_version: str | None = None,
+    operator_id: str | None = None,
 ):
     """Run the vision model on one photo and record what it said.
 
@@ -192,9 +209,7 @@ def extract_photo(
     # Outside the transaction on purpose: this is a slow network call, and
     # holding a database transaction open across it would pin a connection for
     # the length of a vision request.
-    extraction = extract_from_image(
-        image, api_key, project.riser_model, extractor=extractor
-    )
+    extraction = extract_from_image(image, api_key, project.riser_model, extractor=extractor)
 
     with repo.transaction():
         record = repo.add_extraction(
@@ -228,6 +243,7 @@ def extract_photo(
 # Generation — one joint at a time
 # ---------------------------------------------------------------------------
 
+
 def _output_folder(repo: Repository, drive, project) -> str:
     """The project's spreadsheets folder, created on first use.
 
@@ -251,7 +267,7 @@ def generate_sheets(
     repo: Repository,
     project_id: str,
     short_number: str,
-    operator_id: Optional[str] = None,
+    operator_id: str | None = None,
     drive=None,
 ) -> GenerationResult:
     """Build a joint's spreadsheets from the findings currently on record.
@@ -312,9 +328,7 @@ def generate_sheets(
             content = written.path.read_bytes()
             drive_file_id = None
             if folder_id is not None:
-                drive_file_id = drive.upload(
-                    folder_id, written.filename, content, XLSX_MIME
-                )
+                drive_file_id = drive.upload(folder_id, written.filename, content, XLSX_MIME)
             uploaded.append((written, content, _hash(content), drive_file_id))
 
         produced = []
@@ -329,14 +343,16 @@ def generate_sheets(
                     generator_id=operator_id,
                     drive_file_id=drive_file_id,
                 )
-                produced.append(GeneratedSheet(
-                    sheet_type=written.sheet_type,
-                    filename=written.filename,
-                    content=content,
-                    content_hash=digest,
-                    cell_count=written.cell_count,
-                    drive_file_id=drive_file_id,
-                ))
+                produced.append(
+                    GeneratedSheet(
+                        sheet_type=written.sheet_type,
+                        filename=written.filename,
+                        content=content,
+                        content_hash=digest,
+                        cell_count=written.cell_count,
+                        drive_file_id=drive_file_id,
+                    )
+                )
 
             repo.add_audit(
                 event="sheets.generated",
@@ -358,6 +374,7 @@ def generate_sheets(
 # Review — what an operator does between extraction and upload
 # ---------------------------------------------------------------------------
 
+
 def current_sheets(repo: Repository, joint_id: str) -> dict:
     """``{sheet_type: SheetRecord}`` — the newest sheet of each type.
 
@@ -365,7 +382,7 @@ def current_sheets(repo: Repository, joint_id: str) -> dict:
     and nothing downstream reads them as current.
     """
     current = {}
-    for sheet in repo.sheets_for(joint_id):        # oldest first
+    for sheet in repo.sheets_for(joint_id):  # oldest first
         current[sheet.type] = sheet
     return current
 
@@ -393,12 +410,11 @@ class NotPermitted(AccessDenied):
 ROLES = ("viewer", "editor", "reviewer", "admin")
 
 
-def role_allows(role: Optional[str], minimum: str) -> bool:
+def role_allows(role: str | None, minimum: str) -> bool:
     return role in ROLES and ROLES.index(role) >= ROLES.index(minimum)
 
 
-def require_role(repo: Repository, project_id: str, operator_id: str,
-                 minimum: str) -> str:
+def require_role(repo: Repository, project_id: str, operator_id: str, minimum: str) -> str:
     """Guard every operator-facing path. Returns the operator's role.
 
     The backend connects as the service role, so row-level security does not
@@ -426,9 +442,16 @@ def _checked_access(repo, project_id, operator_id, minimum):
     return project, role
 
 
-def save_findings(repo: Repository, project_id: str, short_number: str,
-                  photo_type: str, reading: dict, operator_id: str,
-                  expected_extraction_id: str, drive=None):
+def save_findings(
+    repo: Repository,
+    project_id: str,
+    short_number: str,
+    photo_type: str,
+    reading: dict,
+    operator_id: str,
+    expected_extraction_id: str,
+    drive=None,
+):
     """One photo's corrections given as structured findings (the API's form).
 
     The same path as the pages — :func:`correct_joint` — so the same rules
@@ -442,16 +465,24 @@ def save_findings(repo: Repository, project_id: str, short_number: str,
             details[key] = reading[key] or ""
     if "rfid_present" in reading:
         details["rfid_present"] = {True: "yes", False: "no"}.get(reading["rfid_present"], "unknown")
-    result = correct_joint(repo, project_id, short_number,
-                           {photo_type: {"findings": reading.get("findings") or [],
-                                         "expected": expected_extraction_id,
-                                         "details": details}},
-                           operator_id, drive=drive)
+    result = correct_joint(
+        repo,
+        project_id,
+        short_number,
+        {
+            photo_type: {
+                "findings": reading.get("findings") or [],
+                "expected": expected_extraction_id,
+                "details": details,
+            }
+        },
+        operator_id,
+        drive=drive,
+    )
     return result["saved"][0]["record"] if result["saved"] else None
 
 
-def claim_joint(repo: Repository, project_id: str, short_number: str,
-                operator_id: str) -> dict:
+def claim_joint(repo: Repository, project_id: str, short_number: str, operator_id: str) -> dict:
     """Say that this operator is working a joint.
 
     Advisory. It stops two people doing the same work by accident; it does not
@@ -465,22 +496,31 @@ def claim_joint(repo: Repository, project_id: str, short_number: str,
         claim = repo.set_claim(joint.id, operator_id)
         granted = claim["operator_id"] == operator_id
         if granted:
-            repo.add_audit(event="joint.claimed", actor="operator",
-                           project_id=project_id, joint_id=joint.id,
-                           operator_id=operator_id, detail={})
+            repo.add_audit(
+                event="joint.claimed",
+                actor="operator",
+                project_id=project_id,
+                joint_id=joint.id,
+                operator_id=operator_id,
+                detail={},
+            )
     return {"granted": granted, "claim": claim}
 
 
-def release_joint(repo: Repository, project_id: str, short_number: str,
-                  operator_id: str) -> bool:
+def release_joint(repo: Repository, project_id: str, short_number: str, operator_id: str) -> bool:
     require_role(repo, project_id, operator_id, "editor")
     joint = repo.get_or_create_joint(project_id, short_number)
     with repo.transaction():
         released = repo.release_claim(joint.id, operator_id)
         if released:
-            repo.add_audit(event="joint.released", actor="operator",
-                           project_id=project_id, joint_id=joint.id,
-                           operator_id=operator_id, detail={})
+            repo.add_audit(
+                event="joint.released",
+                actor="operator",
+                project_id=project_id,
+                joint_id=joint.id,
+                operator_id=operator_id,
+                detail={},
+            )
     return released
 
 
@@ -530,8 +570,17 @@ INSPECTION_SHEETS = ("BOX", "PIN", "MAIN_TUBE")
 
 # Where a joint has got to, furthest first. Keys are stable (the interface
 # and the API use them); labels belong to whoever displays them.
-JOINT_STATUSES = ("uploaded", "upload_failed", "upload_pending", "approved",
-                  "sheets_ready", "read", "reading", "found", "no_photos")
+JOINT_STATUSES = (
+    "uploaded",
+    "upload_failed",
+    "upload_pending",
+    "approved",
+    "sheets_ready",
+    "read",
+    "reading",
+    "found",
+    "no_photos",
+)
 
 
 def joint_status(o) -> str:
@@ -563,8 +612,7 @@ def _iso(value):
     return value.isoformat() if hasattr(value, "isoformat") else value
 
 
-def joint_history(repo: Repository, project_id: str, short_number: str,
-                  operator_id: str) -> dict:
+def joint_history(repo: Repository, project_id: str, short_number: str, operator_id: str) -> dict:
     """Everything on record about how a joint's inspection came to look as it does.
 
     This is what ADR-0008's three requirements amount to in practice, and it
@@ -585,52 +633,69 @@ def joint_history(repo: Repository, project_id: str, short_number: str,
 
     versions = []
     for rec in repo.extraction_history(joint.id):
-        versions.append({
-            # What an API client sends back in If-Match to correct this version.
-            "extraction_id": rec.id,
-            "photo_id": rec.photo_id,
-            "photo_type": rec.photo_type,
-            "version": rec.version,
-            "source": rec.source,
-            "operator_id": rec.operator_id,
-            "vision_model": rec.vision_model,
-            "finding_count": len(rec.findings.get("findings") or []),
-            "recorded_at": rec.created_at.isoformat() if rec.created_at else None,
-            # Only the model's own rows carry it; an operator edit is a
-            # revision of an interpretation, not a fresh reading.
-            "has_raw_response": bool(rec.raw_response),
-        })
+        versions.append(
+            {
+                # What an API client sends back in If-Match to correct this version.
+                "extraction_id": rec.id,
+                "photo_id": rec.photo_id,
+                "photo_type": rec.photo_type,
+                "version": rec.version,
+                "source": rec.source,
+                "operator_id": rec.operator_id,
+                "vision_model": rec.vision_model,
+                "finding_count": len(rec.findings.get("findings") or []),
+                "recorded_at": rec.created_at.isoformat() if rec.created_at else None,
+                # Only the model's own rows carry it; an operator edit is a
+                # revision of an interpretation, not a fresh reading.
+                "has_raw_response": bool(rec.raw_response),
+            }
+        )
 
     return {
         "short_number": joint.short_number,
         "serial_number": joint.serial_number,
         "findings_versions": versions,
         "sheets": [
-            {"id": s.id, "type": s.type, "content_hash": s.content_hash,
-             "drive_file_id": s.drive_file_id, "generated_by": s.generated_by,
-             "built_from": s.built_from,
-             "approved_at": _iso(s.approved_at),
-             # None on an approved sheet means the system approved it.
-             "approved_by": s.approved_by}
+            {
+                "id": s.id,
+                "type": s.type,
+                "content_hash": s.content_hash,
+                "drive_file_id": s.drive_file_id,
+                "generated_by": s.generated_by,
+                "built_from": s.built_from,
+                "approved_at": _iso(s.approved_at),
+                # None on an approved sheet means the system approved it.
+                "approved_by": s.approved_by,
+            }
             for s in repo.sheets_for(joint.id)
         ],
         # The third audit question: exactly what went to Merit. Each attempt
         # names the sheets by id and hash, and keeps the payload as sent.
         "merit_uploads": [
-            {"id": u.id, "status": u.status, "inspection_id": u.inspection_id,
-             "riser_id": u.riser_id, "sheets": u.sheets,
-             "uploaded_by": u.uploaded_by, "error": u.error,
-             "has_payload": u.payload is not None,
-             "started_at": _iso(u.started_at),
-             "finished_at": _iso(u.finished_at)}
+            {
+                "id": u.id,
+                "status": u.status,
+                "inspection_id": u.inspection_id,
+                "riser_id": u.riser_id,
+                "sheets": u.sheets,
+                "uploaded_by": u.uploaded_by,
+                "error": u.error,
+                "has_payload": u.payload is not None,
+                "started_at": _iso(u.started_at),
+                "finished_at": _iso(u.finished_at),
+            }
             for u in repo.merit_uploads_for(joint.id)
         ],
         "events": [
-            {"event": e["event"], "actor": e["actor"],
-             "operator_id": e.get("operator_id"),
-             "occurred_at": e["occurred_at"].isoformat()
-             if hasattr(e["occurred_at"], "isoformat") else e["occurred_at"],
-             "detail": e.get("detail") or {}}
+            {
+                "event": e["event"],
+                "actor": e["actor"],
+                "operator_id": e.get("operator_id"),
+                "occurred_at": e["occurred_at"].isoformat()
+                if hasattr(e["occurred_at"], "isoformat")
+                else e["occurred_at"],
+                "detail": e.get("detail") or {},
+            }
             for e in repo.audit_for(joint.id)
         ],
     }
@@ -640,7 +705,8 @@ def joint_history(repo: Repository, project_id: str, short_number: str,
 # The joint review page
 # ---------------------------------------------------------------------------
 
-def finding_rows(findings: list, photo_type: Optional[str], riser_model: str) -> list:
+
+def finding_rows(findings: list, photo_type: str | None, riser_model: str) -> list:
     """What each finding means, for showing beside the text that produced it.
 
     One row per finding: the component's name, its condition, and the text
@@ -661,7 +727,7 @@ def finding_rows(findings: list, photo_type: Optional[str], riser_model: str) ->
             portions, dropped = {}, set()
 
     rows = []
-    for d, f in zip(findings, objects):
+    for d, f in zip(findings, objects, strict=True):
         raw = f.raw_text or ""
         if raw in portions:
             notes = portions[raw]
@@ -673,22 +739,25 @@ def finding_rows(findings: list, photo_type: Optional[str], riser_model: str) ->
             except Exception:
                 notes = ""
         code = resolve_component(f.component, spec) if f.component else ""
-        rows.append({
-            "raw_text": raw,
-            "component": code,
-            "component_name": spec.components.get(code, f.component or "?"),
-            # False when the text names no component this riser model has:
-            # nothing from the row would reach a sheet.
-            "recognised": code in spec.components,
-            "condition": f.condition,
-            "notes": notes,
-            "warnings": list(d.get("warnings") or []),
-        })
+        rows.append(
+            {
+                "raw_text": raw,
+                "component": code,
+                "component_name": spec.components.get(code, f.component or "?"),
+                # False when the text names no component this riser model has:
+                # nothing from the row would reach a sheet.
+                "recognised": code in spec.components,
+                "condition": f.condition,
+                "notes": notes,
+                "warnings": list(d.get("warnings") or []),
+            }
+        )
     return rows
 
 
-def preview_lines(lines: list, photo_type: Optional[str], riser_model: str,
-                  current: Optional[list] = None) -> list:
+def preview_lines(
+    lines: list, photo_type: str | None, riser_model: str, current: list | None = None
+) -> list:
     """What each line an operator is typing would mean, before saving.
 
     One entry per line, in order, so the page can update each row beside
@@ -714,8 +783,7 @@ def preview_lines(lines: list, photo_type: Optional[str], riser_model: str,
             parsed.append({"error": f"Could not read this line: {e}"})
     readable = [d for d in parsed if d is not None and "error" not in d]
     rows = iter(finding_rows(readable, photo_type, riser_model))
-    return [None if d is None else d if "error" in d else next(rows)
-            for d in parsed]
+    return [None if d is None else d if "error" in d else next(rows) for d in parsed]
 
 
 def _findings_from_lines(lines: list, riser_model: str, current: list):
@@ -746,8 +814,9 @@ def _findings_from_lines(lines: list, riser_model: str, current: list):
 
 def _ensure_editable(repo: Repository, joint) -> None:
     if any(u.status == "saved" for u in repo.merit_uploads_for(joint.id)):
-        raise JointLocked(f"{joint.short_number} has been uploaded to Merit and "
-                          f"can no longer be changed here.")
+        raise JointLocked(
+            f"{joint.short_number} has been uploaded to Merit and can no longer be changed here."
+        )
 
 
 def _joint_for_editing(repo, project_id, short_number, operator_id):
@@ -795,8 +864,9 @@ def clean_details(details: dict) -> dict:
     return out
 
 
-def correct_joint(repo: Repository, project_id: str, short_number: str,
-                  edits: dict, operator_id: str, drive=None):
+def correct_joint(
+    repo: Repository, project_id: str, short_number: str, edits: dict, operator_id: str, drive=None
+):
     """Save an operator's corrections to a joint's photos, then rebuild once.
 
     ``edits`` maps a photo type to ``{"lines", "expected", "details"}`` as
@@ -821,8 +891,10 @@ def correct_joint(repo: Repository, project_id: str, short_number: str,
             problems.append(f"{raw_type}: nothing on record to correct")
             continue
         if current.id != edit.get("expected"):
-            raise StaleEdit(f"The {photo_type} photo changed after you opened it. "
-                            f"Reload to see the current version; nothing was saved.")
+            raise StaleEdit(
+                f"The {photo_type} photo changed after you opened it. "
+                f"Reload to see the current version; nothing was saved."
+            )
         existing = current.findings.get("findings") or []
         if "findings" in edit:
             # Structured, from the API: normalised through the domain types so
@@ -833,8 +905,9 @@ def correct_joint(repo: Repository, project_id: str, short_number: str,
                 problems.append(f"{photo_type}: findings are not well formed: {e}")
                 continue
         else:
-            findings, errors = _findings_from_lines(edit.get("lines") or [],
-                                                    project.riser_model, existing)
+            findings, errors = _findings_from_lines(
+                edit.get("lines") or [], project.riser_model, existing
+            )
             problems += [f"{photo_type}: {line}: {msg}" for line, msg in errors]
         try:
             changes = clean_details(edit.get("details") or {})
@@ -842,10 +915,8 @@ def correct_joint(repo: Repository, project_id: str, short_number: str,
             problems.append(f"{photo_type}: {e}")
             continue
         new_type = changes.pop("photo_type", photo_type)
-        revised = {**current.findings, **changes, "findings": findings,
-                   "photo_type": new_type}
-        if new_type == photo_type and revised == {**current.findings,
-                                                  "photo_type": photo_type}:
+        revised = {**current.findings, **changes, "findings": findings, "photo_type": new_type}
+        if new_type == photo_type and revised == {**current.findings, "photo_type": photo_type}:
             continue
         planned.append((photo_type, new_type, current, revised, changes))
     if problems:
@@ -854,33 +925,58 @@ def correct_joint(repo: Repository, project_id: str, short_number: str,
         return {"saved": [], "generation": None, "displaced": []}
 
     moving_photos = {current.photo_id for _, _, current, _, _ in planned}
-    displaced = [latest[new].photo_id for _, new, _, _, _ in planned
-                 if new in latest and latest[new].photo_id not in moving_photos]
+    displaced = [
+        latest[new].photo_id
+        for _, new, _, _, _ in planned
+        if new in latest and latest[new].photo_id not in moving_photos
+    ]
     saved = []
     with repo.transaction():
         for photo_type, new_type, current, revised, changes in planned:
             record = repo.add_extraction(
-                photo_id=current.photo_id, source="operator", findings=revised,
-                photo_type=new_type, operator_id=operator_id)
+                photo_id=current.photo_id,
+                source="operator",
+                findings=revised,
+                photo_type=new_type,
+                operator_id=operator_id,
+            )
             repo.add_audit(
-                event="findings.edited", actor="operator", project_id=project_id,
-                joint_id=joint.id, operator_id=operator_id,
-                detail={"photo_type": new_type, "from_version": current.version,
-                        "to_version": record.version,
-                        "moved_from": photo_type if new_type != photo_type else None,
-                        "details": {k: v for k, v in changes.items()
-                                    if current.findings.get(k) != v}})
-            saved.append({"type": photo_type, "new_type": new_type,
-                          "version": record.version, "record": record})
+                event="findings.edited",
+                actor="operator",
+                project_id=project_id,
+                joint_id=joint.id,
+                operator_id=operator_id,
+                detail={
+                    "photo_type": new_type,
+                    "from_version": current.version,
+                    "to_version": record.version,
+                    "moved_from": photo_type if new_type != photo_type else None,
+                    "details": {k: v for k, v in changes.items() if current.findings.get(k) != v},
+                },
+            )
+            saved.append(
+                {
+                    "type": photo_type,
+                    "new_type": new_type,
+                    "version": record.version,
+                    "record": record,
+                }
+            )
 
-    generation = _rebuild_if_complete(repo, joint, project_id, short_number,
-                                      operator_id, drive)
+    generation = _rebuild_if_complete(repo, joint, project_id, short_number, operator_id, drive)
     return {"saved": saved, "generation": generation, "displaced": displaced}
 
 
-def reread_photo(repo: Repository, drive, extractor, project_id: str,
-                 short_number: str, photo_id: str, operator_id: str,
-                 rotation: int = 0):
+def reread_photo(
+    repo: Repository,
+    drive,
+    extractor,
+    project_id: str,
+    short_number: str,
+    photo_id: str,
+    operator_id: str,
+    rotation: int = 0,
+):
     """Have the vision model read one photo again, optionally turned first.
 
     The new reading becomes the current version; everything before it,
@@ -891,22 +987,40 @@ def reread_photo(repo: Repository, drive, extractor, project_id: str,
     photo = repo.get_photo(photo_id)
     if photo is None or photo.joint_id != joint.id:
         raise JointNotFound(short_number)
-    record = read_photo(repo, drive, extractor, project_id, short_number, photo,
-                        operator_id=operator_id, rotation=rotation)
-    return {"record": record, "generation": _rebuild_if_complete(
-        repo, joint, project_id, short_number, operator_id, drive)}
+    record = read_photo(
+        repo,
+        drive,
+        extractor,
+        project_id,
+        short_number,
+        photo,
+        operator_id=operator_id,
+        rotation=rotation,
+    )
+    return {
+        "record": record,
+        "generation": _rebuild_if_complete(
+            repo, joint, project_id, short_number, operator_id, drive
+        ),
+    }
 
 
 def _rebuild_if_complete(repo, joint, project_id, short_number, operator_id, drive):
     """Rebuild the joint's sheets if all four types are read; else None."""
     if PHOTO_TYPES.issubset(repo.latest_extractions(joint.id)):
-        return generate_sheets(repo, project_id, short_number,
-                               operator_id=operator_id, drive=drive)
+        return generate_sheets(repo, project_id, short_number, operator_id=operator_id, drive=drive)
     return None
 
 
-def assign_angle(repo: Repository, project_id: str, short_number: str,
-                 photo_id: str, angle: str, operator_id: str, drive=None):
+def assign_angle(
+    repo: Repository,
+    project_id: str,
+    short_number: str,
+    photo_id: str,
+    angle: str,
+    operator_id: str,
+    drive=None,
+):
     """Say which angle a photo shows, keeping what was read off it.
 
     For a photo the model read but could not place, or placed wrongly, when
@@ -920,45 +1034,68 @@ def assign_angle(repo: Repository, project_id: str, short_number: str,
     new_type = normalise_photo_type(angle)
     if new_type is None:
         raise ValueError("Choose the photo type: BOX, PIN, RH BOX or RH PIN.")
-    current = next((e for e in reversed(repo.extraction_history(joint.id))
-                    if e.photo_id == photo_id), None)
+    current = next(
+        (e for e in reversed(repo.extraction_history(joint.id)) if e.photo_id == photo_id), None
+    )
     if current is None:
         raise ValueError("This photo has not been read yet. Read it first.")
 
     displaced = repo.latest_extractions(joint.id).get(new_type)
     with repo.transaction():
-        record = repo.add_extraction(photo_id=photo_id, source="operator",
-                                     findings={**current.findings, "photo_type": new_type},
-                                     photo_type=new_type, operator_id=operator_id)
-        repo.add_audit(event="findings.edited", actor="operator",
-                       project_id=project_id, joint_id=joint.id,
-                       operator_id=operator_id,
-                       detail={"photo_type": new_type, "from_version": current.version,
-                               "to_version": record.version,
-                               "moved_from": current.photo_type,
-                               "displaced_photo_id": displaced.photo_id if displaced else None})
+        record = repo.add_extraction(
+            photo_id=photo_id,
+            source="operator",
+            findings={**current.findings, "photo_type": new_type},
+            photo_type=new_type,
+            operator_id=operator_id,
+        )
+        repo.add_audit(
+            event="findings.edited",
+            actor="operator",
+            project_id=project_id,
+            joint_id=joint.id,
+            operator_id=operator_id,
+            detail={
+                "photo_type": new_type,
+                "from_version": current.version,
+                "to_version": record.version,
+                "moved_from": current.photo_type,
+                "displaced_photo_id": displaced.photo_id if displaced else None,
+            },
+        )
     generation = None
     if PHOTO_TYPES.issubset(repo.latest_extractions(joint.id)):
-        generation = generate_sheets(repo, project_id, short_number,
-                                     operator_id=operator_id, drive=drive)
-    return {"record": record, "generation": generation,
-            "displaced": displaced.photo_id if displaced else None}
+        generation = generate_sheets(
+            repo, project_id, short_number, operator_id=operator_id, drive=drive
+        )
+    return {
+        "record": record,
+        "generation": generation,
+        "displaced": displaced.photo_id if displaced else None,
+    }
 
 
-def rebuild_sheets(repo: Repository, project_id: str, short_number: str,
-                   operator_id: str, drive=None):
+def rebuild_sheets(
+    repo: Repository, project_id: str, short_number: str, operator_id: str, drive=None
+):
     """Build the joint's sheets again from its current findings, on request."""
     joint = _joint_for_editing(repo, project_id, short_number, operator_id)
     missing = PHOTO_TYPES - set(repo.latest_extractions(joint.id))
     if missing:
-        raise ValueError("Sheets need all four photo types read; missing "
-                         + ", ".join(sorted(missing)) + ".")
-    return generate_sheets(repo, project_id, short_number,
-                           operator_id=operator_id, drive=drive)
+        raise ValueError(
+            "Sheets need all four photo types read; missing " + ", ".join(sorted(missing)) + "."
+        )
+    return generate_sheets(repo, project_id, short_number, operator_id=operator_id, drive=drive)
 
 
-def restore_version(repo: Repository, project_id: str, short_number: str,
-                    extraction_id: str, operator_id: str, drive=None):
+def restore_version(
+    repo: Repository,
+    project_id: str,
+    short_number: str,
+    extraction_id: str,
+    operator_id: str,
+    drive=None,
+):
     """Make an earlier version of a photo's findings current again.
 
     By adding it as a new version, never by deleting what came after: the
@@ -968,27 +1105,38 @@ def restore_version(repo: Repository, project_id: str, short_number: str,
     old = next((e for e in repo.extraction_history(joint.id) if e.id == extraction_id), None)
     if old is None:
         raise JointNotFound(short_number)
-    current = next((e for e in reversed(repo.extraction_history(joint.id))
-                    if e.photo_id == old.photo_id), None)
+    current = next(
+        (e for e in reversed(repo.extraction_history(joint.id)) if e.photo_id == old.photo_id), None
+    )
     if current is not None and current.findings == old.findings:
         return {"record": None, "generation": None}
 
     ptype = old.findings.get("photo_type") or old.photo_type
     with repo.transaction():
-        record = repo.add_extraction(photo_id=old.photo_id, source="operator",
-                                     findings=old.findings,
-                                     photo_type=normalise_photo_type(ptype),
-                                     operator_id=operator_id)
-        repo.add_audit(event="findings.restored", actor="operator",
-                       project_id=project_id, joint_id=joint.id,
-                       operator_id=operator_id,
-                       detail={"restored_version": old.version,
-                               "to_version": record.version,
-                               "photo_id": old.photo_id})
+        record = repo.add_extraction(
+            photo_id=old.photo_id,
+            source="operator",
+            findings=old.findings,
+            photo_type=normalise_photo_type(ptype),
+            operator_id=operator_id,
+        )
+        repo.add_audit(
+            event="findings.restored",
+            actor="operator",
+            project_id=project_id,
+            joint_id=joint.id,
+            operator_id=operator_id,
+            detail={
+                "restored_version": old.version,
+                "to_version": record.version,
+                "photo_id": old.photo_id,
+            },
+        )
     generation = None
     if PHOTO_TYPES.issubset(repo.latest_extractions(joint.id)):
-        generation = generate_sheets(repo, project_id, short_number,
-                                     operator_id=operator_id, drive=drive)
+        generation = generate_sheets(
+            repo, project_id, short_number, operator_id=operator_id, drive=drive
+        )
     return {"record": record, "generation": generation}
 
 
@@ -1019,21 +1167,24 @@ def next_step(row: dict) -> str:
         return "Approved. It will be uploaded to Merit."
     if status == "sheets_ready":
         if row["warning_count"]:
-            return (f"Check the {row['warning_count']} warning(s) against the "
-                    f"photos, correct anything wrong, then approve.")
+            return (
+                f"Check the {row['warning_count']} warning(s) against the "
+                f"photos, correct anything wrong, then approve."
+            )
         return "No warnings. Check the sheets, then approve."
-    missing = [t for t in ("BOX", "PIN", "RH BOX", "RH PIN")
-               if t not in row["photo_types"]]
+    missing = [t for t in ("BOX", "PIN", "RH BOX", "RH PIN") if t not in row["photo_types"]]
     if status in ("read", "reading") and row["photos_read"] == row["photos"]:
-        return ("Every photo is read, but none is marked "
-                + ", ".join(missing) + ". Check each photo's type.")
+        return (
+            "Every photo is read, but none is marked "
+            + ", ".join(missing)
+            + ". Check each photo's type."
+        )
     if status in ("found", "reading"):
         return "Photos waiting to be read: on the next automatic pass, or Process now."
     return "No photos in this joint's Drive folder yet."
 
 
-def joint_review(repo: Repository, project_id: str, short_number: str,
-                 operator_id: str) -> dict:
+def joint_review(repo: Repository, project_id: str, short_number: str, operator_id: str) -> dict:
     """Everything the review page shows about one joint."""
     project, role = _checked_access(repo, project_id, operator_id, "viewer")
     joint = repo.find_joint(project_id, short_number)
@@ -1053,27 +1204,38 @@ def joint_review(repo: Repository, project_id: str, short_number: str,
             photo = next((ph for ph in photos if ph.id == rec.photo_id), None)
         if photo is None:
             photo = next((ph for ph in photos if ph.type == ptype), None)
-        rows = finding_rows(rec.findings.get("findings") or [], ptype,
-                            project.riser_model) if rec else []
+        rows = (
+            finding_rows(rec.findings.get("findings") or [], ptype, project.riser_model)
+            if rec
+            else []
+        )
         warnings = list(rec.findings.get("warnings") or []) if rec else []
-        angles.append({
-            "type": ptype,
-            "photo": photo,
-            "photo_version": photo.drive_version if photo else None,
-            "extraction": rec,
-            "rows": rows,
-            "warnings": warnings,
-            # Photo-level and per-finding together: what the gate counts.
-            "warning_count": len(warnings) + sum(len(r["warnings"]) for r in rows),
-            "signature": rec.findings.get("signature") if rec else None,
-        })
+        angles.append(
+            {
+                "type": ptype,
+                "photo": photo,
+                "photo_version": photo.drive_version if photo else None,
+                "extraction": rec,
+                "rows": rows,
+                "warnings": warnings,
+                # Photo-level and per-finding together: what the gate counts.
+                "warning_count": len(warnings) + sum(len(r["warnings"]) for r in rows),
+                "signature": rec.findings.get("signature") if rec else None,
+            }
+        )
     shown = {a["photo"].id for a in angles if a["photo"]}
     read_ids = {e.photo_id for e in repo.extraction_history(joint.id)}
-    unplaced = [{"photo": ph, "photo_version": ph.drive_version,
-                 # Read but not placed (angle unknown, or displaced by
-                 # another photo of the same angle) vs never read at all.
-                 "read": ph.id in read_ids}
-                for ph in photos if ph.id not in shown]
+    unplaced = [
+        {
+            "photo": ph,
+            "photo_version": ph.drive_version,
+            # Read but not placed (angle unknown, or displaced by
+            # another photo of the same angle) vs never read at all.
+            "read": ph.id in read_ids,
+        }
+        for ph in photos
+        if ph.id not in shown
+    ]
 
     from lib import inspectors
 
@@ -1081,7 +1243,8 @@ def joint_review(repo: Repository, project_id: str, short_number: str,
     latest_ids = {a["extraction"].id for a in angles if a["extraction"]}
     stale = bool(sheets) and any(
         {b.get("extraction_id") for b in (s.built_from or [])} != latest_ids
-        for s in sheets.values())
+        for s in sheets.values()
+    )
     return {
         "project": project,
         "role": role,
@@ -1104,8 +1267,10 @@ def joint_review(repo: Repository, project_id: str, short_number: str,
 # Keeping a joint in step with Drive while someone looks at it
 # ---------------------------------------------------------------------------
 
-def check_joint_drive(repo: Repository, drive, project_id: str,
-                      short_number: str, operator_id: str):
+
+def check_joint_drive(
+    repo: Repository, drive, project_id: str, short_number: str, operator_id: str
+):
     """Look at the joint's Drive folder now and record what changed.
 
     Anyone who can see the joint may cause this: it reads Drive and records
@@ -1121,8 +1286,9 @@ def check_joint_drive(repo: Repository, drive, project_id: str,
     return sync_joint(repo, drive, project, joint)
 
 
-def read_new_photos(repo: Repository, drive, extractor, project_id: str,
-                    short_number: str, operator_id: str) -> dict:
+def read_new_photos(
+    repo: Repository, drive, extractor, project_id: str, short_number: str, operator_id: str
+) -> dict:
     """Read every photo of this joint not yet read at its current content,
     then rebuild the sheets if all four types are read."""
     joint = _joint_for_editing(repo, project_id, short_number, operator_id)
@@ -1131,10 +1297,22 @@ def read_new_photos(repo: Repository, drive, extractor, project_id: str,
     read, failed = [], []
     for pid in pending:
         try:
-            read.append(read_photo(repo, drive, extractor, project_id, short_number,
-                                   photos[pid], operator_id=operator_id))
+            read.append(
+                read_photo(
+                    repo,
+                    drive,
+                    extractor,
+                    project_id,
+                    short_number,
+                    photos[pid],
+                    operator_id=operator_id,
+                )
+            )
         except Exception as e:
             failed.append(f"{photos[pid].filename}: {e}")
-    generation = (_rebuild_if_complete(repo, joint, project_id, short_number,
-                                       operator_id, drive) if read else None)
+    generation = (
+        _rebuild_if_complete(repo, joint, project_id, short_number, operator_id, drive)
+        if read
+        else None
+    )
     return {"read": read, "failed": failed, "generation": generation}

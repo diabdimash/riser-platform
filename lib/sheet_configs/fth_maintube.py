@@ -14,31 +14,29 @@ Coordinates verified against FT-H_Maintube_Annual_Inspection_Sheet.xlsx
 """
 
 CONFIG = {
-    "model":         "FTH",
-    "side":          "MainTube",   # not Pin or Box; this is the third sheet
+    "model": "FTH",
+    "side": "MainTube",  # not Pin or Box; this is the third sheet
     "template_file": "FTH_MAIN.xlsx",
-    "sheet_name":    "MAIN TUBE",
-
+    "sheet_name": "MAIN TUBE",
     "meta": {
-        "serial":  "B5",
-        "rfid":    "L5",
+        "serial": "B5",
+        "rfid": "L5",
     },
-
     "components": {
         "RH": {
             "name": "Riser Hardware (Riser Clamps and Clamp Hardware)",
             "condition": "D8",
-            "notes":     "D9",
+            "notes": "D9",
         },
         "BM": {
             "name": "Buoyancy Module/Shims",
             "condition": "D22",
-            "notes":     "D23",
+            "notes": "D23",
         },
         "EC": {
             "name": "External Coating (Entire Joint Condition)",
             "condition": "D36",
-            "notes":     "D37",
+            "notes": "D37",
         },
     },
 }

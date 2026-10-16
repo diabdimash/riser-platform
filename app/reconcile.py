@@ -23,7 +23,6 @@ run often and cheaply without committing to spend.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Optional
 
 from .drive import Drive, DriveFile
 from .repository import Repository
@@ -50,7 +49,7 @@ class ReconcileResult:
     surfaced: list = field(default_factory=list)
 
     full_sync: bool = False
-    error: Optional[str] = None
+    error: str | None = None
 
 
 def reconcile_project(
@@ -100,6 +99,7 @@ def result_token(result: ReconcileResult, drive: Drive) -> str:
 
 # ---------------------------------------------------------------------------
 
+
 def _first_sync(repo, drive, project) -> ReconcileResult:
     """Walk the project once, and take a change token for next time.
 
@@ -109,7 +109,7 @@ def _first_sync(repo, drive, project) -> ReconcileResult:
     it, which is exactly the kind of gap nobody notices.
     """
     result = ReconcileResult(full_sync=True)
-    result._token = drive.get_start_token()      # type: ignore[attr-defined]
+    result._token = drive.get_start_token()  # type: ignore[attr-defined]
 
     for entry in drive.list_children(project.drive_folder_id):
         if not entry.is_folder or _not_a_joint(project, entry):
@@ -142,7 +142,7 @@ def _incremental(repo, drive, project, token) -> ReconcileResult:
             folder_to_joint[entry.id] = known_joints[entry.name]
 
     page = drive.list_changes(token)
-    result._token = page.next_token          # type: ignore[attr-defined]
+    result._token = page.next_token  # type: ignore[attr-defined]
 
     for change in page.changes:
         if change.removed:
@@ -169,7 +169,7 @@ def _incremental(repo, drive, project, token) -> ReconcileResult:
 
         joint = next((folder_to_joint[p] for p in f.parents if p in folder_to_joint), None)
         if joint is None:
-            continue          # belongs to another project, or a folder we skip
+            continue  # belongs to another project, or a folder we skip
 
         _seen(repo, joint.id, f, result)
 
@@ -184,8 +184,7 @@ def _not_a_joint(project, folder: DriveFile) -> bool:
     spreadsheets folder was discovered as a joint called "spreadsheets".
     Anything else is skipped by the underscore convention.
     """
-    return (folder.id == project.output_drive_folder_id
-            or folder.name.startswith(("_", ".")))
+    return folder.id == project.output_drive_folder_id or folder.name.startswith(("_", "."))
 
 
 def _seen(repo, joint_id: str, f: DriveFile, result: ReconcileResult) -> None:
@@ -204,16 +203,14 @@ def _seen(repo, joint_id: str, f: DriveFile, result: ReconcileResult) -> None:
 
     if existing is None:
         photo = repo.add_photo(joint_id, filename=f.name, drive_file_id=f.id)
-        repo.set_photo_drive_state(photo.id, drive_version=f.version,
-                                   filename=f.name)
+        repo.set_photo_drive_state(photo.id, drive_version=f.version, filename=f.name)
         result.photos_discovered += 1
         result.surfaced.append(photo.id)
         return
 
     known_version = repo.get_photo_drive_version(existing.id)
     if f.version is not None and known_version != f.version:
-        repo.set_photo_drive_state(existing.id, drive_version=f.version,
-                                   filename=f.name)
+        repo.set_photo_drive_state(existing.id, drive_version=f.version, filename=f.name)
         result.photos_replaced += 1
         result.surfaced.append(existing.id)
         return
@@ -228,9 +225,11 @@ def _seen(repo, joint_id: str, f: DriveFile, result: ReconcileResult) -> None:
 # One joint, on demand
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class JointSync:
     """What looking at one joint's Drive folder found."""
+
     found_folder: bool = True
     photos_discovered: int = 0
     photos_replaced: int = 0
@@ -277,12 +276,17 @@ def sync_joint(repo: Repository, drive: Drive, project, joint) -> JointSync:
     result.photos_replaced = pass_result.photos_replaced
     result.photos_removed = pass_result.photos_removed
     if result.changed:
-        repo.add_audit(event="joint.synced_from_drive", actor="system",
-                       project_id=project.id, joint_id=joint.id,
-                       detail={"photos_discovered": result.photos_discovered,
-                               "photos_replaced": result.photos_replaced,
-                               "photos_removed": result.photos_removed})
+        repo.add_audit(
+            event="joint.synced_from_drive",
+            actor="system",
+            project_id=project.id,
+            joint_id=joint.id,
+            detail={
+                "photos_discovered": result.photos_discovered,
+                "photos_replaced": result.photos_replaced,
+                "photos_removed": result.photos_removed,
+            },
+        )
     joint_photos = {p.id for p in repo.photos_for(joint.id)}
-    result.unread = sum(1 for pid in repo.pending_extraction(project.id)
-                        if pid in joint_photos)
+    result.unread = sum(1 for pid in repo.pending_extraction(project.id) if pid in joint_photos)
     return result

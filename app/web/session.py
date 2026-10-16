@@ -22,7 +22,6 @@ import hashlib
 import os
 import secrets
 from dataclasses import dataclass
-from typing import Optional
 from urllib.parse import urlencode
 
 ACCESS_COOKIE = "rp_access"
@@ -62,7 +61,7 @@ class SupabaseSessions:
         self._key = publishable_key
 
     @classmethod
-    def from_env(cls) -> "SupabaseSessions":
+    def from_env(cls) -> SupabaseSessions:
         url = os.environ.get("SUPABASE_URL")
         key = os.environ.get("SUPABASE_PUBLISHABLE_KEY")
         if not url or not key:
@@ -70,25 +69,36 @@ class SupabaseSessions:
         return cls(url, key)
 
     def authorize_url(self, provider: str, redirect_to: str, challenge: str) -> str:
-        query = urlencode({"provider": provider, "redirect_to": redirect_to,
-                           "code_challenge": challenge,
-                           "code_challenge_method": "s256"})
+        query = urlencode(
+            {
+                "provider": provider,
+                "redirect_to": redirect_to,
+                "code_challenge": challenge,
+                "code_challenge_method": "s256",
+            }
+        )
         return f"{self._url}/auth/v1/authorize?{query}"
 
     def _token(self, grant_type: str, body: dict) -> Tokens:
         import requests
 
         try:
-            r = requests.post(f"{self._url}/auth/v1/token?grant_type={grant_type}",
-                              headers={"apikey": self._key}, json=body, timeout=20)
+            r = requests.post(
+                f"{self._url}/auth/v1/token?grant_type={grant_type}",
+                headers={"apikey": self._key},
+                json=body,
+                timeout=20,
+            )
         except requests.RequestException as e:
             raise SignInFailed(f"Supabase could not be reached: {e}") from e
         if r.status_code != 200:
-            raise SignInFailed(r.json().get("error_description")
-                               or r.json().get("msg") or f"HTTP {r.status_code}")
+            raise SignInFailed(
+                r.json().get("error_description") or r.json().get("msg") or f"HTTP {r.status_code}"
+            )
         data = r.json()
-        return Tokens(data["access_token"], data["refresh_token"],
-                      int(data.get("expires_in") or 3600))
+        return Tokens(
+            data["access_token"], data["refresh_token"], int(data.get("expires_in") or 3600)
+        )
 
     def exchange_code(self, code: str, verifier: str) -> Tokens:
         return self._token("pkce", {"auth_code": code, "code_verifier": verifier})
@@ -104,10 +114,11 @@ class SupabaseSessions:
         import requests
 
         try:
-            requests.post(f"{self._url}/auth/v1/logout",
-                          headers={"apikey": self._key,
-                                   "Authorization": f"Bearer {access_token}"},
-                          timeout=10)
+            requests.post(
+                f"{self._url}/auth/v1/logout",
+                headers={"apikey": self._key, "Authorization": f"Bearer {access_token}"},
+                timeout=10,
+            )
         except requests.RequestException:
             pass
 
@@ -119,15 +130,15 @@ class FakeSessions:
     refresh token is ``refresh:<operator id>``.
     """
 
-    def __init__(self, passwords: Optional[dict] = None):
-        self.passwords = dict(passwords or {})     # email -> (password, operator)
-        self.codes: dict = {}                      # code -> (verifier, operator)
+    def __init__(self, passwords: dict | None = None):
+        self.passwords = dict(passwords or {})  # email -> (password, operator)
+        self.codes: dict = {}  # code -> (verifier, operator)
         self.signed_out: list = []
 
     def authorize_url(self, provider, redirect_to, challenge):
-        return ("https://supabase.invalid/auth/v1/authorize?"
-                + urlencode({"provider": provider, "redirect_to": redirect_to,
-                             "code_challenge": challenge}))
+        return "https://supabase.invalid/auth/v1/authorize?" + urlencode(
+            {"provider": provider, "redirect_to": redirect_to, "code_challenge": challenge}
+        )
 
     def exchange_code(self, code, verifier):
         expected = self.codes.get(code)

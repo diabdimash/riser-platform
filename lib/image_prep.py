@@ -14,8 +14,22 @@ still in use once the batch UI was retired.
 
 from PIL import Image
 
-_ROTATION_KEYWORDS = {"BOX", "PIN", "RH", "MT", "LP", "H1", "H2",
-                      "TI", "TC", "BM", "EC", "RFID", "LC", "AS"}
+_ROTATION_KEYWORDS = {
+    "BOX",
+    "PIN",
+    "RH",
+    "MT",
+    "LP",
+    "H1",
+    "H2",
+    "TI",
+    "TC",
+    "BM",
+    "EC",
+    "RFID",
+    "LC",
+    "AS",
+}
 
 _TESSERACT_AVAILABLE = None
 
@@ -26,6 +40,7 @@ def _check_tesseract():
         return _TESSERACT_AVAILABLE
     try:
         import pytesseract
+
         pytesseract.get_tesseract_version()
         _TESSERACT_AVAILABLE = True
     except Exception:
@@ -45,7 +60,7 @@ def detect_text_rotation(image: Image.Image) -> int:
         return 0
 
     import pytesseract
-    from PIL import ImageOps, ImageEnhance
+    from PIL import ImageEnhance, ImageOps
 
     small = image.copy()
     small.thumbnail((500, 500), Image.LANCZOS)
@@ -58,9 +73,7 @@ def detect_text_rotation(image: Image.Image) -> int:
         inv = ImageOps.invert(rotated.convert("L"))
         enhanced = ImageEnhance.Contrast(inv).enhance(2.5)
         try:
-            text = pytesseract.image_to_string(
-                enhanced, config="--psm 6 --oem 3"
-            ).upper()
+            text = pytesseract.image_to_string(enhanced, config="--psm 6 --oem 3").upper()
         except Exception:
             text = ""
         score = sum(1 for kw in _ROTATION_KEYWORDS if kw in text)

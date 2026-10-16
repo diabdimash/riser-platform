@@ -1,5 +1,3 @@
-
-
 """Core domain types used throughout the pipeline.
 
 Condition lives on clauses only. Finding.condition is always derived
@@ -19,12 +17,13 @@ class DamageClause:
 
     A clause with damage="" is condition-only (e.g. K-2#).
     """
+
     damage: str = ""
     location: Optional[str] = None
     iw_ow: Optional[str] = None
     zones: list = field(default_factory=list)
     condition: Optional[int] = None
-    note: str = ""                      # free-text note from <...> brackets
+    note: str = ""  # free-text note from <...> brackets
 
 
 @dataclass
@@ -35,8 +34,9 @@ class Finding:
     For condition-only findings (K-2#), there is one clause with
     damage="" and the stated condition.
     """
+
     component: str = ""
-    condition: Optional[int] = None     # derived: max of clause conditions
+    condition: Optional[int] = None  # derived: max of clause conditions
     clauses: list = field(default_factory=list)
     raw_text: str = ""
     warnings: list = field(default_factory=list)
@@ -45,6 +45,7 @@ class Finding:
 @dataclass
 class Extraction:
     """The full output of running the vision model on one photo."""
+
     joint_number: Optional[str] = None
     rfid_present: Optional[bool] = None
     photo_type: Optional[str] = None
@@ -61,5 +62,6 @@ class Extraction:
 @dataclass
 class FillResult:
     """The output of build_fill: a cell-coordinate -> value map."""
+
     cell_values: dict
     warnings: list = field(default_factory=list)

@@ -44,15 +44,23 @@ def _reading(photo_type, condition=3, warnings=(), spelled=None):
     approve a joint with a warning on it.
     """
     expected = sorted(get_riser_model("HMF").spec.expected_components[photo_type])
-    return json.dumps({
-        "joint_number": SHORT, "rfid_present": True,
-        "photo_type": spelled or photo_type, "signature": "INSP-DA",
-        "findings": [{"component": c, "raw_text": f"{c}-{condition}#",
-                      "clauses": [{"damage": "Pit", "zones": ["A"],
-                                   "condition": condition}]}
-                     for c in expected],
-        "warnings": list(warnings),
-    })
+    return json.dumps(
+        {
+            "joint_number": SHORT,
+            "rfid_present": True,
+            "photo_type": spelled or photo_type,
+            "signature": "INSP-DA",
+            "findings": [
+                {
+                    "component": c,
+                    "raw_text": f"{c}-{condition}#",
+                    "clauses": [{"damage": "Pit", "zones": ["A"], "condition": condition}],
+                }
+                for c in expected
+            ],
+            "warnings": list(warnings),
+        }
+    )
 
 
 class ByWidth:
@@ -87,23 +95,24 @@ def _project(repo, drive, name="Rig A", autonomy="assisted"):
     root = drive.add_folder(name)
     project = repo.create_project(name, "HMF", drive_folder_id=root)
     if autonomy != "assisted":
-        repo.projects[project.id] = type(project)(
-            **{**project.__dict__, "autonomy": autonomy})
+        repo.projects[project.id] = type(project)(**{**project.__dict__, "autonomy": autonomy})
     return repo.get_project(project.id)
 
 
 def _photograph(drive, project, short=SHORT, types=tuple(WIDTH)):
     """Drop a joint's photos into its Drive folder. Returns {type: file id}."""
     folder = drive.create_folder(project.drive_folder_id, short)
-    return {t: drive.add_file(f"{t.lower().replace(' ', '_')}.png", folder,
-                              content=_png(WIDTH[t]))
-            for t in types}
+    return {
+        t: drive.add_file(f"{t.lower().replace(' ', '_')}.png", folder, content=_png(WIDTH[t]))
+        for t in types
+    }
 
 
 def _approved(repo):
     """Every approved sheet, read the way production reads it."""
-    return [s for j in repo.joints.values() for s in repo.sheets_for(j.id)
-            if s.approved_at is not None]
+    return [
+        s for j in repo.joints.values() for s in repo.sheets_for(j.id) if s.approved_at is not None
+    ]
 
 
 def _events(repo, event):
@@ -113,6 +122,7 @@ def _events(repo, event):
 # ---------------------------------------------------------------------------
 # The ordinary pass
 # ---------------------------------------------------------------------------
+
 
 def test_an_assisted_pass_reads_every_photo_and_builds_sheets(repo, drive):
     project = _project(repo, drive)
@@ -154,7 +164,7 @@ def test_a_second_pass_with_nothing_changed_does_nothing(repo, drive):
 
     assert again.extracted == 0
     assert again.generated == 0
-    assert model.calls == calls          # not a single paid request
+    assert model.calls == calls  # not a single paid request
     assert len(repo.sheets) == sheets
 
 
@@ -186,6 +196,7 @@ def test_the_last_photo_arriving_completes_the_joint(repo, drive):
 # ---------------------------------------------------------------------------
 # Photo-type spelling — the bug that would have dropped every RH photo
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("spelled", ["RH-BOX", "RHBOX", "RH_BOX", "rh box"])
 def test_however_the_model_spells_rh_the_main_tube_sheet_is_built(repo, drive, spelled):
@@ -231,6 +242,7 @@ def test_the_fake_rejects_a_spelling_postgres_would(repo):
 # Autonomous projects — the gate
 # ---------------------------------------------------------------------------
 
+
 def test_an_autonomous_project_approves_a_clean_joint(repo, drive):
     project = _project(repo, drive, autonomy="autonomous")
     _photograph(drive, project)
@@ -241,7 +253,7 @@ def test_an_autonomous_project_approves_a_clean_joint(repo, drive):
     joint = repo.list_joints(project.id)[0]
     sheets = repo.sheets_for(joint.id)
     assert all(s.approved_at is not None for s in sheets)
-    assert {s.approved_by for s in sheets} == {None}          # by the system
+    assert {s.approved_by for s in sheets} == {None}  # by the system
     [entry] = _events(repo, "joint.auto_approved")
     assert entry["actor"] == "system"
     assert entry["detail"]["sheets"] == len(sheets)
@@ -255,7 +267,7 @@ def test_an_autonomous_project_still_sends_a_doubtful_joint_to_a_person(repo, dr
 
     run = run_project(repo, drive, model, project.id)
 
-    assert run.generated == 1            # sheets are built either way
+    assert run.generated == 1  # sheets are built either way
     assert run.approved == 0 and run.flagged == 1
     assert _approved(repo) == []
     [entry] = _events(repo, "joint.flagged_for_review")
@@ -265,6 +277,7 @@ def test_an_autonomous_project_still_sends_a_doubtful_joint_to_a_person(repo, dr
 # ---------------------------------------------------------------------------
 # Changes after the first pass
 # ---------------------------------------------------------------------------
+
 
 def test_an_operators_correction_leaves_the_next_pass_nothing_to_do(repo, drive):
     """A correction rebuilds the sheets itself, so the unattended pass that
@@ -276,10 +289,16 @@ def test_an_operators_correction_leaves_the_next_pass_nothing_to_do(repo, drive)
     joint = repo.find_joint(project.id, SHORT)
     sheets_before = len(repo.sheets_for(joint.id))
 
-    service.save_findings(repo, project.id, SHORT, "BOX",
-                          json.loads(_reading("BOX", condition=5)), "op-di",
-                          _current_id(repo, project, "BOX"))
-    assert len(repo.sheets_for(joint.id)) == sheets_before + 3   # rebuilt at once
+    service.save_findings(
+        repo,
+        project.id,
+        SHORT,
+        "BOX",
+        json.loads(_reading("BOX", condition=5)),
+        "op-di",
+        _current_id(repo, project, "BOX"),
+    )
+    assert len(repo.sheets_for(joint.id)) == sheets_before + 3  # rebuilt at once
     run = run_project(repo, drive, ByWidth(), project.id)
 
     assert run.extracted == 0 and run.generated == 0
@@ -306,9 +325,15 @@ def test_operator_photo_types_are_normalised_too(repo, drive):
     run_project(repo, drive, ByWidth(), project.id)
     repo.add_member(project.id, "op-di", "editor")
 
-    revised = service.save_findings(repo, project.id, SHORT, "rh_box",
-                                    json.loads(_reading("RH BOX", 5)), "op-di",
-                                    _current_id(repo, project, "rh_box"))
+    revised = service.save_findings(
+        repo,
+        project.id,
+        SHORT,
+        "rh_box",
+        json.loads(_reading("RH BOX", 5)),
+        "op-di",
+        _current_id(repo, project, "rh_box"),
+    )
 
     assert revised.photo_type == "RH BOX"
 
@@ -317,6 +342,7 @@ def test_operator_photo_types_are_normalised_too(repo, drive):
 # Bounds and failures — nobody is watching
 # ---------------------------------------------------------------------------
 
+
 def test_a_pass_spends_no_more_than_its_cap_and_the_next_one_continues(repo, drive):
     project = _project(repo, drive)
     _photograph(drive, project)
@@ -324,7 +350,7 @@ def test_a_pass_spends_no_more_than_its_cap_and_the_next_one_continues(repo, dri
 
     first = run_project(repo, drive, model, project.id, max_extractions=3)
     assert first.extracted == 3 and model.calls == 3
-    assert first.generated == 0          # the fourth angle has not been read
+    assert first.generated == 0  # the fourth angle has not been read
 
     second = run_project(repo, drive, model, project.id, max_extractions=3)
     assert second.extracted == 1
@@ -341,7 +367,7 @@ def test_one_unreadable_photo_does_not_stop_the_others(repo, drive):
 
     assert run.extracted == 4
     assert run.extraction_failures == 1
-    assert run.generated == 1            # J17 still finished
+    assert run.generated == 1  # J17 still finished
     # Still owed a reading, so the next pass tries again rather than forgetting.
     photo = repo.get_photo_by_drive_id(bad)
     assert photo.id in repo.pending_extraction(project.id)
@@ -379,6 +405,7 @@ def test_one_unshared_folder_does_not_stop_the_other_projects():
 # The off-site copy of the trail
 # ---------------------------------------------------------------------------
 
+
 def test_the_audit_trail_is_copied_into_the_projects_folder(repo, drive):
     project = _project(repo, drive)
     _photograph(drive, project)
@@ -386,8 +413,11 @@ def test_the_audit_trail_is_copied_into_the_projects_folder(repo, drive):
     run = run_project(repo, drive, ByWidth(), project.id)
 
     assert run.audit_exported
-    [folder] = [f for f in drive.list_children(project.drive_folder_id)
-                if f.is_folder and f.name == AUDIT_FOLDER]
+    [folder] = [
+        f
+        for f in drive.list_children(project.drive_folder_id)
+        if f.is_folder and f.name == AUDIT_FOLDER
+    ]
     [copy] = drive.list_children(folder.id)
     lines = drive.download(copy.id).decode("utf-8").splitlines()
     events = [json.loads(line)["event"] for line in lines]
@@ -412,14 +442,14 @@ def test_the_copy_is_rewritten_in_place_not_duplicated(repo, drive):
     run_project(repo, drive, ByWidth(), project.id)
     run_project(repo, drive, ByWidth(), project.id)
 
-    [folder] = [f for f in drive.list_children(project.drive_folder_id)
-                if f.name == AUDIT_FOLDER]
+    [folder] = [f for f in drive.list_children(project.drive_folder_id) if f.name == AUDIT_FOLDER]
     assert len(drive.list_children(folder.id)) == 1
 
 
 def _current_id(repo, project, photo_type):
     """The version a correction is made against: the current one."""
     from app.service import normalise_photo_type
+
     joint = repo.find_joint(project.id, SHORT)
     return repo.latest_extractions(joint.id)[normalise_photo_type(photo_type)].id
 
@@ -436,7 +466,7 @@ def test_the_unattended_pass_reads_photos_the_right_way_up(repo, drive):
     folder = drive.create_folder(project.drive_folder_id, SHORT)
     img = _Image.new("RGB", (40, 20))
     exif = img.getexif()
-    exif[0x0112] = 6                        # the camera was turned
+    exif[0x0112] = 6  # the camera was turned
     buf = _io.BytesIO()
     img.save(buf, format="JPEG", exif=exif.tobytes())
     drive.add_file("box.jpg", folder, content=buf.getvalue())

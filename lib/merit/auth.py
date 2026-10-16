@@ -11,9 +11,8 @@ Credentials can be saved/loaded for headless operation.
 
 import json
 import logging
-import time
 from pathlib import Path
-from typing import Optional, Dict
+from typing import Dict, Optional
 
 import requests
 
@@ -26,14 +25,12 @@ MAX_RETRIES = 3
 
 class MeritAuthError(Exception):
     """Raised when authentication fails."""
-    pass
 
 
 class MeritAuth:
     """Manages authentication and session state for the Merit API."""
 
-    def __init__(self, base_url: str = DEFAULT_BASE_URL,
-                 timeout: int = DEFAULT_TIMEOUT):
+    def __init__(self, base_url: str = DEFAULT_BASE_URL, timeout: int = DEFAULT_TIMEOUT):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.session = requests.Session()
@@ -109,9 +106,7 @@ class MeritAuth:
         try:
             data = resp.json()
             if data.get("error"):
-                raise MeritAuthError(
-                    f"Merit rejected login: {data['error']}"
-                )
+                raise MeritAuthError(f"Merit rejected login: {data['error']}")
         except (ValueError, KeyError):
             pass  # non-JSON 200 is acceptable (redirect after login)
 
@@ -140,10 +135,15 @@ class MeritAuth:
             raise MeritAuthError("No credentials to save — not logged in")
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({
-            "email": self._email,
-            "base_url": self.base_url,
-        }, indent=2))
+        path.write_text(
+            json.dumps(
+                {
+                    "email": self._email,
+                    "base_url": self.base_url,
+                },
+                indent=2,
+            )
+        )
         logger.info("Credentials reference saved to %s", path)
 
     @classmethod

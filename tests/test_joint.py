@@ -10,10 +10,9 @@ disk, with nothing mocked but the model itself.
 
 import json
 
-import pytest
+from fakes import FakeVisionExtractor
 from PIL import Image
 
-from fakes import FakeVisionExtractor
 from lib.domain import DamageClause, Extraction, Finding
 from lib.extraction import extract_from_image
 from lib.joint import process_joint
@@ -27,10 +26,14 @@ def _finding(component, condition, damage="Pit", location=None, zones=("A",)):
     return Finding(
         component=component,
         condition=condition,
-        clauses=[DamageClause(
-            damage=damage, location=location,
-            zones=list(zones), condition=condition,
-        )],
+        clauses=[
+            DamageClause(
+                damage=damage,
+                location=location,
+                zones=list(zones),
+                condition=condition,
+            )
+        ],
         raw_text=f"{component}-{condition}#",
     )
 
@@ -47,6 +50,7 @@ def _extraction(photo_type, findings):
 # ---------------------------------------------------------------------------
 # 1. BOX + PIN extractions produce both sheets.
 # ---------------------------------------------------------------------------
+
 
 def test_box_and_pin_sheets_are_written(tmp_path):
     ex_map = {
@@ -73,17 +77,22 @@ def test_box_and_pin_sheets_are_written(tmp_path):
 #    it — this is the merge rule that had drifted between copies.
 # ---------------------------------------------------------------------------
 
+
 def test_rh_box_is_merged_into_box_fill(tmp_path):
     box_only = process_joint(
         {"BOX": _extraction("BOX", [_finding("K", 3)])},
-        MODEL, tmp_path / "a", SHORT,
+        MODEL,
+        tmp_path / "a",
+        SHORT,
     )
     with_rh = process_joint(
         {
             "BOX": _extraction("BOX", [_finding("K", 3)]),
             "RH BOX": _extraction("RH BOX", [_finding("ARK", 4)]),
         },
-        MODEL, tmp_path / "b", SHORT,
+        MODEL,
+        tmp_path / "b",
+        SHORT,
     )
 
     box_cells = box_only.fills_by_type()["BOX"].cell_values
@@ -99,6 +108,7 @@ def test_rh_box_is_merged_into_box_fill(tmp_path):
 # ---------------------------------------------------------------------------
 # 3. MAIN_TUBE is generated from the RH extractions.
 # ---------------------------------------------------------------------------
+
 
 def test_maintube_generated_from_rh_extractions(tmp_path):
     ex_map = {
@@ -116,6 +126,7 @@ def test_maintube_generated_from_rh_extractions(tmp_path):
 # ---------------------------------------------------------------------------
 # 4. Partial success: one sheet failing doesn't stop the others.
 # ---------------------------------------------------------------------------
+
 
 def test_one_failing_sheet_does_not_stop_the_others(tmp_path, monkeypatch):
     import lib.joint as joint_mod
@@ -149,6 +160,7 @@ def test_one_failing_sheet_does_not_stop_the_others(tmp_path, monkeypatch):
 #     get_config() returned None and every branch was skipped.
 # ---------------------------------------------------------------------------
 
+
 def test_unknown_riser_model_is_reported(tmp_path):
     ex_map = {"BOX": _extraction("BOX", [_finding("K", 3)])}
 
@@ -171,30 +183,44 @@ def test_unknown_riser_model_is_reported(tmp_path):
 #    the model itself faked.
 # ---------------------------------------------------------------------------
 
+
 def test_full_pipeline_from_canned_model_text_to_xlsx(tmp_path):
-    box_json = json.dumps({
-        "joint_number": SHORT,
-        "rfid_present": True,
-        "photo_type": "BOX",
-        "signature": "DA",
-        "findings": [
-            {"component": "K", "raw_text": "K-3# Pit SG",
-             "clauses": [{"damage": "Pit", "location": "SG", "iw_ow": "IW",
-                          "zones": ["A"], "condition": 3}]},
-        ],
-        "warnings": [],
-    })
-    pin_json = json.dumps({
-        "joint_number": SHORT,
-        "rfid_present": True,
-        "photo_type": "PIN",
-        "signature": "DA",
-        "findings": [
-            {"component": "C", "raw_text": "C-2#",
-             "clauses": [{"damage": "", "condition": 2}]},
-        ],
-        "warnings": [],
-    })
+    box_json = json.dumps(
+        {
+            "joint_number": SHORT,
+            "rfid_present": True,
+            "photo_type": "BOX",
+            "signature": "DA",
+            "findings": [
+                {
+                    "component": "K",
+                    "raw_text": "K-3# Pit SG",
+                    "clauses": [
+                        {
+                            "damage": "Pit",
+                            "location": "SG",
+                            "iw_ow": "IW",
+                            "zones": ["A"],
+                            "condition": 3,
+                        }
+                    ],
+                },
+            ],
+            "warnings": [],
+        }
+    )
+    pin_json = json.dumps(
+        {
+            "joint_number": SHORT,
+            "rfid_present": True,
+            "photo_type": "PIN",
+            "signature": "DA",
+            "findings": [
+                {"component": "C", "raw_text": "C-2#", "clauses": [{"damage": "", "condition": 2}]},
+            ],
+            "warnings": [],
+        }
+    )
 
     # One fake, two queued responses — one per photo.
     fake = FakeVisionExtractor([box_json, pin_json])

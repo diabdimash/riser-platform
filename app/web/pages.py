@@ -21,7 +21,6 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Optional
 from urllib.parse import quote, urlencode, urlparse
 
 from fastapi import APIRouter, Depends, Form, Request
@@ -41,6 +40,7 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 # ---------------------------------------------------------------------------
 # Settings and seams
 # ---------------------------------------------------------------------------
+
 
 def public_base_url() -> str:
     """Where browsers reach this server; Google sends them back here."""
@@ -63,10 +63,12 @@ def _secure_cookies() -> bool:
 
 def _set_session(response, tokens: sess.Tokens) -> None:
     common = dict(httponly=True, samesite="lax", secure=_secure_cookies(), path="/")
-    response.set_cookie(sess.ACCESS_COOKIE, tokens.access_token,
-                        max_age=tokens.expires_in, **common)
-    response.set_cookie(sess.REFRESH_COOKIE, tokens.refresh_token,
-                        max_age=sess.SESSION_DAYS * 86400, **common)
+    response.set_cookie(
+        sess.ACCESS_COOKIE, tokens.access_token, max_age=tokens.expires_in, **common
+    )
+    response.set_cookie(
+        sess.REFRESH_COOKIE, tokens.refresh_token, max_age=sess.SESSION_DAYS * 86400, **common
+    )
 
 
 def _clear_session(response) -> None:
@@ -74,10 +76,9 @@ def _clear_session(response) -> None:
         response.delete_cookie(name, path="/")
 
 
-def _safe_next(value: Optional[str]) -> str:
+def _safe_next(value: str | None) -> str:
     """Only a path on this site. "//evil.example" is a URL, not a path."""
-    if value and value.startswith("/") and not value.startswith("//") \
-            and "\\" not in value:
+    if value and value.startswith("/") and not value.startswith("//") and "\\" not in value:
         return value
     return "/projects"
 
@@ -85,6 +86,7 @@ def _safe_next(value: Optional[str]) -> str:
 # ---------------------------------------------------------------------------
 # Guards
 # ---------------------------------------------------------------------------
+
 
 class LoginRequired(Exception):
     def __init__(self, next_path: str):
@@ -100,8 +102,9 @@ class PageForbidden(Exception):
         self.message = message
 
 
-def web_operator(request: Request, authenticator=Depends(get_authenticator),
-                 sessions=Depends(get_sessions)) -> Operator:
+def web_operator(
+    request: Request, authenticator=Depends(get_authenticator), sessions=Depends(get_sessions)
+) -> Operator:
     """The signed-in operator, renewing an expired session on the way.
 
     New tokens are left on ``request.state`` for :func:`page` to write back,
@@ -112,7 +115,7 @@ def web_operator(request: Request, authenticator=Depends(get_authenticator),
         try:
             return authenticator.authenticate(access)
         except InvalidToken:
-            pass                                   # expired, most likely
+            pass  # expired, most likely
 
     refresh = request.cookies.get(sess.REFRESH_COOKIE)
     if refresh:
@@ -141,15 +144,14 @@ def same_origin(request: Request) -> None:
         raise PageForbidden("This request did not come from this site.")
 
 
-def require_page_role(repo: Repository, project_id: str, operator: Operator,
-            minimum: str) -> str:
+def require_page_role(repo: Repository, project_id: str, operator: Operator, minimum: str) -> str:
     """Role check for pages: the same rule as the API, shown as pages."""
     try:
         return service.require_role(repo, project_id, operator.id, minimum)
     except (service.NotAMember, service.ProjectNotFound):
-        raise PageNotFound()
+        raise PageNotFound() from None
     except service.NotPermitted as e:
-        raise PageForbidden(str(e))
+        raise PageForbidden(str(e)) from e
 
 
 # ---------------------------------------------------------------------------
@@ -157,13 +159,24 @@ def require_page_role(repo: Repository, project_id: str, operator: Operator,
 # ---------------------------------------------------------------------------
 
 STATUS_LABELS = {
-    "no_photos": "No photos", "found": "Found", "reading": "Reading",
-    "read": "Read", "sheets_ready": "Sheets ready", "approved": "Approved",
-    "upload_pending": "Upload pending", "upload_failed": "Upload failed",
+    "no_photos": "No photos",
+    "found": "Found",
+    "reading": "Reading",
+    "read": "Read",
+    "sheets_ready": "Sheets ready",
+    "approved": "Approved",
+    "upload_pending": "Upload pending",
+    "upload_failed": "Upload failed",
     "uploaded": "Uploaded",
 }
-ROLE_LABELS = {"viewer": "Viewer", "editor": "Editor", "reviewer": "Reviewer",
-               "admin": "Project admin"}
+ROLE_LABELS = {
+    "viewer": "Viewer",
+    "editor": "Editor",
+    "reviewer": "Reviewer",
+    "admin": "Project admin",
+}
+
+
 def joint_url(project_id: str, short_number: str, **query) -> str:
     url = f"/projects/{project_id}/joints/{quote(short_number, safe='')}"
     query = {k: v for k, v in query.items() if v}
@@ -178,8 +191,10 @@ def same_joint(painted: str, folder: str) -> bool:
     joint (PAR-101 is not PAR-101B), and a bare number matches the folder's
     number ("117" for PAR-117), which is how inspectors often paint it.
     """
+
     def norm(text):
         return re.sub(r"[^A-Z0-9]", "", (text or "").upper())
+
     a, b = norm(painted), norm(folder)
     if a == b:
         return True
@@ -189,9 +204,13 @@ def same_joint(painted: str, folder: str) -> bool:
 
 # Every helper templates use, registered here beside the templates — never
 # from whichever module happens to be imported first.
-templates.env.globals.update(STATUS_LABELS=STATUS_LABELS, ROLE_LABELS=ROLE_LABELS,
-                             JOINT_STATUSES=service.JOINT_STATUSES,
-                             joint_url=joint_url, same_joint=same_joint)
+templates.env.globals.update(
+    STATUS_LABELS=STATUS_LABELS,
+    ROLE_LABELS=ROLE_LABELS,
+    JOINT_STATUSES=service.JOINT_STATUSES,
+    joint_url=joint_url,
+    same_joint=same_joint,
+)
 
 
 def _asset_version() -> str:
@@ -202,6 +221,7 @@ def _asset_version() -> str:
     A content hash changes exactly when the files do.
     """
     import hashlib
+
     digest = hashlib.sha256()
     for f in sorted((Path(__file__).parent / "static").glob("*")):
         digest.update(f.read_bytes())
@@ -212,8 +232,7 @@ templates.env.globals["asset_version"] = _asset_version()
 
 
 def page(request: Request, name: str, status_code: int = 200, **context):
-    response = templates.TemplateResponse(request, name, context,
-                                          status_code=status_code)
+    response = templates.TemplateResponse(request, name, context, status_code=status_code)
     new = getattr(request.state, "new_session", None)
     if new is not None:
         _set_session(response, new)
@@ -222,13 +241,15 @@ def page(request: Request, name: str, status_code: int = 200, **context):
 
 def natural_key(text: str):
     """J2 before J10, PAR-33 before PAR-101."""
-    return [int(part) if part.isdigit() else part.lower()
-            for part in re.split(r"(\d+)", text or "")]
+    return [
+        int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", text or "")
+    ]
 
 
 # ---------------------------------------------------------------------------
 # Sign-in
 # ---------------------------------------------------------------------------
+
 
 @router.get("/")
 def home():
@@ -236,34 +257,47 @@ def home():
 
 
 @router.get("/login", response_class=HTMLResponse)
-def login_page(request: Request, next: Optional[str] = None,
-               error: Optional[str] = None):
-    return page(request, "login.html", next=_safe_next(next), error=error,
-                password_login=password_login_enabled())
+def login_page(request: Request, next: str | None = None, error: str | None = None):
+    return page(
+        request,
+        "login.html",
+        next=_safe_next(next),
+        error=error,
+        password_login=password_login_enabled(),
+    )
 
 
 @router.get("/auth/google")
-def sign_in_with_google(request: Request, next: Optional[str] = None,
-                        sessions=Depends(get_sessions)):
+def sign_in_with_google(request: Request, next: str | None = None, sessions=Depends(get_sessions)):
     verifier = sess.new_verifier()
     callback = f"{public_base_url()}/auth/callback?next={quote(_safe_next(next))}"
     response = RedirectResponse(
-        sessions.authorize_url("google", callback, sess.challenge_for(verifier)),
-        status_code=303)
-    response.set_cookie(sess.VERIFIER_COOKIE, verifier, max_age=600,
-                        httponly=True, samesite="lax", secure=_secure_cookies(),
-                        path="/auth")
+        sessions.authorize_url("google", callback, sess.challenge_for(verifier)), status_code=303
+    )
+    response.set_cookie(
+        sess.VERIFIER_COOKIE,
+        verifier,
+        max_age=600,
+        httponly=True,
+        samesite="lax",
+        secure=_secure_cookies(),
+        path="/auth",
+    )
     return response
 
 
 @router.get("/auth/callback")
-def sign_in_callback(request: Request, code: Optional[str] = None,
-                     next: Optional[str] = None,
-                     error_description: Optional[str] = None,
-                     sessions=Depends(get_sessions)):
+def sign_in_callback(
+    request: Request,
+    code: str | None = None,
+    next: str | None = None,
+    error_description: str | None = None,
+    sessions=Depends(get_sessions),
+):
     verifier = request.cookies.get(sess.VERIFIER_COOKIE)
-    failure = error_description or (None if code and verifier else
-                                    "Sign-in did not complete. Please try again.")
+    failure = error_description or (
+        None if code and verifier else "Sign-in did not complete. Please try again."
+    )
     tokens = None
     if failure is None:
         try:
@@ -280,25 +314,35 @@ def sign_in_callback(request: Request, code: Optional[str] = None,
 
 
 @router.post("/login")
-def sign_in_with_password(request: Request, email: str = Form(...),
-                          password: str = Form(...), next: str = Form("/projects"),
-                          sessions=Depends(get_sessions),
-                          _=Depends(same_origin)):
+def sign_in_with_password(
+    request: Request,
+    email: str = Form(...),
+    password: str = Form(...),
+    next: str = Form("/projects"),
+    sessions=Depends(get_sessions),
+    _=Depends(same_origin),
+):
     if not password_login_enabled():
         raise PageNotFound()
     try:
         tokens = sessions.password(email.strip(), password)
     except sess.SignInFailed as e:
-        return page(request, "login.html", status_code=401, next=_safe_next(next),
-                    error=str(e), password_login=True, email=email)
+        return page(
+            request,
+            "login.html",
+            status_code=401,
+            next=_safe_next(next),
+            error=str(e),
+            password_login=True,
+            email=email,
+        )
     response = RedirectResponse(_safe_next(next), status_code=303)
     _set_session(response, tokens)
     return response
 
 
 @router.post("/logout")
-def sign_out(request: Request, sessions=Depends(get_sessions),
-             _=Depends(same_origin)):
+def sign_out(request: Request, sessions=Depends(get_sessions), _=Depends(same_origin)):
     access = request.cookies.get(sess.ACCESS_COOKIE)
     if access:
         sessions.sign_out(access)
@@ -311,6 +355,7 @@ def sign_out(request: Request, sessions=Depends(get_sessions),
 # Projects and the dashboard
 # ---------------------------------------------------------------------------
 
+
 def _counts(rows) -> dict:
     counts = {status: 0 for status in service.JOINT_STATUSES}
     for row in rows:
@@ -319,15 +364,24 @@ def _counts(rows) -> dict:
 
 
 @router.get("/projects", response_class=HTMLResponse)
-def projects_page(request: Request, operator: Operator = Depends(web_operator),
-                  repo: Repository = Depends(get_repository)):
+def projects_page(
+    request: Request,
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+):
     projects = []
     for project, role in repo.projects_for(operator.id):
         rows = service.review_queue(repo, project.id, operator.id)
-        projects.append({"project": project, "role": role,
-                         "joints": len(rows), "counts": _counts(rows)})
-    return page(request, "projects.html", operator=operator, projects=projects,
-                system_admin=repo.is_system_admin(operator.id))
+        projects.append(
+            {"project": project, "role": role, "joints": len(rows), "counts": _counts(rows)}
+        )
+    return page(
+        request,
+        "projects.html",
+        operator=operator,
+        projects=projects,
+        system_admin=repo.is_system_admin(operator.id),
+    )
 
 
 # Filters beyond the statuses themselves.
@@ -346,8 +400,11 @@ def _dashboard_rows(repo, project_id, operator, status, q):
         rows = [r for r in rows if r["status"] == status]
     if q:
         needle = q.strip().lower()
-        rows = [r for r in rows if needle in r["short_number"].lower()
-                or needle in (r["serial_number"] or "").lower()]
+        rows = [
+            r
+            for r in rows
+            if needle in r["short_number"].lower() or needle in (r["serial_number"] or "").lower()
+        ]
     rows.sort(key=lambda r: natural_key(r["short_number"]))
     return rows, counts
 
@@ -358,6 +415,7 @@ def _known_filter(status):
 
 def _processing(repo, project_id):
     from .. import processing
+
     run = processing.status(project_id)
     if run and run.get("by"):
         run["by_email"] = repo.emails_for([run["by"]]).get(run["by"])
@@ -365,41 +423,67 @@ def _processing(repo, project_id):
 
 
 @router.get("/projects/{project_id}", response_class=HTMLResponse)
-def dashboard_page(request: Request, project_id: str,
-                   status: Optional[str] = None, q: Optional[str] = None,
-                   notice: Optional[str] = None, error: Optional[str] = None,
-                   operator: Operator = Depends(web_operator),
-                   repo: Repository = Depends(get_repository)):
+def dashboard_page(
+    request: Request,
+    project_id: str,
+    status: str | None = None,
+    q: str | None = None,
+    notice: str | None = None,
+    error: str | None = None,
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+):
     role = require_page_role(repo, project_id, operator, "viewer")
     rows, counts = _dashboard_rows(repo, project_id, operator, status, q)
-    return page(request, "dashboard.html", operator=operator,
-                project=repo.get_project(project_id), role=role, rows=rows,
-                counts=counts,
-                total=sum(counts[s] for s in service.JOINT_STATUSES),
-                status=_known_filter(status), q=q or "",
-                can_edit=service.role_allows(role, "editor"),
-                processing=_processing(repo, project_id),
-                notice=notice, error=error)
+    return page(
+        request,
+        "dashboard.html",
+        operator=operator,
+        project=repo.get_project(project_id),
+        role=role,
+        rows=rows,
+        counts=counts,
+        total=sum(counts[s] for s in service.JOINT_STATUSES),
+        status=_known_filter(status),
+        q=q or "",
+        can_edit=service.role_allows(role, "editor"),
+        processing=_processing(repo, project_id),
+        notice=notice,
+        error=error,
+    )
 
 
 @router.get("/projects/{project_id}/joints-table", response_class=HTMLResponse)
-def dashboard_table(request: Request, project_id: str,
-                    status: Optional[str] = None, q: Optional[str] = None,
-                    operator: Operator = Depends(web_operator),
-                    repo: Repository = Depends(get_repository)):
+def dashboard_table(
+    request: Request,
+    project_id: str,
+    status: str | None = None,
+    q: str | None = None,
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+):
     """The table alone, for the dashboard's 30-second refresh."""
     role = require_page_role(repo, project_id, operator, "viewer")
     rows, _ = _dashboard_rows(repo, project_id, operator, status, q)
-    return page(request, "_joints_table.html", project_id=project_id, rows=rows,
-                processing=_processing(repo, project_id),
-                can_edit=service.role_allows(role, "editor"))
+    return page(
+        request,
+        "_joints_table.html",
+        project_id=project_id,
+        rows=rows,
+        processing=_processing(repo, project_id),
+        can_edit=service.role_allows(role, "editor"),
+    )
 
 
 @router.post("/projects/{project_id}/process")
-def process_now(project_id: str, operator: Operator = Depends(web_operator),
-                repo: Repository = Depends(get_repository),
-                drive=Depends(get_drive), extractor=Depends(get_extractor),
-                _=Depends(same_origin)):
+def process_now(
+    project_id: str,
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+    drive=Depends(get_drive),
+    extractor=Depends(get_extractor),
+    _=Depends(same_origin),
+):
     """Run the unattended pass for this project now, in the background."""
     from .. import processing
 
@@ -407,10 +491,17 @@ def process_now(project_id: str, operator: Operator = Depends(web_operator),
     try:
         processing.start(repo, drive, extractor, project_id, operator.id)
     except processing.AlreadyRunning:
-        return RedirectResponse(f"/projects/{project_id}?notice=" + quote(
-            "Already processing this project; the table updates as it goes."),
-            status_code=303)
-    return RedirectResponse(f"/projects/{project_id}?notice=" + quote(
-        f"Processing started: new photos are being read (up to "
-        f"{processing.MAX_EXTRACTIONS} this time) and sheets built. The table "
-        f"updates as it goes."), status_code=303)
+        return RedirectResponse(
+            f"/projects/{project_id}?notice="
+            + quote("Already processing this project; the table updates as it goes."),
+            status_code=303,
+        )
+    return RedirectResponse(
+        f"/projects/{project_id}?notice="
+        + quote(
+            f"Processing started: new photos are being read (up to "
+            f"{processing.MAX_EXTRACTIONS} this time) and sheets built. The table "
+            f"updates as it goes."
+        ),
+        status_code=303,
+    )

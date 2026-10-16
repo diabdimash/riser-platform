@@ -24,6 +24,7 @@ def _project(repo, folder_id, riser_model="HMF"):
 
 # ---------------------------------------------------------------------------
 
+
 def test_first_sync_discovers_everything_and_queues_it(drive):
     root = drive.add_folder("Rig A")
     j17 = drive.add_folder("J17", root)
@@ -136,7 +137,7 @@ def test_a_photo_seen_but_never_read_stays_in_the_work_queue(drive):
 
     repo = InMemoryRepository()
     project = _project(repo, root)
-    reconcile_project(repo, drive, project.id)      # discovered, not extracted
+    reconcile_project(repo, drive, project.id)  # discovered, not extracted
 
     later = reconcile_project(repo, drive, project.id)
     photo = repo.get_photo_by_drive_id(fid)
@@ -159,8 +160,7 @@ def test_the_work_queue_empties_once_the_current_content_is_read(drive):
     photo = repo.get_photo_by_drive_id(fid)
     assert repo.pending_extraction(project.id) == [photo.id]
 
-    repo.add_extraction(photo.id, "vision_model", {"findings": []}, "BOX",
-                        drive_version="1")
+    repo.add_extraction(photo.id, "vision_model", {"findings": []}, "BOX", drive_version="1")
     assert repo.pending_extraction(project.id) == []
 
 
@@ -179,8 +179,7 @@ def test_a_replaced_photo_goes_back_into_the_queue(drive):
     project = _project(repo, root)
     reconcile_project(repo, drive, project.id)
     photo = repo.get_photo_by_drive_id(fid)
-    repo.add_extraction(photo.id, "vision_model", {"findings": []}, "BOX",
-                        drive_version="1")
+    repo.add_extraction(photo.id, "vision_model", {"findings": []}, "BOX", drive_version="1")
 
     drive.replace_file(fid, version="2")
     reconcile_project(repo, drive, project.id)
@@ -199,8 +198,7 @@ def test_an_operator_edit_is_not_a_reading(drive):
     reconcile_project(repo, drive, project.id)
     photo = repo.get_photo_by_drive_id(fid)
 
-    repo.add_extraction(photo.id, "operator", {"findings": []}, "BOX",
-                        operator_id="op-di")
+    repo.add_extraction(photo.id, "operator", {"findings": []}, "BOX", operator_id="op-di")
 
     assert repo.pending_extraction(project.id) == [photo.id]
 
@@ -212,8 +210,7 @@ def test_the_spreadsheets_folder_is_not_a_joint(drive):
     out = drive.add_folder("Spreadsheets (renamed)", root)
 
     repo = InMemoryRepository()
-    project = repo.create_project("Rig A", "HMF", drive_folder_id=root,
-                                  output_drive_folder_id=out)
+    project = repo.create_project("Rig A", "HMF", drive_folder_id=root, output_drive_folder_id=out)
     reconcile_project(repo, drive, project.id)
 
     assert [j.short_number for j in repo.list_joints(project.id)] == ["J17"]
@@ -235,7 +232,7 @@ def test_a_removed_photo_is_marked_not_deleted(drive):
 
     assert result.photos_removed == 1
     assert photo.id in repo.removed_photos
-    assert photo.id in repo.photos          # the row is still there
+    assert photo.id in repo.photos  # the row is still there
 
 
 def test_a_new_joint_folder_is_picked_up_incrementally(drive):

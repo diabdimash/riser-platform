@@ -1,5 +1,3 @@
-
-
 """HMF ModelSpec — Flange-style riser joints.
 
 Mirrors the v0.8 HMF Notation Standard. This is the model the system
@@ -17,7 +15,6 @@ The corresponding spec for FT-H lives in models/fth.py.
 
 from . import shared
 from .base import ModelSpec
-
 
 # ---------------------------------------------------------------------
 # Vision prompt — HMF
@@ -316,19 +313,15 @@ _HMF_LOCATION_NAMES = shared.BASE_LOCATION_NAMES
 
 SPEC = ModelSpec(
     name="HMF",
-
     components=_HMF_COMPONENTS,
     component_aliases=_HMF_COMPONENT_ALIASES,
-
     damage_codes=_HMF_DAMAGE_CODES,
     damage_names=_HMF_DAMAGE_NAMES,
-
     location_qualifiers=_HMF_LOCATION_QUALIFIERS,
     location_names=_HMF_LOCATION_NAMES,
-
     # Universal physical-geometry truths from shared.py.
     box_only_locations=shared.BOX_ONLY_LOCATIONS_BASE,
-    pin_only_locations=frozenset(),                 # HMF has no Pin-only qualifiers
+    pin_only_locations=frozenset(),  # HMF has no Pin-only qualifiers
     pin_only_damage=shared.PIN_ONLY_DAMAGE,
     # HMF RH composition mirrors FT-H as of the v0.9 spec change: Box
     # has Retaining Washer instead of Threaded Inserts; SL and ARK are
@@ -336,23 +329,19 @@ SPEC = ModelSpec(
     # RW on Box and into TI on Pin). See manual v0.9+ for details.
     box_only_components=frozenset({"RW"}),
     pin_only_components=frozenset({"TI", "SL"}),
-
     # Universal location/damage clamps from shared.py — HMF doesn't add any.
     location_zone_clamps=shared.BASE_LOCATION_ZONE_CLAMPS,
     damage_zone_clamps=shared.DAMAGE_ZONE_CLAMPS,
-
     # Each model declares its own RH composition. HMF happens to use
     # the BASE set today; FT-H or MR6 could differ.
     rh_subcomponents=shared.BASE_RH_SUBCOMPONENTS,
     rh_subcomponent_names=shared.BASE_RH_SUBCOMPONENT_NAMES,
     rh_whole_joint=shared.RH_WHOLE_JOINT,
-
     expected_components={
-        "BOX":    frozenset({"H1", "H2", "C", "K", "B", "MT", "LP"}),
-        "PIN":    frozenset({"H1", "H2", "C", "K", "B", "MT", "LP"}),
+        "BOX": frozenset({"H1", "H2", "C", "K", "B", "MT", "LP"}),
+        "PIN": frozenset({"H1", "H2", "C", "K", "B", "MT", "LP"}),
         "RH BOX": frozenset({"RW", "ARK", "TC", "BM", "EC"}),
         "RH PIN": frozenset({"TI", "SL", "ARK", "TC", "LC", "BM", "EC"}),
     },
-
     vision_prompt=_HMF_EXTRACTION_PROMPT,
 )

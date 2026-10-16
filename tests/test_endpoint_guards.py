@@ -37,8 +37,7 @@ def test_there_are_project_scoped_routes_to_check():
 
 def test_every_project_route_requires_a_signed_in_operator():
     unguarded = [
-        path for path, node in PROJECT_ROUTES
-        if "current_operator" not in ast.unparse(node)
+        path for path, node in PROJECT_ROUTES if "current_operator" not in ast.unparse(node)
     ]
     assert not unguarded, f"no authentication on: {unguarded}"
 
@@ -50,9 +49,9 @@ def test_every_project_route_checks_membership():
     that does and translates the refusal (which the next test guarantees).
     """
     unchecked = [
-        path for path, node in PROJECT_ROUTES
-        if "require_role" not in ast.unparse(node)
-        and "AccessDenied" not in ast.unparse(node)
+        path
+        for path, node in PROJECT_ROUTES
+        if "require_role" not in ast.unparse(node) and "AccessDenied" not in ast.unparse(node)
     ]
     assert not unchecked, f"no membership check on: {unchecked}"
 
@@ -70,16 +69,24 @@ def _operator_facing_functions():
     for name in ("service.py", "upload.py"):
         tree = ast.parse((APP / name).read_text(encoding="utf-8"))
         for node in tree.body:
-            if (isinstance(node, ast.FunctionDef) and not node.name.startswith("_")
-                    and "operator_id" in [a.arg for a in node.args.args]):
+            if (
+                isinstance(node, ast.FunctionDef)
+                and not node.name.startswith("_")
+                and "operator_id" in [a.arg for a in node.args.args]
+            ):
                 yield f"{name}:{node.name}", node
 
 
 def _literal_role_calls(node):
-    return [c.args[3].value for c in ast.walk(node)
-            if isinstance(c, ast.Call)
-            and getattr(c.func, "attr", getattr(c.func, "id", None)) in ("require_role", "_checked_access")
-            and len(c.args) >= 4 and isinstance(c.args[3], ast.Constant)]
+    return [
+        c.args[3].value
+        for c in ast.walk(node)
+        if isinstance(c, ast.Call)
+        and getattr(c.func, "attr", getattr(c.func, "id", None))
+        in ("require_role", "_checked_access")
+        and len(c.args) >= 4
+        and isinstance(c.args[3], ast.Constant)
+    ]
 
 
 def _role_helpers():
@@ -125,23 +132,41 @@ def _required_roles(node):
 
 def test_every_operator_facing_function_names_its_minimum_role():
     """No default to forget: each says which role it needs, as a literal."""
-    missing = [n for n, node in _operator_facing_functions()
-               if n.split(":")[1] not in ("require_role", "role_allows",
-                                          "extract_photo", "read_photo", "generate_sheets",
-                                          "_joint_for_editing")
-               and not _required_roles(node)]
+    missing = [
+        n
+        for n, node in _operator_facing_functions()
+        if n.split(":")[1]
+        not in (
+            "require_role",
+            "role_allows",
+            "extract_photo",
+            "read_photo",
+            "generate_sheets",
+            "_joint_for_editing",
+        )
+        and not _required_roles(node)
+    ]
     assert not missing, f"no role check in: {missing}"
 
 
 def test_changes_need_more_than_a_viewer():
     """Viewer means read-only. A function that writes and asks only for
     viewer has handed edit rights to everyone in the project."""
-    writers = ("add_extraction", "add_sheet", "set_claim", "release_claim",
-               "approve_sheets", "set_project_merit_site", "set_joint_serial",
-               "start_merit_upload")
-    lax = [n for n, node in _operator_facing_functions()
-           if any(f".{w}(" in ast.unparse(node) for w in writers)
-           and "viewer" in _required_roles(node)]
+    writers = (
+        "add_extraction",
+        "add_sheet",
+        "set_claim",
+        "release_claim",
+        "approve_sheets",
+        "set_project_merit_site",
+        "set_joint_serial",
+        "start_merit_upload",
+    )
+    lax = [
+        n
+        for n, node in _operator_facing_functions()
+        if any(f".{w}(" in ast.unparse(node) for w in writers) and "viewer" in _required_roles(node)
+    ]
     assert not lax, f"these write but only require viewer: {lax}"
 
 
@@ -165,8 +190,12 @@ def _routes_in(module):
         if not isinstance(node, ast.FunctionDef):
             continue
         for d in node.decorator_list:
-            if (isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
-                    and d.args and isinstance(d.args[0], ast.Constant)):
+            if (
+                isinstance(d, ast.Call)
+                and isinstance(d.func, ast.Attribute)
+                and d.args
+                and isinstance(d.args[0], ast.Constant)
+            ):
                 yield d.func.attr, d.args[0].value, node
 
 
@@ -175,20 +204,28 @@ def test_there_are_pages_to_check():
 
 
 def test_every_page_but_sign_in_needs_a_signed_in_operator():
-    open_pages = [path for _, path, node in _page_routes()
-                  if path not in PUBLIC_PAGES and "web_operator" not in ast.unparse(node)]
+    open_pages = [
+        path
+        for _, path, node in _page_routes()
+        if path not in PUBLIC_PAGES and "web_operator" not in ast.unparse(node)
+    ]
     assert not open_pages, f"pages anyone can open: {open_pages}"
 
 
 def test_every_project_page_checks_the_role():
-    unchecked = [path for _, path, node in _page_routes()
-                 if "{project_id}" in path and "require_page_role(" not in ast.unparse(node)]
+    unchecked = [
+        path
+        for _, path, node in _page_routes()
+        if "{project_id}" in path and "require_page_role(" not in ast.unparse(node)
+    ]
     assert not unchecked, f"project pages without a role check: {unchecked}"
 
 
 def test_every_change_must_come_from_our_own_pages():
     """Cookies travel with any site's form; same_origin is what stops that."""
-    unguarded = [path for method, path, node in _page_routes()
-                 if method in ("post", "put", "patch", "delete")
-                 and "same_origin" not in ast.unparse(node)]
+    unguarded = [
+        path
+        for method, path, node in _page_routes()
+        if method in ("post", "put", "patch", "delete") and "same_origin" not in ast.unparse(node)
+    ]
     assert not unguarded, f"state-changing pages without the origin check: {unguarded}"

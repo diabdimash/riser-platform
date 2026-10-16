@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import io
 import zipfile
-from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
@@ -37,9 +36,16 @@ from lib.vision import VisionExtractorError
 
 from . import service, upload
 from .auth import Operator
+
 # Re-exported: tests override these by identity through app.dependency_overrides.
-from .deps import (current_operator, get_authenticator, get_drive,  # noqa: F401
-                   get_extractor, get_merit, get_repository)
+from .deps import (  # noqa: F401
+    current_operator,
+    get_authenticator,
+    get_drive,
+    get_extractor,
+    get_merit,
+    get_repository,
+)
 from .reconcile import reconcile_project
 from .repository import Repository
 
@@ -47,7 +53,7 @@ app = FastAPI(
     title="Riser inspection platform",
     version="0.1.0",
     description="Reads inspector shorthand off riser-joint photographs and "
-                "produces the inspection spreadsheets.",
+    "produces the inspection spreadsheets.",
 )
 
 # The machine interface lives under /api; the readable addresses belong to
@@ -76,6 +82,7 @@ def _guard(exc: Exception):
 # Endpoints
 # ---------------------------------------------------------------------------
 
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -98,25 +105,29 @@ async def upload_photo(
     try:
         service.require_role(repo, project_id, operator.id, "editor")
     except (service.AccessDenied, service.ProjectNotFound) as e:
-        raise _guard(e)
+        raise _guard(e) from e
 
     raw = await file.read()
     try:
         image = service.open_upright(raw)
     except Exception:
-        raise HTTPException(400, "Could not read that file as an image.")
+        raise HTTPException(400, "Could not read that file as an image.") from None
 
     try:
         record = service.extract_photo(
-            repo, extractor, project_id, short_number, image,
+            repo,
+            extractor,
+            project_id,
+            short_number,
+            image,
             filename=file.filename,
         )
     except service.ProjectNotFound:
-        raise HTTPException(404, f"No project {project_id!r}.")
+        raise HTTPException(404, f"No project {project_id!r}.") from None
     except VisionExtractorError as e:
         # The model answered with something unreadable. A 502 rather than a
         # 500: the failure is upstream, and retrying may well succeed.
-        raise HTTPException(502, f"Vision model returned an unusable response: {e}")
+        raise HTTPException(502, f"Vision model returned an unusable response: {e}") from e
 
     return {
         "photo_id": record.photo_id,
@@ -145,7 +156,7 @@ def reconcile(
     try:
         service.require_role(repo, project_id, operator.id, "editor")
     except (service.AccessDenied, service.ProjectNotFound) as e:
-        raise _guard(e)
+        raise _guard(e) from e
 
     result = reconcile_project(repo, drive, project_id)
 
@@ -186,10 +197,11 @@ def generate_sheets(
     """
     try:
         service.require_role(repo, project_id, operator.id, "editor")
-        result = service.generate_sheets(repo, project_id, short_number,
-                                         operator_id=operator.id, drive=drive)
+        result = service.generate_sheets(
+            repo, project_id, short_number, operator_id=operator.id, drive=drive
+        )
     except (service.AccessDenied, service.ProjectNotFound) as e:
-        raise _guard(e)
+        raise _guard(e) from e
 
     if not result.written:
         # Nothing produced at all — that is a request that could not be
@@ -206,15 +218,11 @@ def generate_sheets(
         "Content-Disposition": f'attachment; filename="{short_number}_sheets.zip"',
         # Hashes of what is in the archive, so a caller can record exactly what
         # it received without opening it (ADR-0011).
-        "X-Sheet-Hashes": ",".join(
-            f"{s.sheet_type}={s.content_hash}" for s in result.written
-        ),
+        "X-Sheet-Hashes": ",".join(f"{s.sheet_type}={s.content_hash}" for s in result.written),
     }
     filed = [s for s in result.written if s.drive_file_id]
     if filed:
-        headers["X-Sheet-Drive-Ids"] = ",".join(
-            f"{s.sheet_type}={s.drive_file_id}" for s in filed
-        )
+        headers["X-Sheet-Drive-Ids"] = ",".join(f"{s.sheet_type}={s.drive_file_id}" for s in filed)
     if result.errors:
         headers["X-Generation-Errors"] = " | ".join(result.errors)
 
@@ -225,10 +233,10 @@ def generate_sheets(
 # Operator-facing endpoints
 # ---------------------------------------------------------------------------
 
+
 @api.get("/me")
 def me(operator: Operator = Depends(current_operator)):
-    return {"id": operator.id, "email": operator.email,
-            "name": operator.display_name}
+    return {"id": operator.id, "email": operator.email, "name": operator.display_name}
 
 
 @api.get("/projects/{project_id}/queue")
@@ -246,7 +254,7 @@ def review_queue(
     try:
         return {"joints": service.review_queue(repo, project_id, operator.id)}
     except (service.AccessDenied, service.ProjectNotFound) as e:
-        raise _guard(e)
+        raise _guard(e) from e
 
 
 @api.post("/projects/{project_id}/joints/{short_number}/claim")
@@ -265,7 +273,7 @@ def claim(
     try:
         result = service.claim_joint(repo, project_id, short_number, operator.id)
     except (service.AccessDenied, service.ProjectNotFound) as e:
-        raise _guard(e)
+        raise _guard(e) from e
 
     claim = result["claim"]
     return {
@@ -285,7 +293,7 @@ def release(
     try:
         released = service.release_joint(repo, project_id, short_number, operator.id)
     except (service.AccessDenied, service.ProjectNotFound) as e:
-        raise _guard(e)
+        raise _guard(e) from e
     return {"released": released}
 
 
@@ -295,7 +303,7 @@ def save_findings(
     short_number: str,
     photo_type: str,
     findings: dict = Body(...),
-    if_match: Optional[str] = Header(None),
+    if_match: str | None = Header(None),
     repo: Repository = Depends(get_repository),
     drive=Depends(get_drive),
     operator: Operator = Depends(current_operator),
@@ -320,9 +328,16 @@ def save_findings(
     if not if_match:
         raise HTTPException(428, "If-Match is required: the extraction_id being corrected.")
     try:
-        revised = service.save_findings(repo, project_id, short_number, photo_type,
-                                        findings, operator.id, if_match.strip('"'),
-                                        drive=drive)
+        revised = service.save_findings(
+            repo,
+            project_id,
+            short_number,
+            photo_type,
+            findings,
+            operator.id,
+            if_match.strip('"'),
+            drive=drive,
+        )
     except (service.AccessDenied, service.ProjectNotFound) as e:
         raise _guard(e) from e
     except service.JointNotFound as e:
@@ -361,12 +376,13 @@ def joint_history(
     try:
         return service.joint_history(repo, project_id, short_number, operator.id)
     except (service.AccessDenied, service.ProjectNotFound) as e:
-        raise _guard(e)
+        raise _guard(e) from e
 
 
 # ---------------------------------------------------------------------------
 # The gate and Merit (ADR-0009, ADR-0012)
 # ---------------------------------------------------------------------------
+
 
 @api.put("/projects/{project_id}/merit-site")
 def set_merit_site(
@@ -378,9 +394,9 @@ def set_merit_site(
     try:
         upload.set_merit_site(repo, project_id, site_id, operator.id)
     except (service.AccessDenied, service.ProjectNotFound) as e:
-        raise _guard(e)
+        raise _guard(e) from e
     except ValueError as e:
-        raise HTTPException(422, str(e))
+        raise HTTPException(422, str(e)) from e
     return {"merit_site_id": site_id.strip()}
 
 
@@ -395,9 +411,9 @@ def set_serials(
     try:
         count = upload.set_serials(repo, project_id, serials, operator.id)
     except (service.AccessDenied, service.ProjectNotFound) as e:
-        raise _guard(e)
+        raise _guard(e) from e
     except ValueError as e:
-        raise HTTPException(422, str(e))
+        raise HTTPException(422, str(e)) from e
     return {"imported": count}
 
 
@@ -415,12 +431,11 @@ def approve(
     looking at. 409 if any has changed since — the operator reviews again.
     """
     try:
-        count = upload.approve_joint(repo, project_id, short_number,
-                                     operator.id, reviewed)
+        count = upload.approve_joint(repo, project_id, short_number, operator.id, reviewed)
     except (service.AccessDenied, service.ProjectNotFound) as e:
-        raise _guard(e)
+        raise _guard(e) from e
     except upload.ApprovalRefused as e:
-        raise HTTPException(409, str(e))
+        raise HTTPException(409, str(e)) from e
     return {"approved": count}
 
 
@@ -445,23 +460,28 @@ def upload_to_merit(
     from .merit import MeritUnavailable
 
     try:
-        record = upload.upload_joint(repo, drive, merit, project_id,
-                                     short_number, operator_id=operator.id,
-                                     force=force)
+        record = upload.upload_joint(
+            repo, drive, merit, project_id, short_number, operator_id=operator.id, force=force
+        )
     except (service.AccessDenied, service.ProjectNotFound) as e:
-        raise _guard(e)
+        raise _guard(e) from e
     except upload.UploadRefused as e:
-        raise HTTPException(409, str(e))
+        raise HTTPException(409, str(e)) from e
     except upload.UploadFailed as e:
-        raise HTTPException(502, {"error": str(e), "upload_id": e.upload_id,
-                                  "inspection_id": e.inspection_id})
+        raise HTTPException(
+            502, {"error": str(e), "upload_id": e.upload_id, "inspection_id": e.inspection_id}
+        ) from e
     except (MeritAPIError, MeritUnavailable) as e:
         # Before anything was recorded: the riser lookup could not be made.
-        raise HTTPException(503, f"Merit is unavailable: {e}")
+        raise HTTPException(503, f"Merit is unavailable: {e}") from e
 
-    return {"upload_id": record.id, "status": record.status,
-            "inspection_id": record.inspection_id,
-            "riser_id": record.riser_id, "sheets": record.sheets}
+    return {
+        "upload_id": record.id,
+        "status": record.status,
+        "inspection_id": record.inspection_id,
+        "riser_id": record.riser_id,
+        "sheets": record.sheets,
+    }
 
 
 # ---------------------------------------------------------------------------

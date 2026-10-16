@@ -27,9 +27,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .domain import Extraction, FillResult
-from .fill import build_fill, build_rh_side_fill, build_maintube_fill
-from .riser_model import get_riser_model, IncompleteRiserModel, UnknownRiserModel
+from .domain import FillResult
+from .fill import build_fill, build_maintube_fill, build_rh_side_fill
+from .riser_model import IncompleteRiserModel, UnknownRiserModel, get_riser_model
 from .writer import write_filled_sheet
 
 
@@ -134,16 +134,12 @@ def process_joint(
                 rh = build_rh_side_fill(extractions_by_type[rh_type], cfg)
                 fill.cell_values.update(rh.cell_values)
             filename = f"{sheet_type}_{short}.xlsx"
-            path = write_filled_sheet(
-                cfg, fill, short, output_dir=out_dir, filename=filename
-            )
+            path = write_filled_sheet(cfg, fill, short, output_dir=out_dir, filename=filename)
             result.written.append(WrittenSheet(sheet_type, path, fill))
         except Exception as e:
             result.errors.append(f"{sheet_type}: {e}")
 
-    if mt_cfg and (
-        extractions_by_type.get("RH BOX") or extractions_by_type.get("RH PIN")
-    ):
+    if mt_cfg and (extractions_by_type.get("RH BOX") or extractions_by_type.get("RH PIN")):
         try:
             fill = build_maintube_fill(
                 extractions_by_type.get("RH BOX"),
@@ -151,9 +147,7 @@ def process_joint(
                 mt_cfg,
             )
             filename = f"MAIN_TUBE_{short}.xlsx"
-            path = write_filled_sheet(
-                mt_cfg, fill, short, output_dir=out_dir, filename=filename
-            )
+            path = write_filled_sheet(mt_cfg, fill, short, output_dir=out_dir, filename=filename)
             result.written.append(WrittenSheet("MAIN_TUBE", path, fill))
         except Exception as e:
             result.errors.append(f"MAIN_TUBE: {e}")

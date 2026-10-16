@@ -32,7 +32,6 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Optional
 
 from . import service, upload
 from .reconcile import reconcile_project
@@ -68,9 +67,10 @@ class ProjectRun:
 
 # ---------------------------------------------------------------------------
 
-def run_project(repo, drive, extractor, project_id: str,
-                max_extractions: Optional[int] = None,
-                merit=None) -> ProjectRun:
+
+def run_project(
+    repo, drive, extractor, project_id: str, max_extractions: int | None = None, merit=None
+) -> ProjectRun:
     """One project's unattended pass.
 
     ``max_extractions`` bounds what a single run will spend. Two thousand
@@ -84,10 +84,8 @@ def run_project(repo, drive, extractor, project_id: str,
     project = repo.get_project(project_id)
     if project is None:
         return ProjectRun(project_id, errors=[f"No project {project_id!r}."])
-
     run = ProjectRun(project_id, name=project.name)
 
-    # 1. Reconcile ------------------------------------------------------------
     result = reconcile_project(repo, drive, project_id)
     if result.error:
         # Nothing after this can be trusted: the database no longer reflects
@@ -96,12 +94,26 @@ def run_project(repo, drive, extractor, project_id: str,
         return run
     run.reconciled = True
 
-    # 2. Extract --------------------------------------------------------------
-    pending = repo.pending_extraction(project_id)
+    _extract_pending(repo, drive, extractor, project, run, max_extractions)
+    for joint in repo.list_joints(project_id):
+        _build_and_gate(repo, drive, project, joint, run)
+    if merit is not None and project.merit_site_id:
+        _upload_approved(repo, drive, merit, project, run)
+    try:
+        export_audit(repo, drive, project)
+        run.audit_exported = True
+    except Exception as e:
+        run.errors.append(f"audit export: {e}")
+        logger.exception("audit export failed for %s", project_id)
+    return run
+
+
+def _extract_pending(repo, drive, extractor, project, run, max_extractions) -> None:
+    """Read every photo owed a reading, up to this pass's limit."""
+    pending = repo.pending_extraction(project.id)
     if max_extractions is not None:
         pending = pending[:max_extractions]
-
-    joints_by_id = {j.id: j for j in repo.list_joints(project_id)}
+    joints_by_id = {j.id: j for j in repo.list_joints(project.id)}
     for photo_id in pending:
         try:
             _extract_one(repo, drive, extractor, project, joints_by_id, photo_id)
@@ -114,68 +126,57 @@ def run_project(repo, drive, extractor, project_id: str,
             run.errors.append(f"extract {photo_id}: {e}")
             logger.exception("extraction failed for photo %s", photo_id)
 
-    # 3 & 4. Generate, then the gate -------------------------------------------
-    for joint in repo.list_joints(project_id):
-        latest = repo.latest_extractions(joint.id)
-        if not EXPECTED_TYPES.issubset(latest):
-            continue                      # not every angle read yet
-        if not _out_of_date(repo, joint, latest):
-            continue                      # sheets already match these findings
 
-        try:
-            outcome = service.generate_sheets(repo, project_id,
-                                              joint.short_number, drive=drive)
-        except Exception as e:
-            run.errors.append(f"generate {joint.short_number}: {e}")
-            logger.exception("generation failed for %s", joint.short_number)
-            continue
-
-        run.errors.extend(f"{joint.short_number}: {e}" for e in outcome.errors)
-        if not outcome.written:
-            continue
-        run.generated += 1
-
-        if project.autonomy != "autonomous":
-            continue                      # Assisted: a person approves
-
-        warnings = _warnings(latest)
-        if warnings:
-            # Earned autonomy is not blanket autonomy. A joint the model was
-            # unsure about still goes to a person (ADR-0009).
-            run.flagged += 1
-            repo.add_audit(event="joint.flagged_for_review", actor="system",
-                           project_id=project_id, joint_id=joint.id,
-                           detail={"warnings": warnings})
-            continue
-
-        approving = list(service.current_sheets(repo, joint.id).values())
-        with repo.transaction():
-            count = repo.approve_sheets([s.id for s in approving],
-                                        approver_id=None)
-            repo.add_audit(event="joint.auto_approved", actor="system",
-                           project_id=project_id, joint_id=joint.id,
-                           detail={"sheets": count,
-                                   "reason": "no warnings, autonomous project"})
-        run.approved += 1
-
-    # 5. Upload ---------------------------------------------------------------
-    if merit is not None and project.merit_site_id:
-        _upload_approved(repo, drive, merit, project, run)
-
-    # 6. Off-site copy of the trail -------------------------------------------
+def _build_and_gate(repo, drive, project, joint, run) -> None:
+    """Build a complete joint's out-of-date sheets; in an Autonomous project,
+    approve them if nothing warns, or flag the joint for a person."""
+    latest = repo.latest_extractions(joint.id)
+    if not EXPECTED_TYPES.issubset(latest) or not _out_of_date(repo, joint, latest):
+        return  # not every type read yet, or the sheets already match the findings
     try:
-        export_audit(repo, drive, project)
-        run.audit_exported = True
+        outcome = service.generate_sheets(repo, project.id, joint.short_number, drive=drive)
     except Exception as e:
-        run.errors.append(f"audit export: {e}")
-        logger.exception("audit export failed for %s", project_id)
+        run.errors.append(f"generate {joint.short_number}: {e}")
+        logger.exception("generation failed for %s", joint.short_number)
+        return
+    run.errors.extend(f"{joint.short_number}: {e}" for e in outcome.errors)
+    if not outcome.written:
+        return
+    run.generated += 1
+    if project.autonomy == "autonomous":
+        _autonomous_gate(repo, project, joint, latest, run)
 
-    return run
+
+def _autonomous_gate(repo, project, joint, latest, run) -> None:
+    """Earned autonomy is not blanket autonomy: a joint the model was unsure
+    about still goes to a person (ADR-0009)."""
+    warnings = _warnings(latest)
+    if warnings:
+        run.flagged += 1
+        repo.add_audit(
+            event="joint.flagged_for_review",
+            actor="system",
+            project_id=project.id,
+            joint_id=joint.id,
+            detail={"warnings": warnings},
+        )
+        return
+    approving = list(service.current_sheets(repo, joint.id).values())
+    with repo.transaction():
+        count = repo.approve_sheets([s.id for s in approving], approver_id=None)
+        repo.add_audit(
+            event="joint.auto_approved",
+            actor="system",
+            project_id=project.id,
+            joint_id=joint.id,
+            detail={"sheets": count, "reason": "no warnings, autonomous project"},
+        )
+    run.approved += 1
 
 
-def run_all(repo, drive, extractor,
-            max_extractions_per_project: Optional[int] = None,
-            merit=None) -> list:
+def run_all(
+    repo, drive, extractor, max_extractions_per_project: int | None = None, merit=None
+) -> list:
     """Every active project, one after another.
 
     A failing project does not stop the rest. One unshared Drive folder should
@@ -184,9 +185,16 @@ def run_all(repo, drive, extractor,
     runs = []
     for project in repo.list_active_projects():
         try:
-            runs.append(run_project(repo, drive, extractor, project.id,
-                                    max_extractions=max_extractions_per_project,
-                                    merit=merit))
+            runs.append(
+                run_project(
+                    repo,
+                    drive,
+                    extractor,
+                    project.id,
+                    max_extractions=max_extractions_per_project,
+                    merit=merit,
+                )
+            )
         except Exception as e:
             logger.exception("pass failed for project %s", project.id)
             runs.append(ProjectRun(project.id, name=project.name, errors=[str(e)]))
@@ -194,6 +202,7 @@ def run_all(repo, drive, extractor,
 
 
 # ---------------------------------------------------------------------------
+
 
 def _extract_one(repo, drive, extractor, project, joints_by_id, photo_id) -> None:
     photo = repo.get_photo(photo_id)
@@ -220,8 +229,9 @@ def _upload_approved(repo, drive, merit, project, run: ProjectRun) -> None:
             if lookup is None:
                 # Once per project per pass, and only if something is ready.
                 lookup = merit.riser_lookup(project.merit_site_id)
-            upload.upload_joint(repo, drive, merit, project.id,
-                                joint.short_number, riser_lookup=lookup)
+            upload.upload_joint(
+                repo, drive, merit, project.id, joint.short_number, riser_lookup=lookup
+            )
             run.uploaded += 1
         except upload.UploadRefused as e:
             # Nothing was sent. Usually a missing serial number; it will be
@@ -243,8 +253,7 @@ def _out_of_date(repo, joint, latest) -> bool:
     """
     current = {(t, rec.id) for t, rec in latest.items()}
     for sheet in repo.sheets_for(joint.id):
-        built = {(b.get("photo_type"), b.get("extraction_id"))
-                 for b in (sheet.built_from or [])}
+        built = {(b.get("photo_type"), b.get("extraction_id")) for b in (sheet.built_from or [])}
         if built == current:
             return False
     return True
@@ -266,7 +275,7 @@ def _warnings(latest) -> list:
     return out
 
 
-def export_audit(repo, drive, project) -> Optional[str]:
+def export_audit(repo, drive, project) -> str | None:
     """Write the project's audit trail into its own Drive folder.
 
     The database is authoritative; this is the recovery copy. It lives in Drive
@@ -284,12 +293,13 @@ def export_audit(repo, drive, project) -> Optional[str]:
     entries = repo.audit_for_project(project.id)
     lines = [json.dumps(e, default=str, sort_keys=True) for e in entries]
     folder = drive.create_folder(project.drive_folder_id, AUDIT_FOLDER)
-    return drive.upload(folder, "audit.jsonl",
-                        ("\n".join(lines) + "\n").encode("utf-8"),
-                        "application/x-ndjson")
+    return drive.upload(
+        folder, "audit.jsonl", ("\n".join(lines) + "\n").encode("utf-8"), "application/x-ndjson"
+    )
 
 
 # ---------------------------------------------------------------------------
+
 
 def main() -> int:
     """Entry point for the scheduled job: ``python -m app.worker``."""
@@ -303,8 +313,7 @@ def main() -> int:
     from .postgres import PostgresRepository
 
     load_local_env()
-    logging.basicConfig(level=logging.INFO,
-                        format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
     cap = os.environ.get("WORKER_MAX_EXTRACTIONS_PER_PROJECT")
     try:
@@ -322,11 +331,19 @@ def main() -> int:
     )
 
     for r in runs:
-        logger.info("%s: extracted=%d failed=%d generated=%d approved=%d "
-                    "flagged=%d uploaded=%d upload_failed=%d errors=%d",
-                    r.name or r.project_id, r.extracted, r.extraction_failures,
-                    r.generated, r.approved, r.flagged, r.uploaded,
-                    r.upload_failures, len(r.errors))
+        logger.info(
+            "%s: extracted=%d failed=%d generated=%d approved=%d "
+            "flagged=%d uploaded=%d upload_failed=%d errors=%d",
+            r.name or r.project_id,
+            r.extracted,
+            r.extraction_failures,
+            r.generated,
+            r.approved,
+            r.flagged,
+            r.uploaded,
+            r.upload_failures,
+            len(r.errors),
+        )
         for e in r.errors:
             logger.warning("%s: %s", r.name or r.project_id, e)
 

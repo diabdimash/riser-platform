@@ -46,6 +46,7 @@ class Merit(Protocol):
 
 # ---------------------------------------------------------------------------
 
+
 class LiveMerit:
     """The real Merit, through the existing client, signed in as the system.
 
@@ -55,21 +56,19 @@ class LiveMerit:
     cannot duplicate anything.
     """
 
-    def __init__(self, email: str, password: str,
-                 base_url: str = DEFAULT_BASE_URL):
+    def __init__(self, email: str, password: str, base_url: str = DEFAULT_BASE_URL):
         self._email = email
         self._password = password
         self._auth = MeritAuth(base_url=base_url)
         self._client = MeritClient(self._auth)
 
     @classmethod
-    def from_env(cls) -> "LiveMerit":
+    def from_env(cls) -> LiveMerit:
         email = os.environ.get("MERIT_EMAIL")
         password = os.environ.get("MERIT_PASSWORD")
         if not email or not password:
             raise MeritUnavailable("MERIT_EMAIL / MERIT_PASSWORD are not set.")
-        return cls(email, password,
-                   os.environ.get("MERIT_BASE_URL") or DEFAULT_BASE_URL)
+        return cls(email, password, os.environ.get("MERIT_BASE_URL") or DEFAULT_BASE_URL)
 
     def _sign_in(self) -> None:
         self._auth.logout()
@@ -99,11 +98,15 @@ class LiveMerit:
 
 # ---------------------------------------------------------------------------
 
+
 def _blank_sub():
-    return {"condition": None, "notes": None,
-            "preRepair": {"A": None, "B": None, "C": None, "D": None},
-            "preRepairSurfaceFinish": {"pitting": {}, "scoring": {}},
-            "liftingToolProfile": {"pitting": {}, "scoring": {}}}
+    return {
+        "condition": None,
+        "notes": None,
+        "preRepair": {"A": None, "B": None, "C": None, "D": None},
+        "preRepairSurfaceFinish": {"pitting": {}, "scoring": {}},
+        "liftingToolProfile": {"pitting": {}, "scoring": {}},
+    }
 
 
 class FakeMerit:
@@ -117,17 +120,24 @@ class FakeMerit:
     exists to keep track of.
     """
 
-    SIDE = ("chokeLine", "killLine", "hydraulicLine1", "hydraulicLine2",
-            "mudBoost", "mainTube", "ariserHardware")
+    SIDE = (
+        "chokeLine",
+        "killLine",
+        "hydraulicLine1",
+        "hydraulicLine2",
+        "mudBoost",
+        "mainTube",
+        "ariserHardware",
+    )
     MAIN_TUBE = ("ariserHardware", "buoyancy", "wall")
 
     def __init__(self, risers=None, riser_type: int = 0):
-        self.risers = dict(risers or {})        # serial -> riser id
-        self.riser_type = riser_type             # 0 = HMF, 2 = FT-H
-        self.created: list = []                  # inspection ids
-        self.saved: list = []                    # payloads, as sent
+        self.risers = dict(risers or {})  # serial -> riser id
+        self.riser_type = riser_type  # 0 = HMF, 2 = FT-H
+        self.created: list = []  # inspection ids
+        self.saved: list = []  # payloads, as sent
         self.lookups = 0
-        self.fail_create = None                  # exception to raise
+        self.fail_create = None  # exception to raise
         self.fail_save = None
         self._n = 0
 
@@ -143,22 +153,24 @@ class FakeMerit:
         self.created.append(inspection_id)
         return {
             "success": True,
-            "data": {"inspection": {
-                "id": inspection_id,
-                "isNew": True,
-                "riser": {"id": riser_id, "riserType": self.riser_type},
-                "type": {"id": 2, "name": "Annual"},
-                "components": {
-                    "box": {"subComponents": {k: _blank_sub() for k in self.SIDE}},
-                    "pin": {"subComponents": {k: _blank_sub() for k in self.SIDE}},
-                    "mainTube": {"subComponents":
-                                 {k: _blank_sub() for k in self.MAIN_TUBE}},
-                },
-            }},
+            "data": {
+                "inspection": {
+                    "id": inspection_id,
+                    "isNew": True,
+                    "riser": {"id": riser_id, "riserType": self.riser_type},
+                    "type": {"id": 2, "name": "Annual"},
+                    "components": {
+                        "box": {"subComponents": {k: _blank_sub() for k in self.SIDE}},
+                        "pin": {"subComponents": {k: _blank_sub() for k in self.SIDE}},
+                        "mainTube": {"subComponents": {k: _blank_sub() for k in self.MAIN_TUBE}},
+                    },
+                }
+            },
         }
 
     def save_inspection(self, payload: dict) -> None:
         if self.fail_save is not None:
             raise self.fail_save
         import copy
+
         self.saved.append(copy.deepcopy(payload))

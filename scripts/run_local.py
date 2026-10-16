@@ -19,5 +19,4 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("WEB_PASSWORD_LOGIN", "1")
 
 if __name__ == "__main__":
-    uvicorn.run("app.api:app", host="127.0.0.1", port=8000,
-                env_file=str(ROOT / ".env"))
+    uvicorn.run("app.api:app", host="127.0.0.1", port=8000, env_file=str(ROOT / ".env"))

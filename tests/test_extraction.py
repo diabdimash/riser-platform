@@ -10,9 +10,9 @@ exercisable in milliseconds.
 
 import json
 
+from fakes import FakeVisionExtractor
 from PIL import Image
 
-from fakes import FakeVisionExtractor
 from lib.extraction import extract_from_image
 
 
@@ -32,24 +32,32 @@ def _run(response, model="HMF"):
 # 1. End-to-end: clean JSON parses into the right Extraction.
 # ---------------------------------------------------------------------------
 
+
 def test_clean_json_parses_into_extraction():
-    response = json.dumps({
-        "joint_number": "J-17",
-        "rfid_present": True,
-        "photo_type": "BOX",
-        "signature": "DA",
-        "findings": [
-            {
-                "component": "K",
-                "raw_text": "K-3# Pit SG",
-                "clauses": [
-                    {"damage": "Pit", "location": "SG",
-                     "iw_ow": "IW", "zones": ["A"], "condition": 3},
-                ],
-            },
-        ],
-        "warnings": [],
-    })
+    response = json.dumps(
+        {
+            "joint_number": "J-17",
+            "rfid_present": True,
+            "photo_type": "BOX",
+            "signature": "DA",
+            "findings": [
+                {
+                    "component": "K",
+                    "raw_text": "K-3# Pit SG",
+                    "clauses": [
+                        {
+                            "damage": "Pit",
+                            "location": "SG",
+                            "iw_ow": "IW",
+                            "zones": ["A"],
+                            "condition": 3,
+                        },
+                    ],
+                },
+            ],
+            "warnings": [],
+        }
+    )
 
     result, fake = _run(response)
 
@@ -70,6 +78,7 @@ def test_clean_json_parses_into_extraction():
 # 2. Markdown ```json code fences are stripped before parsing.
 # ---------------------------------------------------------------------------
 
+
 def test_code_fences_are_stripped():
     inner = json.dumps({"photo_type": "PIN", "findings": []})
     response = f"```json\n{inner}\n```"
@@ -82,6 +91,7 @@ def test_code_fences_are_stripped():
 # ---------------------------------------------------------------------------
 # 3. Trailing prose after the JSON object is tolerated (robust recovery).
 # ---------------------------------------------------------------------------
+
 
 def test_trailing_prose_is_recovered():
     inner = json.dumps({"photo_type": "BOX", "findings": []})
@@ -97,17 +107,19 @@ def test_trailing_prose_is_recovered():
 #    signature field, and never leaks out as a real finding.
 # ---------------------------------------------------------------------------
 
+
 def test_inspector_signature_in_findings_is_recovered():
-    response = json.dumps({
-        "photo_type": "BOX",
-        # No top-level signature — the model put it in findings instead.
-        "findings": [
-            {"component": "INSP", "raw_text": "INSP-DA", "clauses": []},
-            {"component": "K", "raw_text": "K-2#",
-             "clauses": [{"condition": 2, "damage": ""}]},
-        ],
-        "warnings": [],
-    })
+    response = json.dumps(
+        {
+            "photo_type": "BOX",
+            # No top-level signature — the model put it in findings instead.
+            "findings": [
+                {"component": "INSP", "raw_text": "INSP-DA", "clauses": []},
+                {"component": "K", "raw_text": "K-2#", "clauses": [{"condition": 2, "damage": ""}]},
+            ],
+            "warnings": [],
+        }
+    )
 
     result, _ = _run(response)
 
@@ -121,16 +133,18 @@ def test_inspector_signature_in_findings_is_recovered():
 # 5. Missing expected components for the photo type raise a warning.
 # ---------------------------------------------------------------------------
 
+
 def test_missing_expected_components_warns():
     # HMF BOX expects {H1, H2, C, K, B, MT, LP}; we supply only K.
-    response = json.dumps({
-        "photo_type": "BOX",
-        "findings": [
-            {"component": "K", "raw_text": "K-2#",
-             "clauses": [{"condition": 2, "damage": ""}]},
-        ],
-        "warnings": [],
-    })
+    response = json.dumps(
+        {
+            "photo_type": "BOX",
+            "findings": [
+                {"component": "K", "raw_text": "K-2#", "clauses": [{"condition": 2, "damage": ""}]},
+            ],
+            "warnings": [],
+        }
+    )
 
     result, _ = _run(response)
 

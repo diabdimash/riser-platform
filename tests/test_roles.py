@@ -9,17 +9,25 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import service
-from app.api import (app, get_authenticator, get_drive, get_extractor,
-                     get_merit, get_repository)
+from app.api import app, get_authenticator, get_drive, get_extractor, get_merit, get_repository
 from app.auth import FakeAuthenticator
 from app.drive import FakeDrive
 from app.merit import FakeMerit
 from app.repository import InMemoryRepository, JointOverview
 
 SHORT = "J17"
-BOX = {"photo_type": "BOX", "warnings": [], "findings": [
-    {"component": "K", "condition": 3, "raw_text": "K-3#",
-     "clauses": [{"damage": "Pit", "zones": ["A"], "condition": 3}]}]}
+BOX = {
+    "photo_type": "BOX",
+    "warnings": [],
+    "findings": [
+        {
+            "component": "K",
+            "condition": 3,
+            "raw_text": "K-3#",
+            "clauses": [{"damage": "Pit", "zones": ["A"], "condition": 3}],
+        }
+    ],
+}
 
 
 @pytest.fixture
@@ -114,8 +122,9 @@ def test_a_stranger_is_told_nothing_exists(client, project):
 def test_a_refused_change_leaves_nothing_behind(client, repo, project):
     before = len(repo.extractions), len(repo.audit)
 
-    client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
-               headers=_as("viewer"), json=BOX)
+    client.put(
+        f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX", headers=_as("viewer"), json=BOX
+    )
 
     assert (len(repo.extractions), len(repo.audit)) == before
 
@@ -135,18 +144,33 @@ def test_projects_are_listed_with_the_role_held(repo, project):
     repo.add_member(other.id, "op-editor", "admin")
 
     assert [(p.name, role) for p, role in repo.projects_for("op-editor")] == [
-        ("Rig A", "editor"), ("Rig B", "admin")]
+        ("Rig A", "editor"),
+        ("Rig B", "admin"),
+    ]
 
 
 # ---------------------------------------------------------------------------
 # Where a joint has got to
 # ---------------------------------------------------------------------------
 
+
 def _row(**kw):
-    base = dict(joint_id="j", short_number="J1", serial_number=None, photos=0,
-                photos_read=0, photo_types=(), edited=False, finding_count=0,
-                warning_count=0, max_condition=None, sheet_types=(),
-                all_approved=False, merit_status=None, claimed_by=None)
+    base = dict(
+        joint_id="j",
+        short_number="J1",
+        serial_number=None,
+        photos=0,
+        photos_read=0,
+        photo_types=(),
+        edited=False,
+        finding_count=0,
+        warning_count=0,
+        max_condition=None,
+        sheet_types=(),
+        all_approved=False,
+        merit_status=None,
+        claimed_by=None,
+    )
     base.update(kw)
     return JointOverview(**base)
 
@@ -154,28 +178,32 @@ def _row(**kw):
 ALL = ("BOX", "MAIN_TUBE", "PIN")
 
 
-@pytest.mark.parametrize("row,expected", [
-    (_row(), "no_photos"),
-    (_row(photos=4), "found"),
-    (_row(photos=4, photos_read=2), "reading"),
-    (_row(photos=4, photos_read=4), "read"),
-    (_row(photos=4, photos_read=4, sheet_types=ALL), "sheets_ready"),
-    (_row(photos=4, photos_read=4, sheet_types=("BOX", "PIN"), all_approved=True),
-     "sheets_ready"),                      # approved, but not a full set
-    (_row(photos=4, photos_read=4, sheet_types=ALL, all_approved=True), "approved"),
-    (_row(sheet_types=ALL, all_approved=True, merit_status="pending"), "upload_pending"),
-    (_row(sheet_types=ALL, all_approved=True, merit_status="failed"), "upload_failed"),
-    (_row(sheet_types=ALL, all_approved=True, merit_status="saved"), "uploaded"),
-    (_row(sheet_types=ALL, all_approved=True, merit_status="abandoned"), "approved"),
-])
+@pytest.mark.parametrize(
+    "row,expected",
+    [
+        (_row(), "no_photos"),
+        (_row(photos=4), "found"),
+        (_row(photos=4, photos_read=2), "reading"),
+        (_row(photos=4, photos_read=4), "read"),
+        (_row(photos=4, photos_read=4, sheet_types=ALL), "sheets_ready"),
+        (
+            _row(photos=4, photos_read=4, sheet_types=("BOX", "PIN"), all_approved=True),
+            "sheets_ready",
+        ),  # approved, but not a full set
+        (_row(photos=4, photos_read=4, sheet_types=ALL, all_approved=True), "approved"),
+        (_row(sheet_types=ALL, all_approved=True, merit_status="pending"), "upload_pending"),
+        (_row(sheet_types=ALL, all_approved=True, merit_status="failed"), "upload_failed"),
+        (_row(sheet_types=ALL, all_approved=True, merit_status="saved"), "uploaded"),
+        (_row(sheet_types=ALL, all_approved=True, merit_status="abandoned"), "approved"),
+    ],
+)
 def test_joint_status(row, expected):
     assert service.joint_status(row) == expected
 
 
 def test_the_queue_reports_status_and_counts(client, project):
-    [row] = client.get(f"/api/projects/{project.id}/queue",
-                       headers=_as("viewer")).json()["joints"]
+    [row] = client.get(f"/api/projects/{project.id}/queue", headers=_as("viewer")).json()["joints"]
 
-    assert row["status"] == "read"            # uploaded directly: no Drive version to lag
+    assert row["status"] == "read"  # uploaded directly: no Drive version to lag
     assert row["photo_types"] == ["BOX"]
     assert row["finding_count"] == 1

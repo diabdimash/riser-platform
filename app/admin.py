@@ -26,7 +26,6 @@ import getpass
 import os
 import pathlib
 import sys
-from typing import Optional
 
 MIGRATIONS = pathlib.Path(__file__).resolve().parent.parent / "db" / "migrations"
 
@@ -44,10 +43,12 @@ def load_local_env() -> None:
 
 def _repo():
     from .postgres import PostgresRepository
+
     return PostgresRepository.from_env()
 
 
 # ---------------------------------------------------------------------------
+
 
 def cmd_migrate(args) -> int:
     from .postgres import migrate
@@ -64,17 +65,24 @@ def cmd_migrate(args) -> int:
 def cmd_create_project(args) -> int:
     from lib.riser_model import get_riser_model
 
-    model = get_riser_model(args.model).name      # refuses unknown models
+    model = get_riser_model(args.model).name  # refuses unknown models
     repo = _repo()
     with repo.transaction():
-        project = repo.create_project(args.name, model, autonomy=args.autonomy,
-                                      drive_folder_id=args.drive_folder)
-        repo.add_audit(event="project.created", actor="system",
-                       project_id=project.id,
-                       detail={"name": args.name, "riser_model": model,
-                               "autonomy": args.autonomy,
-                               "drive_folder_id": args.drive_folder,
-                               "via": "admin"})
+        project = repo.create_project(
+            args.name, model, autonomy=args.autonomy, drive_folder_id=args.drive_folder
+        )
+        repo.add_audit(
+            event="project.created",
+            actor="system",
+            project_id=project.id,
+            detail={
+                "name": args.name,
+                "riser_model": model,
+                "autonomy": args.autonomy,
+                "drive_folder_id": args.drive_folder,
+                "via": "admin",
+            },
+        )
     print(project.id)
     return 0
 
@@ -86,17 +94,27 @@ def cmd_add_member(args) -> int:
         return 1
     operator_id = repo.operator_id_for_email(args.email)
     if operator_id is None:
-        print(f"No Supabase user with email {args.email}. Create the user in "
-              f"Supabase (Authentication -> Users) first.", file=sys.stderr)
+        print(
+            f"No Supabase user with email {args.email}. Create the user in "
+            f"Supabase (Authentication -> Users) first.",
+            file=sys.stderr,
+        )
         return 1
     previous = repo.member_role(args.project, operator_id)
     with repo.transaction():
         repo.add_member(args.project, operator_id, args.role)
-        repo.add_audit(event="project.member_added", actor="system",
-                       project_id=args.project,
-                       detail={"operator_id": operator_id, "email": args.email,
-                               "role": args.role, "previous_role": previous,
-                               "via": "admin"})
+        repo.add_audit(
+            event="project.member_added",
+            actor="system",
+            project_id=args.project,
+            detail={
+                "operator_id": operator_id,
+                "email": args.email,
+                "role": args.role,
+                "previous_role": previous,
+                "via": "admin",
+            },
+        )
     print(f"{args.email} ({operator_id}) is now {args.role} on project {args.project}.")
     return 0
 
@@ -109,14 +127,16 @@ def cmd_grant_system_admin(args) -> int:
         return 1
     with repo.transaction():
         repo.add_system_admin(operator_id)
-        repo.add_audit(event="system_admin.granted", actor="system",
-                       detail={"operator_id": operator_id, "email": args.email,
-                               "via": "admin"})
+        repo.add_audit(
+            event="system_admin.granted",
+            actor="system",
+            detail={"operator_id": operator_id, "email": args.email, "via": "admin"},
+        )
     print(f"{args.email} is now a system admin.")
     return 0
 
 
-def _sign_in(email: str) -> Optional[str]:
+def _sign_in(email: str) -> str | None:
     """Email-and-password sign-in; returns an access token or None.
 
     The password is read from the terminal and sent only to Supabase.
@@ -126,14 +146,15 @@ def _sign_in(email: str) -> Optional[str]:
     url = os.environ.get("SUPABASE_URL", "").rstrip("/")
     key = os.environ.get("SUPABASE_PUBLISHABLE_KEY")
     if not url or not key:
-        print("SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY must be set.",
-              file=sys.stderr)
+        print("SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY must be set.", file=sys.stderr)
         return None
     password = getpass.getpass(f"Supabase password for {email}: ")
-    r = requests.post(f"{url}/auth/v1/token?grant_type=password",
-                      headers={"apikey": key},
-                      json={"email": email, "password": password},
-                      timeout=30)
+    r = requests.post(
+        f"{url}/auth/v1/token?grant_type=password",
+        headers={"apikey": key},
+        json={"email": email, "password": password},
+        timeout=30,
+    )
     if r.status_code != 200:
         print(f"Sign-in failed ({r.status_code}): {r.text[:300]}", file=sys.stderr)
         return None
@@ -162,8 +183,7 @@ def cmd_check_login(args) -> int:
     try:
         operator = SupabaseAuthenticator.from_env().authenticate(token)
     except InvalidToken as e:
-        print(f"Signed in, but the server would refuse the token: {e}",
-              file=sys.stderr)
+        print(f"Signed in, but the server would refuse the token: {e}", file=sys.stderr)
         return 1
     print(f"OK - the server accepts you as {operator.email} (id {operator.id}).")
     return 0
@@ -184,23 +204,27 @@ def cmd_google_login(args) -> int:
     client_file = args.client_file or os.environ.get("GOOGLE_OAUTH_CLIENT_FILE")
     out = args.out or os.environ.get("GOOGLE_USER_TOKEN_FILE")
     if not client_file or not out:
-        print("Set GOOGLE_OAUTH_CLIENT_FILE and GOOGLE_USER_TOKEN_FILE "
-              "(or pass --client-file and --out).", file=sys.stderr)
+        print(
+            "Set GOOGLE_OAUTH_CLIENT_FILE and GOOGLE_USER_TOKEN_FILE "
+            "(or pass --client-file and --out).",
+            file=sys.stderr,
+        )
         return 1
 
     repo_root = MIGRATIONS.parent.parent
     out_path = pathlib.Path(out).resolve()
     if repo_root == out_path or repo_root in out_path.parents:
-        print(f"Refusing to write a Google credential inside the repository "
-              f"({out_path}). Keep it in a secrets folder outside it.",
-              file=sys.stderr)
+        print(
+            f"Refusing to write a Google credential inside the repository "
+            f"({out_path}). Keep it in a secrets folder outside it.",
+            file=sys.stderr,
+        )
         return 1
 
     flow = InstalledAppFlow.from_client_secrets_file(client_file, SCOPES)
     # offline + consent: without both, Google may omit the refresh token, and
     # the saved file would stop working within the hour.
-    creds = flow.run_local_server(port=0, access_type="offline",
-                                  prompt="consent")
+    creds = flow.run_local_server(port=0, access_type="offline", prompt="consent")
     if not creds.refresh_token:
         print("Google returned no refresh token; nothing saved.", file=sys.stderr)
         return 1
@@ -221,12 +245,14 @@ def cmd_check_drive(args) -> int:
 
     drive = GoogleDrive.from_env()
     children = drive.list_children(args.folder)
-    joints = sorted(c.name for c in children
-                    if c.is_folder and not c.name.startswith(("_", ".")))
+    joints = sorted(c.name for c in children if c.is_folder and not c.name.startswith(("_", ".")))
     if not children:
-        print("Nothing visible. Either the folder is empty, or the configured "
-              "Drive identity cannot see it (check sharing, and "
-              "GOOGLE_SHARED_DRIVE_ID).", file=sys.stderr)
+        print(
+            "Nothing visible. Either the folder is empty, or the configured "
+            "Drive identity cannot see it (check sharing, and "
+            "GOOGLE_SHARED_DRIVE_ID).",
+            file=sys.stderr,
+        )
         return 1
     print(f"{len(joints)} joint folder(s): {', '.join(joints) or '-'}")
     for name in joints[:5]:
@@ -237,6 +263,7 @@ def cmd_check_drive(args) -> int:
 
 
 # ---------------------------------------------------------------------------
+
 
 def main(argv=None) -> int:
     load_local_env()
@@ -249,30 +276,30 @@ def main(argv=None) -> int:
     p = sub.add_parser("create-project", help="register a project")
     p.add_argument("--name", required=True)
     p.add_argument("--model", required=True, help="riser model, e.g. HMF or FTH")
-    p.add_argument("--drive-folder", required=True,
-                   help="Drive folder id holding the project's joint folders")
-    p.add_argument("--autonomy", default="assisted",
-                   choices=["assisted", "autonomous"])
+    p.add_argument(
+        "--drive-folder", required=True, help="Drive folder id holding the project's joint folders"
+    )
+    p.add_argument("--autonomy", default="assisted", choices=["assisted", "autonomous"])
 
     p = sub.add_parser("add-member", help="give an operator a role in a project")
     p.add_argument("--project", required=True)
     p.add_argument("--email", required=True)
-    p.add_argument("--role", required=True,
-                   choices=["viewer", "editor", "reviewer", "admin"])
+    p.add_argument("--role", required=True, choices=["viewer", "editor", "reviewer", "admin"])
 
-    p = sub.add_parser("grant-system-admin",
-                       help="let someone create projects and appoint their admins")
+    p = sub.add_parser(
+        "grant-system-admin", help="let someone create projects and appoint their admins"
+    )
     p.add_argument("--email", required=True)
 
     p = sub.add_parser("token", help="print an access token for trying the API")
     p.add_argument("--email", required=True)
 
-    p = sub.add_parser("check-login",
-                       help="sign in and check the server accepts the token")
+    p = sub.add_parser("check-login", help="sign in and check the server accepts the token")
     p.add_argument("--email", required=True)
 
-    p = sub.add_parser("google-login",
-                       help="testing only: let the system act as a Google account in Drive")
+    p = sub.add_parser(
+        "google-login", help="testing only: let the system act as a Google account in Drive"
+    )
     p.add_argument("--client-file", help="OAuth client JSON from Google Cloud")
     p.add_argument("--out", help="where to save the token, outside the repository")
 

@@ -49,8 +49,7 @@ def test_signatures_agree_with_the_protocol():
     for name, impl in IMPLEMENTATIONS.items():
         for method, args in sorted(PROTOCOL.items()):
             assert impl[method] == args, (
-                f"{name}.{method} takes {impl[method]}, "
-                f"protocol declares {args}"
+                f"{name}.{method} takes {impl[method]}, protocol declares {args}"
             )
 
 
@@ -66,20 +65,26 @@ def test_signatures_agree_with_the_protocol():
 # a full walk and every photo would have looked replaced — re-running the vision
 # model over every photo, every night.
 
-CALLERS = [p for p in (ROOT / "app").glob("*.py")
-           if p.name not in ("repository.py", "postgres.py")]
+CALLERS = [p for p in (ROOT / "app").glob("*.py") if p.name not in ("repository.py", "postgres.py")]
 
 
 def _repo_uses(path):
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
-        if (isinstance(node, ast.Attribute)
-                and isinstance(node.value, ast.Name) and node.value.id == "repo"):
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "repo"
+        ):
             yield node.attr, node.lineno
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                and node.func.id in ("getattr", "hasattr", "setattr")
-                and node.args and isinstance(node.args[0], ast.Name)
-                and node.args[0].id == "repo"):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in ("getattr", "hasattr", "setattr")
+            and node.args
+            and isinstance(node.args[0], ast.Name)
+            and node.args[0].id == "repo"
+        ):
             yield f"{node.func.id}(repo, ...)", node.lineno
 
 

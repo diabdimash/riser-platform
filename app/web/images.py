@@ -69,19 +69,20 @@ def render_photo(content: bytes, size: str) -> bytes:
         image = image.convert("RGB")
     image.thumbnail((SIZES[size], SIZES[size]))
     out = io.BytesIO()
-    image.save(out, format="JPEG", quality=82 if size == "thumb" else 88,
-               optimize=True)
+    image.save(out, format="JPEG", quality=82 if size == "thumb" else 88, optimize=True)
     return out.getvalue()
 
 
 def unavailable_svg() -> bytes:
     """Shown in place of a photo Drive could not provide: a message, not a
     broken-image icon that looks like a page fault."""
-    return (b'<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320" '
-            b'viewBox="0 0 480 320"><rect width="480" height="320" fill="#1d2430"/>'
-            b'<text x="240" y="160" fill="#98a2b3" font-family="sans-serif" '
-            b'font-size="16" text-anchor="middle">Photo unavailable from Drive '
-            b'just now</text></svg>')
+    return (
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320" '
+        b'viewBox="0 0 480 320"><rect width="480" height="320" fill="#1d2430"/>'
+        b'<text x="240" y="160" fill="#98a2b3" font-family="sans-serif" '
+        b'font-size="16" text-anchor="middle">Photo unavailable from Drive '
+        b"just now</text></svg>"
+    )
 
 
 def photo_bytes(drive, photo, version, size: str) -> bytes:

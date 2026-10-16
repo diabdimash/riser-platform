@@ -13,12 +13,10 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.api import (app, get_authenticator, get_drive, get_extractor,
-                     get_repository)
+from app.api import app, get_authenticator, get_drive, get_extractor, get_repository
 from app.auth import FakeAuthenticator
 from app.drive import FakeDrive
 from app.repository import InMemoryRepository
-from fakes import FakeVisionExtractor
 
 SHORT = "J17"
 OPERATOR = "op-test"
@@ -31,18 +29,30 @@ def _png_bytes():
 
 
 def _canned(photo_type, component="K", condition=3):
-    return json.dumps({
-        "joint_number": SHORT,
-        "rfid_present": True,
-        "photo_type": photo_type,
-        "signature": "DA",
-        "findings": [
-            {"component": component, "raw_text": f"{component}-{condition}#",
-             "clauses": [{"damage": "Pit", "location": "SG", "iw_ow": "IW",
-                          "zones": ["A"], "condition": condition}]},
-        ],
-        "warnings": [],
-    })
+    return json.dumps(
+        {
+            "joint_number": SHORT,
+            "rfid_present": True,
+            "photo_type": photo_type,
+            "signature": "DA",
+            "findings": [
+                {
+                    "component": component,
+                    "raw_text": f"{component}-{condition}#",
+                    "clauses": [
+                        {
+                            "damage": "Pit",
+                            "location": "SG",
+                            "iw_ow": "IW",
+                            "zones": ["A"],
+                            "condition": condition,
+                        }
+                    ],
+                },
+            ],
+            "warnings": [],
+        }
+    )
 
 
 @pytest.fixture
@@ -79,9 +89,7 @@ class _QueuedExtractor:
 
     def extract(self, img, prompt):
         if not self._queue:
-            raise AssertionError(
-                "the vision model was called but no canned response was queued"
-            )
+            raise AssertionError("the vision model was called but no canned response was queued")
         return self._queue.pop(0)
 
 
@@ -101,7 +109,7 @@ def client(repo, drive):
     # Every project-scoped route needs a signed-in operator, so the client
     # carries one by default. Tests about *refusing* requests set their own.
     c = TestClient(app, headers={"Authorization": f"Bearer {OPERATOR}"})
-    c.queue = responses          # type: ignore[attr-defined]
+    c.queue = responses  # type: ignore[attr-defined]
     yield c
     app.dependency_overrides.clear()
 
@@ -120,6 +128,7 @@ def _upload(client, project, photo_type, **kw):
 
 
 # ---------------------------------------------------------------------------
+
 
 def test_health(client):
     assert client.get("/health").json() == {"status": "ok"}
@@ -154,7 +163,7 @@ def test_a_file_that_is_not_an_image_is_rejected_without_calling_the_model(clien
     )
 
     assert r.status_code == 400
-    assert len(client.queue) == 1        # the reply is still there: never called
+    assert len(client.queue) == 1  # the reply is still there: never called
     assert client.queue[0] is not None
 
 
@@ -171,7 +180,7 @@ def test_generating_sheets_returns_a_zip_of_real_spreadsheets(client, project):
         names = z.namelist()
         assert sorted(names) == [f"BOX_{SHORT}.xlsx", f"PIN_{SHORT}.xlsx"]
         for n in names:
-            assert z.read(n)[:2] == b"PK"      # each entry is itself an xlsx
+            assert z.read(n)[:2] == b"PK"  # each entry is itself an xlsx
 
     # The hashes of what was sent travel with the response, so a caller can
     # record exactly what it received without opening the archive.
@@ -204,6 +213,7 @@ def test_the_hash_in_the_header_matches_the_bytes_delivered(client, project):
 # ---------------------------------------------------------------------------
 # Reconcile, and the whole loop through HTTP
 # ---------------------------------------------------------------------------
+
 
 def test_reconcile_reports_what_it_found_and_what_is_outstanding(client, project, drive):
     root = next(f.id for f in drive.files.values() if f.name == "Rig A")
@@ -239,8 +249,10 @@ def test_a_second_reconcile_costs_nothing_and_finds_nothing(client, project, dri
 def test_an_unshared_folder_is_reported_as_a_bad_gateway(client, project, drive):
     """A folder never shared with the service account must not look like a
     project that simply has no joints."""
+
     def boom(_folder_id):
         raise PermissionError("service account cannot see this folder")
+
     drive.list_children = boom
 
     r = client.post(f"/api/projects/{project.id}/reconcile")

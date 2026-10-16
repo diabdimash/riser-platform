@@ -24,7 +24,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Optional, NamedTuple
+from typing import NamedTuple, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +37,7 @@ _cache: Optional[dict] = None
 
 class Inspector(NamedTuple):
     """Resolved inspector info — initials, full name, active flag."""
+
     initials: str
     name: str
     active: bool
@@ -60,9 +61,9 @@ def _load() -> dict:
             raw = json.load(f)
     except (json.JSONDecodeError, OSError) as e:
         logger.error(
-            "Failed to load inspector registry from %s: %s — proceeding "
-            "with empty registry.",
-            _REGISTRY_PATH, e,
+            "Failed to load inspector registry from %s: %s — proceeding with empty registry.",
+            _REGISTRY_PATH,
+            e,
         )
         return {}
 
@@ -72,8 +73,8 @@ def _load() -> dict:
             continue
         if not isinstance(v, dict) or "name" not in v:
             logger.warning(
-                "Inspector registry entry %r is malformed (missing 'name' "
-                "field); skipping.", k,
+                "Inspector registry entry %r is malformed (missing 'name' field); skipping.",
+                k,
             )
             continue
         cleaned[k.upper()] = {
@@ -138,8 +139,7 @@ def list_all() -> list[Inspector]:
     historical signatures even from inactive inspectors.
     """
     items = [
-        Inspector(initials=k, name=v["name"], active=v["active"])
-        for k, v in _registry().items()
+        Inspector(initials=k, name=v["name"], active=v["active"]) for k, v in _registry().items()
     ]
     return sorted(items, key=lambda i: i.initials)
 

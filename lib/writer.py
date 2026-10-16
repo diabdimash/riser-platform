@@ -1,9 +1,3 @@
-
-
-
-
-
-
 """Write a FillResult into a copy of the inspection sheet template.
 
 Uses openpyxl to write cell values. For best results, clean the template
@@ -18,7 +12,7 @@ from typing import Optional
 
 import openpyxl
 
-from .config import TEMPLATES_DIR, OUTPUT_DIR
+from .config import OUTPUT_DIR, TEMPLATES_DIR
 from .domain import FillResult
 
 
@@ -43,8 +37,7 @@ def write_filled_sheet(
     template_path = (TEMPLATES_DIR / config["template_file"]).resolve()
     if not template_path.exists():
         raise FileNotFoundError(
-            f"Template not found: {template_path}. "
-            f"Place the .xlsx file in the templates/ folder."
+            f"Template not found: {template_path}. Place the .xlsx file in the templates/ folder."
         )
 
     out_dir = Path(output_dir).resolve() if output_dir is not None else OUTPUT_DIR.resolve()
@@ -55,9 +48,7 @@ def write_filled_sheet(
     else:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         joint = joint_number or "unknown"
-        output_name = (
-            f"{config['model']}_{config.get('side', 'X')}_{joint}_{timestamp}.xlsx"
-        )
+        output_name = f"{config['model']}_{config.get('side', 'X')}_{joint}_{timestamp}.xlsx"
     output_path = out_dir / output_name
 
     shutil.copy2(template_path, output_path)
@@ -79,9 +70,7 @@ def write_filled_sheet(
     wb.close()
 
     if write_errors:
-        fill.warnings.extend(
-            f"Could not write to {err}" for err in write_errors
-        )
+        fill.warnings.extend(f"Could not write to {err}" for err in write_errors)
 
     return output_path
 

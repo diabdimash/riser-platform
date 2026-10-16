@@ -9,12 +9,12 @@ seams existing.
 import json
 
 import pytest
+from fakes import FakeVisionExtractor
 from PIL import Image
 
 from app.repository import InMemoryRepository
 from app.serialization import extraction_from_dict, extraction_to_dict
 from app.service import ProjectNotFound, extract_photo, generate_sheets
-from fakes import FakeVisionExtractor
 from lib.domain import DamageClause, Extraction, Finding
 
 SHORT = "J17"
@@ -25,18 +25,30 @@ def _img():
 
 
 def _canned(photo_type, component="K", condition=3):
-    return json.dumps({
-        "joint_number": SHORT,
-        "rfid_present": True,
-        "photo_type": photo_type,
-        "signature": "DA",
-        "findings": [
-            {"component": component, "raw_text": f"{component}-{condition}#",
-             "clauses": [{"damage": "Pit", "location": "SG", "iw_ow": "IW",
-                          "zones": ["A"], "condition": condition}]},
-        ],
-        "warnings": [],
-    })
+    return json.dumps(
+        {
+            "joint_number": SHORT,
+            "rfid_present": True,
+            "photo_type": photo_type,
+            "signature": "DA",
+            "findings": [
+                {
+                    "component": component,
+                    "raw_text": f"{component}-{condition}#",
+                    "clauses": [
+                        {
+                            "damage": "Pit",
+                            "location": "SG",
+                            "iw_ow": "IW",
+                            "zones": ["A"],
+                            "condition": condition,
+                        }
+                    ],
+                },
+            ],
+            "warnings": [],
+        }
+    )
 
 
 @pytest.fixture
@@ -55,6 +67,7 @@ def project(repo):
 # Extraction
 # ---------------------------------------------------------------------------
 
+
 def test_extracting_a_photo_records_findings_and_an_audit_entry(repo, project):
     fake = FakeVisionExtractor([_canned("BOX")])
 
@@ -70,7 +83,7 @@ def test_extracting_a_photo_records_findings_and_an_audit_entry(repo, project):
 
     entry = repo.audit[-1]
     assert entry["event"] == "photo.extracted"
-    assert entry["actor"] == "system"          # nobody asked for this
+    assert entry["actor"] == "system"  # nobody asked for this
     assert entry["detail"]["photo_type"] == "BOX"
 
 
@@ -78,21 +91,22 @@ def test_photo_type_comes_from_the_extraction_not_the_filename(repo, project):
     """A filename saying BOX must not override what the photo actually shows."""
     fake = FakeVisionExtractor([_canned("PIN")])
 
-    record = extract_photo(repo, fake, project.id, SHORT, _img(),
-                           filename="BOX_photo_definitely.jpg")
+    record = extract_photo(
+        repo, fake, project.id, SHORT, _img(), filename="BOX_photo_definitely.jpg"
+    )
 
     assert record.photo_type == "PIN"
 
 
 def test_unknown_project_is_rejected(repo):
     with pytest.raises(ProjectNotFound):
-        extract_photo(repo, FakeVisionExtractor([_canned("BOX")]),
-                      "no-such-project", SHORT, _img())
+        extract_photo(repo, FakeVisionExtractor([_canned("BOX")]), "no-such-project", SHORT, _img())
 
 
 # ---------------------------------------------------------------------------
 # Operator edits — append, never overwrite
 # ---------------------------------------------------------------------------
+
 
 def test_an_operator_edit_adds_a_version_and_leaves_the_original(repo, project):
     fake = FakeVisionExtractor([_canned("BOX", condition=3)])
@@ -102,8 +116,11 @@ def test_an_operator_edit_adds_a_version_and_leaves_the_original(repo, project):
     edited["findings"][0]["clauses"][0]["condition"] = 5
 
     revised = repo.add_extraction(
-        photo_id=original.photo_id, source="operator", findings=edited,
-        photo_type="BOX", operator_id="op-1",
+        photo_id=original.photo_id,
+        source="operator",
+        findings=edited,
+        photo_type="BOX",
+        operator_id="op-1",
     )
 
     assert revised.version == 2
@@ -123,8 +140,13 @@ def test_generation_uses_the_latest_version(repo, project):
 
     edited = dict(box.findings)
     edited["findings"][0]["clauses"][0]["condition"] = 5
-    repo.add_extraction(photo_id=box.photo_id, source="operator",
-                        findings=edited, photo_type="BOX", operator_id="op-1")
+    repo.add_extraction(
+        photo_id=box.photo_id,
+        source="operator",
+        findings=edited,
+        photo_type="BOX",
+        operator_id="op-1",
+    )
 
     latest = repo.latest_extractions(next(iter(repo.joints)))
     assert latest["BOX"].version == 2
@@ -134,6 +156,7 @@ def test_generation_uses_the_latest_version(repo, project):
 # ---------------------------------------------------------------------------
 # Generation
 # ---------------------------------------------------------------------------
+
 
 def test_generating_sheets_from_stored_findings(repo, project):
     fake = FakeVisionExtractor([_canned("BOX"), _canned("PIN", component="C", condition=2)])
@@ -145,8 +168,8 @@ def test_generating_sheets_from_stored_findings(repo, project):
     assert result.errors == []
     assert {s.sheet_type for s in result.written} == {"BOX", "PIN"}
     for sheet in result.written:
-        assert sheet.content[:2] == b"PK"        # a real xlsx is a zip
-        assert len(sheet.content_hash) == 64     # sha256 hex
+        assert sheet.content[:2] == b"PK"  # a real xlsx is a zip
+        assert len(sheet.content_hash) == 64  # sha256 hex
         assert sheet.cell_count > 0
 
     # Each sheet is recorded with what it was built from, so it can be traced
@@ -192,15 +215,31 @@ def test_unusable_riser_model_is_reported_not_raised(repo):
 # Serialization must round-trip exactly
 # ---------------------------------------------------------------------------
 
+
 def test_extraction_round_trips_through_storage():
     ex = Extraction(
-        joint_number=SHORT, rfid_present=True, photo_type="BOX", signature="DA",
-        findings=[Finding(
-            component="K", condition=3,
-            clauses=[DamageClause(damage="Pit", location="SG", iw_ow="IW",
-                                  zones=["A", "B"], condition=3, note="minor")],
-            raw_text="K-3# Pit SG IW A,B <minor>", warnings=["w"],
-        )],
+        joint_number=SHORT,
+        rfid_present=True,
+        photo_type="BOX",
+        signature="DA",
+        findings=[
+            Finding(
+                component="K",
+                condition=3,
+                clauses=[
+                    DamageClause(
+                        damage="Pit",
+                        location="SG",
+                        iw_ow="IW",
+                        zones=["A", "B"],
+                        condition=3,
+                        note="minor",
+                    )
+                ],
+                raw_text="K-3# Pit SG IW A,B <minor>",
+                warnings=["w"],
+            )
+        ],
         warnings=["top-level"],
     )
 
@@ -215,8 +254,14 @@ def test_extraction_round_trips_through_storage():
     assert (f.component, f.condition, f.raw_text) == ("K", 3, ex.findings[0].raw_text)
     assert f.warnings == ["w"]
     c = f.clauses[0]
-    assert (c.damage, c.location, c.iw_ow, c.zones, c.condition, c.note) == \
-           ("Pit", "SG", "IW", ["A", "B"], 3, "minor")
+    assert (c.damage, c.location, c.iw_ow, c.zones, c.condition, c.note) == (
+        "Pit",
+        "SG",
+        "IW",
+        ["A", "B"],
+        3,
+        "minor",
+    )
 
 
 def test_riser_guard_flag_survives_storage():
@@ -238,6 +283,7 @@ def test_riser_guard_flag_survives_storage():
 # ---------------------------------------------------------------------------
 # Filing generated sheets into Drive
 # ---------------------------------------------------------------------------
+
 
 def test_generated_sheets_are_filed_into_the_project_folder(repo):
     """The bytes must land somewhere durable, since they cannot be rebuilt.
@@ -293,8 +339,7 @@ def test_regenerating_replaces_the_file_rather_than_adding_another(repo):
 
     # The output folder is resolved once and remembered, not looked up by
     # name each time — a rename would otherwise split output across two.
-    assert len([f for f in drive.files.values()
-                if f.is_folder and f.name == "spreadsheets"]) == 1
+    assert len([f for f in drive.files.values() if f.is_folder and f.name == "spreadsheets"]) == 1
 
 
 def test_generation_without_drive_still_returns_the_bytes(repo, project):

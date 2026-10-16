@@ -39,25 +39,24 @@ def _parse_print_area(s: str):
     if not s:
         return None
     import re
-    s = s.replace('$', '').upper().split(',')[0].strip()
-    if '!' in s:
-        s = s.split('!', 1)[1]
-    m = re.match(r'^([A-Z]+)(\d+):([A-Z]+)(\d+)$', s)
+
+    s = s.replace("$", "").upper().split(",")[0].strip()
+    if "!" in s:
+        s = s.split("!", 1)[1]
+    m = re.match(r"^([A-Z]+)(\d+):([A-Z]+)(\d+)$", s)
     if not m:
         return None
 
     def col_to_num(letters: str) -> int:
         n = 0
         for c in letters:
-            n = n * 26 + (ord(c) - ord('A') + 1)
+            n = n * 26 + (ord(c) - ord("A") + 1)
         return n
 
-    return (int(m.group(2)), col_to_num(m.group(1)),
-            int(m.group(4)), col_to_num(m.group(3)))
+    return (int(m.group(2)), col_to_num(m.group(1)), int(m.group(4)), col_to_num(m.group(3)))
 
 
-def _effective_bounds(ws, max_row_scan: int = 300,
-                      max_col_scan: int = 50) -> tuple[int, int]:
+def _effective_bounds(ws, max_row_scan: int = 300, max_col_scan: int = 50) -> tuple[int, int]:
     """When print_area is empty, scan to find the last row/col that has a
     value or a real (solid) fill. Used so we don't render the full 1000-row
     blank tail of an unbounded template. Capped for performance."""
@@ -66,13 +65,9 @@ def _effective_bounds(ws, max_row_scan: int = 300,
     rmax = min(ws.max_row or 1, max_row_scan)
     cmax = min(ws.max_column or 1, max_col_scan)
 
-    for row in ws.iter_rows(min_row=1, max_row=rmax,
-                            min_col=1, max_col=cmax):
+    for row in ws.iter_rows(min_row=1, max_row=rmax, min_col=1, max_col=cmax):
         for cell in row:
-            has_content = (
-                cell.value is not None
-                or (cell.fill and cell.fill.patternType == 'solid')
-            )
+            has_content = cell.value is not None or (cell.fill and cell.fill.patternType == "solid")
             if has_content:
                 if cell.row > last_row:
                     last_row = cell.row
@@ -93,53 +88,48 @@ def _effective_bounds(ws, max_row_scan: int = 300,
 # colors without bundling its own theme. This covers >95% of user files.
 # Indices follow OOXML's clrScheme order.
 _THEME_COLORS = [
-    'ffffff',  # 0: lt1 (background1)
-    '000000',  # 1: dk1 (text1)
-    'e7e6e6',  # 2: lt2 (background2)
-    '44546a',  # 3: dk2 (text2)
-    '5b9bd5',  # 4: accent1
-    'ed7d31',  # 5: accent2
-    'a5a5a5',  # 6: accent3
-    'ffc000',  # 7: accent4
-    '4472c4',  # 8: accent5
-    '70ad47',  # 9: accent6
-    '0563c1',  # 10: hlink
-    '954f72',  # 11: folHlink
+    "ffffff",  # 0: lt1 (background1)
+    "000000",  # 1: dk1 (text1)
+    "e7e6e6",  # 2: lt2 (background2)
+    "44546a",  # 3: dk2 (text2)
+    "5b9bd5",  # 4: accent1
+    "ed7d31",  # 5: accent2
+    "a5a5a5",  # 6: accent3
+    "ffc000",  # 7: accent4
+    "4472c4",  # 8: accent5
+    "70ad47",  # 9: accent6
+    "0563c1",  # 10: hlink
+    "954f72",  # 11: folHlink
 ]
 
 
-def _resolve_theme_color(theme_idx, tint: float):
+def _resolve_theme_color(theme_idx, tint: float, palette=None):
     """Resolve an OOXML theme color (index + tint) to a 6-char rgb hex.
 
-    The tint formula is from ECMA-376: in HSL space, tint > 0 lightens
-    toward white (L = L*(1-tint) + tint), tint < 0 darkens toward black
-    (L = L*(1+tint)). Returns None if the index is out of range.
+    ``palette`` is the workbook's own theme (see :func:`_wb_theme_palette`),
+    or Office's defaults when not given. The tint formula is from ECMA-376:
+    in HSL space, tint > 0 lightens toward white, tint < 0 darkens toward
+    black. Returns None if the index is out of range.
     """
-    if theme_idx is None:
-        return None
+    palette = palette or _THEME_COLORS
     try:
         idx = int(theme_idx)
-    except Exception:
+    except (TypeError, ValueError):
         return None
-    if not 0 <= idx < len(_THEME_COLORS):
+    if not 0 <= idx < len(palette):
         return None
-    base = _THEME_COLORS[idx]
-    r = int(base[0:2], 16)
-    g = int(base[2:4], 16)
-    b = int(base[4:6], 16)
-
+    base = palette[idx]
     if not tint or abs(tint) < 0.001:
         return base
 
     import colorsys
-    h, l, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
-    if tint < 0:
-        l = l * (1 + tint)
-    else:
-        l = l * (1 - tint) + tint
-    l = max(0.0, min(1.0, l))
-    nr, ng, nb = colorsys.hls_to_rgb(h, l, s)
-    return f"{int(round(nr * 255)):02x}{int(round(ng * 255)):02x}{int(round(nb * 255)):02x}"
+
+    red, green, blue = (int(base[i : i + 2], 16) / 255 for i in (0, 2, 4))
+    hue, lightness, saturation = colorsys.rgb_to_hls(red, green, blue)
+    lightness = lightness * (1 + tint) if tint < 0 else lightness * (1 - tint) + tint
+    lightness = max(0.0, min(1.0, lightness))
+    rgb = colorsys.hls_to_rgb(hue, lightness, saturation)
+    return "".join(f"{round(c * 255):02x}" for c in rgb)
 
 
 def _wb_theme_palette(wb) -> list:
@@ -155,12 +145,13 @@ def _wb_theme_palette(wb) -> list:
     """
     palette = list(_THEME_COLORS)  # start with defaults
     try:
-        raw = getattr(wb, 'loaded_theme', None)
+        raw = getattr(wb, "loaded_theme", None)
         if not raw:
             return palette
         xml = raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw)
         import re
-        m = re.search(r'<a:clrScheme[^>]*>(.*?)</a:clrScheme>', xml, re.S)
+
+        m = re.search(r"<a:clrScheme[^>]*>(.*?)</a:clrScheme>", xml, re.S)
         if not m:
             return palette
         scheme = m.group(1)
@@ -168,18 +159,37 @@ def _wb_theme_palette(wb) -> list:
         # hlink, folHlink. But the *theme index* used in cells maps:
         # 0=lt1, 1=dk1, 2=lt2, 3=dk2, 4..9=accent1..6, 10=hlink, 11=folHlink.
         # So we swap dk1<->lt1 and dk2<->lt2 from the XML order.
-        order_xml = ['dk1', 'lt1', 'dk2', 'lt2',
-                     'accent1', 'accent2', 'accent3', 'accent4',
-                     'accent5', 'accent6', 'hlink', 'folHlink']
+        order_xml = [
+            "dk1",
+            "lt1",
+            "dk2",
+            "lt2",
+            "accent1",
+            "accent2",
+            "accent3",
+            "accent4",
+            "accent5",
+            "accent6",
+            "hlink",
+            "folHlink",
+        ]
         # Map XML name -> position used by the theme index
         name_to_idx = {
-            'lt1': 0, 'dk1': 1, 'lt2': 2, 'dk2': 3,
-            'accent1': 4, 'accent2': 5, 'accent3': 6, 'accent4': 7,
-            'accent5': 8, 'accent6': 9, 'hlink': 10, 'folHlink': 11,
+            "lt1": 0,
+            "dk1": 1,
+            "lt2": 2,
+            "dk2": 3,
+            "accent1": 4,
+            "accent2": 5,
+            "accent3": 6,
+            "accent4": 7,
+            "accent5": 8,
+            "accent6": 9,
+            "hlink": 10,
+            "folHlink": 11,
         }
         for name in order_xml:
-            block = re.search(
-                rf'<a:{name}>(.*?)</a:{name}>', scheme, re.S)
+            block = re.search(rf"<a:{name}>(.*?)</a:{name}>", scheme, re.S)
             if not block:
                 continue
             inner = block.group(1)
@@ -194,36 +204,6 @@ def _wb_theme_palette(wb) -> list:
     except Exception:
         pass
     return palette
-
-
-def _resolve_theme_color_with_palette(theme_idx, tint: float, palette: list):
-    """Same as _resolve_theme_color but uses a provided palette (e.g. one
-    extracted from the workbook) instead of the Office defaults."""
-    if theme_idx is None:
-        return None
-    try:
-        idx = int(theme_idx)
-    except Exception:
-        return None
-    if not 0 <= idx < len(palette):
-        return None
-    base = palette[idx]
-    r = int(base[0:2], 16)
-    g = int(base[2:4], 16)
-    b = int(base[4:6], 16)
-
-    if not tint or abs(tint) < 0.001:
-        return base
-
-    import colorsys
-    h, l, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
-    if tint < 0:
-        l = l * (1 + tint)
-    else:
-        l = l * (1 - tint) + tint
-    l = max(0.0, min(1.0, l))
-    nr, ng, nb = colorsys.hls_to_rgb(h, l, s)
-    return f"{int(round(nr * 255)):02x}{int(round(ng * 255)):02x}{int(round(nb * 255)):02x}"
 
 
 def _cell_inline_style(cell, palette=None) -> str:
@@ -245,9 +225,9 @@ def _cell_inline_style(cell, palette=None) -> str:
         sentinel that Excel uses to mean 'no color set'."""
         if not color_obj:
             return None
-        ctype = getattr(color_obj, 'type', None)
-        if ctype == 'rgb':
-            rgb_raw = getattr(color_obj, 'rgb', None)
+        ctype = getattr(color_obj, "type", None)
+        if ctype == "rgb":
+            rgb_raw = getattr(color_obj, "rgb", None)
             if not rgb_raw:
                 return None
             try:
@@ -256,69 +236,67 @@ def _cell_inline_style(cell, palette=None) -> str:
                 return None
             if len(rgb) == 8:
                 # ARGB — alpha 00 means transparent / no color set
-                if rgb[:2] == '00':
+                if rgb[:2] == "00":
                     return None
                 rgb = rgb[2:]
             if len(rgb) != 6:
                 return None
             return rgb.lower()
-        if ctype == 'theme':
-            theme_idx = getattr(color_obj, 'theme', None)
-            tint = getattr(color_obj, 'tint', 0.0) or 0.0
+        if ctype == "theme":
+            theme_idx = getattr(color_obj, "theme", None)
+            tint = getattr(color_obj, "tint", 0.0) or 0.0
             try:
                 tint_f = float(tint)
             except Exception:
                 tint_f = 0.0
             if palette is not None:
-                return _resolve_theme_color_with_palette(
-                    theme_idx, tint_f, palette)
+                return _resolve_theme_color(theme_idx, tint_f, palette)
             return _resolve_theme_color(theme_idx, tint_f)
         return None
 
     f = cell.font
     if f:
         if f.bold:
-            styles.append('font-weight:600')
+            styles.append("font-weight:600")
         if f.italic:
-            styles.append('font-style:italic')
+            styles.append("font-style:italic")
         if f.size and abs(f.size - 11) > 0.5:
             sz = max(9, min(int(f.size), 22))
-            styles.append(f'font-size:{sz}px')
+            styles.append(f"font-size:{sz}px")
         rgb = _solid_rgb(f.color)
-        if rgb and rgb != '000000':
-            styles.append(f'color:#{rgb}')
+        if rgb and rgb != "000000":
+            styles.append(f"color:#{rgb}")
 
     fill = cell.fill
-    if fill and fill.patternType == 'solid':
+    if fill and fill.patternType == "solid":
         rgb = _solid_rgb(fill.fgColor)
-        if rgb and rgb != 'ffffff':
-            styles.append(f'background:#{rgb}')
+        if rgb and rgb != "ffffff":
+            styles.append(f"background:#{rgb}")
 
     al = cell.alignment
     if al:
-        if al.horizontal in ('left', 'center', 'right', 'justify'):
-            styles.append(f'text-align:{al.horizontal}')
+        if al.horizontal in ("left", "center", "right", "justify"):
+            styles.append(f"text-align:{al.horizontal}")
         if al.vertical:
-            v_map = {'top': 'top', 'center': 'middle', 'bottom': 'bottom'}
-            styles.append(
-                f'vertical-align:{v_map.get(al.vertical, "middle")}')
+            v_map = {"top": "top", "center": "middle", "bottom": "bottom"}
+            styles.append(f"vertical-align:{v_map.get(al.vertical, 'middle')}")
         if al.wrap_text:
-            styles.append('white-space:normal')
+            styles.append("white-space:normal")
 
     b = cell.border
     if b:
-        for side in ('left', 'right', 'top', 'bottom'):
+        for side in ("left", "right", "top", "bottom"):
             bs = getattr(b, side, None)
             if not bs or not bs.style:
                 continue
-            color = '94a3b8'
+            color = "94a3b8"
             rgb = _solid_rgb(bs.color)
             if rgb:
                 color = rgb
-            w = '2px' if bs.style in ('thick', 'double', 'medium') else '1px'
-            styles.append(f'border-{side}:{w} solid #{color}')
+            w = "2px" if bs.style in ("thick", "double", "medium") else "1px"
+            styles.append(f"border-{side}:{w} solid #{color}")
 
-    return ';'.join(styles)
+    return ";".join(styles)
 
 
 def xlsx_grid_html(content: bytes) -> str:
@@ -330,11 +308,13 @@ def xlsx_grid_html(content: bytes) -> str:
     borders, alignment, text colors)."""
     try:
         import openpyxl
+
         wb = openpyxl.load_workbook(io.BytesIO(content), data_only=True)
         ws = wb.active
     except Exception as e:
-        return ('<div class="sheet-error">Could not read the spreadsheet: '
-                f'{html.escape(str(e))}</div>')
+        return (
+            f'<div class="sheet-error">Could not read the spreadsheet: {html.escape(str(e))}</div>'
+        )
 
     # Resolve the workbook's actual theme palette (templates often ship
     # custom accent colors, e.g. accent1=#4472C4 instead of the Office
@@ -344,7 +324,7 @@ def xlsx_grid_html(content: bytes) -> str:
     # Bounds: print area first, scan for last-content as fallback (templates
     # without print_area set max_row=1000 and that produces a 1000-row blank
     # tail that's both slow and visually broken).
-    pa = _parse_print_area(getattr(ws, 'print_area', None))
+    pa = _parse_print_area(getattr(ws, "print_area", None))
     if pa:
         r1, c1, r2, c2 = pa
     else:
@@ -363,7 +343,7 @@ def xlsx_grid_html(content: bytes) -> str:
             try:
                 style = _cell_inline_style(cell, palette=palette)
             except Exception:
-                style = ''
+                style = ""
             if style:
                 cell_styles[(cell.row, cell.column)] = style
 
@@ -375,8 +355,10 @@ def xlsx_grid_html(content: bytes) -> str:
         m_r2, m_c2 = mr.max_row, mr.max_col
         if m_r1 > r2 or m_r2 < r1 or m_c1 > c2 or m_c2 < c1:
             continue
-        m_r1 = max(m_r1, r1); m_c1 = max(m_c1, c1)
-        m_r2 = min(m_r2, r2); m_c2 = min(m_c2, c2)
+        m_r1 = max(m_r1, r1)
+        m_c1 = max(m_c1, c1)
+        m_r2 = min(m_r2, r2)
+        m_c2 = min(m_c2, c2)
         span[(m_r1, m_c1)] = (m_r2 - m_r1 + 1, m_c2 - m_c1 + 1)
         for r in range(m_r1, m_r2 + 1):
             for c in range(m_c1, m_c2 + 1):
@@ -416,36 +398,35 @@ def xlsx_grid_html(content: bytes) -> str:
     for c in range(c1, c2 + 1):
         w = col_widths_px.get(c, 64)
         parts.append(f'<col style="width:{w}px;">')
-    parts.append('</colgroup>')
+    parts.append("</colgroup>")
 
     # Header row (column letters)
     parts.append('<thead><tr><th class="excel-corner"></th>')
     for c in range(c1, c2 + 1):
         parts.append(f'<th class="excel-col">{col_letter(c)}</th>')
-    parts.append('</tr></thead><tbody>')
+    parts.append("</tr></thead><tbody>")
 
     # Data rows
     for r in range(r1, r2 + 1):
-        row_attr = ''
+        row_attr = ""
         if r in row_heights_px:
             row_attr = f' style="height:{row_heights_px[r]}px;"'
         parts.append(f'<tr{row_attr}><th class="excel-row">{r}</th>')
         for c in range(c1, c2 + 1):
             if (r, c) in skip:
                 continue
-            attrs = ''
+            attrs = ""
             if (r, c) in span:
                 rspan, cspan = span[(r, c)]
                 if rspan > 1:
                     attrs += f' rowspan="{rspan}"'
                 if cspan > 1:
                     attrs += f' colspan="{cspan}"'
-            style = cell_styles.get((r, c), '')
-            style_attr = f' style="{style}"' if style else ''
-            v = cell_values.get((r, c), '')
-            v_esc = html.escape(str(v)).replace('\n', '<br>')
-            parts.append(f'<td{attrs}{style_attr}>{v_esc}</td>')
-        parts.append('</tr>')
-    parts.append('</tbody></table></div>')
-    return ''.join(parts)
-
+            style = cell_styles.get((r, c), "")
+            style_attr = f' style="{style}"' if style else ""
+            v = cell_values.get((r, c), "")
+            v_esc = html.escape(str(v)).replace("\n", "<br>")
+            parts.append(f"<td{attrs}{style_attr}>{v_esc}</td>")
+        parts.append("</tr>")
+    parts.append("</tbody></table></div>")
+    return "".join(parts)

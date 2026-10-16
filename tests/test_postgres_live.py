@@ -17,14 +17,13 @@ import pathlib
 import pytest
 
 if not os.environ.get("RISER_LIVE_DB"):
-    pytest.skip("live database tests run only with RISER_LIVE_DB=1",
-                allow_module_level=True)
+    pytest.skip("live database tests run only with RISER_LIVE_DB=1", allow_module_level=True)
 
 from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(pathlib.Path(__file__).resolve().parent.parent / ".env")
 
-from app import service, upload  # noqa: E402
+from app import service  # noqa: E402
 from app.postgres import PostgresRepository  # noqa: E402
 from app.repository import UploadInProgress  # noqa: E402
 
@@ -53,7 +52,7 @@ def repo():
 
 
 def _a_user(repo):
-    with repo._conn() as con:                       # test-only reach-in
+    with repo._conn() as con:  # test-only reach-in
         row = con.execute("select id from auth.users limit 1").fetchone()
     if row is None:
         pytest.skip("needs one Supabase auth user")
@@ -71,12 +70,12 @@ def test_the_whole_repository_round_trips(repo):
         assert p.id in {x.id for x in r.list_active_projects()}
         r.add_member(p.id, user, "editor")
         assert r.member_role(p.id, user) == "editor"
-        r.add_member(p.id, user, "reviewer")           # changes the role
+        r.add_member(p.id, user, "reviewer")  # changes the role
         assert r.member_role(p.id, user) == "reviewer"
         assert (p.id, "reviewer") in {(x.id, role) for x, role in r.projects_for(user)}
         r.add_system_admin(user)
         assert r.is_system_admin(user)
-        assert r.find_joint(p.id, "J17") is None           # reads never create
+        assert r.find_joint(p.id, "J17") is None  # reads never create
         j = r.get_or_create_joint(p.id, "J17")
         assert r.get_or_create_joint(p.id, "J17").id == j.id
         assert r.find_joint(p.id, "J17").id == j.id
@@ -102,31 +101,51 @@ def test_the_whole_repository_round_trips(repo):
         assert r.pending_extraction(p.id) == [ph.id]
 
         # extraction: versions from the trigger, enum spelling, the queue rule
-        e1 = r.add_extraction(ph.id, "vision_model", {"findings": [], "warnings": []},
-                              photo_type="RH BOX", raw_response="{}",
-                              vision_model="m", drive_version="md5-a")
+        e1 = r.add_extraction(
+            ph.id,
+            "vision_model",
+            {"findings": [], "warnings": []},
+            photo_type="RH BOX",
+            raw_response="{}",
+            vision_model="m",
+            drive_version="md5-a",
+        )
         assert e1.version == 1
         assert r.pending_extraction(p.id) == []
-        e2 = r.add_extraction(ph.id, "operator", {"findings": [], "warnings": []},
-                              photo_type="RH BOX", operator_id=user)
+        e2 = r.add_extraction(
+            ph.id,
+            "operator",
+            {"findings": [], "warnings": []},
+            photo_type="RH BOX",
+            operator_id=user,
+        )
         assert e2.version == 2
         assert r.latest_extractions(j.id)["RH BOX"].id == e2.id
         # An operator retyping the photo moves it to the other angle.
-        e3 = r.add_extraction(ph.id, "operator", {"findings": [], "warnings": []},
-                              photo_type="RH PIN", operator_id=user)
+        e3 = r.add_extraction(
+            ph.id,
+            "operator",
+            {"findings": [], "warnings": []},
+            photo_type="RH PIN",
+            operator_id=user,
+        )
         assert set(r.latest_extractions(j.id)) == {"RH PIN"}
         assert r.latest_extractions(j.id)["RH PIN"].id == e3.id
         assert r.get_photo(ph.id).type == "RH PIN"
         assert [x.version for x in r.extraction_history(j.id)] == [1, 2, 3]
         r.set_photo_drive_state(ph.id, drive_version="md5-b")
-        assert r.pending_extraction(p.id) == [ph.id]       # replaced -> owed a read
+        assert r.pending_extraction(p.id) == [ph.id]  # replaced -> owed a read
 
         # sheets and approval by id
-        s = r.add_sheet(j.id, "BOX", "a" * 64, [{"photo_type": "RH BOX",
-                        "extraction_id": e2.id, "version": 2}],
-                        drive_file_id="drive-sheet-1")
+        s = r.add_sheet(
+            j.id,
+            "BOX",
+            "a" * 64,
+            [{"photo_type": "RH BOX", "extraction_id": e2.id, "version": 2}],
+            drive_file_id="drive-sheet-1",
+        )
         assert r.approve_sheets([s.id], user) == 1
-        assert r.approve_sheets([s.id], user) == 0          # already approved
+        assert r.approve_sheets([s.id], user) == 0  # already approved
         [stored] = r.sheets_for(j.id)
         assert stored.approved_by == user and stored.approved_at is not None
         assert service.current_sheets(r, j.id)["BOX"].id == s.id
@@ -150,8 +169,14 @@ def test_the_whole_repository_round_trips(repo):
         assert (done.status, done.inspection_id, done.payload) == ("saved", "insp-1", {"data": {}})
 
         # audit
-        r.add_audit("live.test", "operator", project_id=p.id, joint_id=j.id,
-                    operator_id=user, detail={"ok": True})
+        r.add_audit(
+            "live.test",
+            "operator",
+            project_id=p.id,
+            joint_id=j.id,
+            operator_id=user,
+            detail={"ok": True},
+        )
         assert r.audit_for(j.id)[-1]["event"] == "live.test"
         assert r.audit_for_project(p.id)[-1]["detail"] == {"ok": True}
         assert r.operator_id_for_email("nobody-at-all@example.invalid") is None
@@ -181,6 +206,7 @@ def test_the_enum_refuses_a_misspelled_photo_type(repo):
 
 def test_two_pending_uploads_for_one_joint_are_refused(repo):
     """The partial unique index two simultaneous clicks run into."""
+
     def body(r):
         p = r.create_project("live-test", "HMF", drive_folder_id="live-test-folder-3")
         j = r.get_or_create_joint(p.id, "J1")
@@ -193,11 +219,12 @@ def test_two_pending_uploads_for_one_joint_are_refused(repo):
 
 def test_extractions_cannot_be_rewritten(repo):
     """Append-only is enforced by the database, not by politeness."""
+
     def body(r):
         p = r.create_project("live-test", "HMF", drive_folder_id="live-test-folder-4")
         ph = r.add_photo(r.get_or_create_joint(p.id, "J1").id, filename="x.jpg")
         e = r.add_extraction(ph.id, "vision_model", {"findings": []}, photo_type="BOX")
-        with r._conn() as con:                     # test-only reach-in
+        with r._conn() as con:  # test-only reach-in
             con.execute("update extraction set findings = '{}'::jsonb where id = %s", (e.id,))
             con.execute("delete from extraction where id = %s", (e.id,))
         return r.extraction_history(r.get_or_create_joint(p.id, "J1").id)[0].findings
@@ -223,28 +250,38 @@ def test_the_overview_agrees_with_the_per_joint_reads(repo):
             latest = repo.latest_extractions(o.joint_id)
             sheets = current_sheets(repo, o.joint_id)
             uploads = repo.merit_uploads_for(o.joint_id)
-            conditions = [f.get("condition") for r in latest.values()
-                          for f in (r.findings.get("findings") or [])
-                          if isinstance(f.get("condition"), int)]
-            warnings = sum(len(r.findings.get("warnings") or [])
-                           + sum(len(f.get("warnings") or [])
-                                 for f in (r.findings.get("findings") or []))
-                           for r in latest.values())
-            with repo._conn() as con:                  # test-only reach-in
-                photo_ids = {str(r[0]) for r in con.execute(
-                    "select id from photo where joint_id = %s and removed_at is null",
-                    (o.joint_id,))}
+            conditions = [
+                f.get("condition")
+                for r in latest.values()
+                for f in (r.findings.get("findings") or [])
+                if isinstance(f.get("condition"), int)
+            ]
+            warnings = sum(
+                len(r.findings.get("warnings") or [])
+                + sum(len(f.get("warnings") or []) for f in (r.findings.get("findings") or []))
+                for r in latest.values()
+            )
+            with repo._conn() as con:  # test-only reach-in
+                photo_ids = {
+                    str(r[0])
+                    for r in con.execute(
+                        "select id from photo where joint_id = %s and removed_at is null",
+                        (o.joint_id,),
+                    )
+                }
 
             where = f"{project.name}/{o.short_number}"
             assert o.photos == len(photo_ids), where
             assert o.photos_read == len(photo_ids - pending), where
             assert o.photo_types == tuple(sorted(latest)), where
-            assert o.finding_count == sum(len(r.findings.get("findings") or [])
-                                          for r in latest.values()), where
+            assert o.finding_count == sum(
+                len(r.findings.get("findings") or []) for r in latest.values()
+            ), where
             assert o.warning_count == warnings, where
             assert o.max_condition == (max(conditions) if conditions else None), where
             assert o.edited == any(r.source == "operator" for r in latest.values()), where
             assert o.sheet_types == tuple(sorted(sheets)), where
-            assert o.all_approved == (bool(sheets) and all(
-                s.approved_at is not None for s in sheets.values())), where
+            assert o.all_approved == (
+                bool(sheets) and all(s.approved_at is not None for s in sheets.values())
+            ), where
             assert o.merit_status == (uploads[-1].status if uploads else None), where

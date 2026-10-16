@@ -37,7 +37,7 @@ from typing import Protocol
 
 from PIL import Image
 
-from .config import VISION_MODEL, VISION_MAX_TOKENS
+from .config import VISION_MAX_TOKENS, VISION_MODEL
 
 
 class VisionExtractorError(Exception):
@@ -58,8 +58,7 @@ class VisionExtractor(Protocol):
     ``extract`` method; no inheritance required.
     """
 
-    def extract(self, img: Image.Image, prompt: str) -> str:
-        ...
+    def extract(self, img: Image.Image, prompt: str) -> str: ...
 
 
 def _image_to_base64(img: Image.Image) -> str:
@@ -110,20 +109,22 @@ class ApiVisionExtractor:
         msg = self._client.messages.create(
             model=self.model_id,
             max_tokens=self.max_tokens,
-            messages=[{
-                "role": "user",
-                "content": [
-                    {
-                        "type": "image",
-                        "source": {
-                            "type": "base64",
-                            "media_type": "image/jpeg",
-                            "data": b64,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": "image/jpeg",
+                                "data": b64,
+                            },
                         },
-                    },
-                    {"type": "text", "text": prompt},
-                ],
-            }],
+                        {"type": "text", "text": prompt},
+                    ],
+                }
+            ],
         )
         try:
             text = msg.content[0].text

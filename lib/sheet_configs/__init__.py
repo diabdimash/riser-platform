@@ -1,27 +1,19 @@
-
-
-
-
-
-
-
-from .hmf_box import CONFIG as _HMF_BOX
-from .hmf_pin import CONFIG as _HMF_PIN
-from .hmf_maintube import CONFIG as _HMF_MT
-
 from .fth_box import CONFIG as _FTH_BOX
-from .fth_pin import CONFIG as _FTH_PIN
 from .fth_maintube import CONFIG as _FTH_MT
+from .fth_pin import CONFIG as _FTH_PIN
+from .hmf_box import CONFIG as _HMF_BOX
+from .hmf_maintube import CONFIG as _HMF_MT
+from .hmf_pin import CONFIG as _HMF_PIN
 
 AVAILABLE_MODELS = ["HMF", "FTH"]
 AVAILABLE_PHOTO_TYPES = ["BOX", "PIN", "RH BOX", "RH PIN"]
 
 _REGISTRY = {
-    ("HMF", "Box"):      _HMF_BOX,
-    ("HMF", "Pin"):      _HMF_PIN,
+    ("HMF", "Box"): _HMF_BOX,
+    ("HMF", "Pin"): _HMF_PIN,
     ("HMF", "MainTube"): _HMF_MT,
-    ("FTH", "Box"):      _FTH_BOX,
-    ("FTH", "Pin"):      _FTH_PIN,
+    ("FTH", "Box"): _FTH_BOX,
+    ("FTH", "Pin"): _FTH_PIN,
     ("FTH", "MainTube"): _FTH_MT,
 }
 

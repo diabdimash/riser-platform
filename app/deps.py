@@ -19,10 +19,10 @@ from .auth import InvalidToken, Operator
 from .repository import Repository
 
 
-
 def get_repository() -> Repository:
     """Overridden in tests; in production this yields the Postgres adapter."""
     from .postgres import PostgresRepository
+
     return PostgresRepository.from_env()
 
 
@@ -41,12 +41,14 @@ def get_extractor():
 def get_drive():
     """The Drive seam. Overridden in tests with an in-memory Drive."""
     from .google_drive import GoogleDrive
+
     return GoogleDrive.from_env()
 
 
 def get_authenticator():
     """The identity seam. Overridden in tests with a fake."""
     from .auth import SupabaseAuthenticator
+
     return SupabaseAuthenticator.from_env()
 
 
@@ -67,7 +69,7 @@ def current_operator(
     try:
         return authenticator.authenticate(token)
     except InvalidToken:
-        raise HTTPException(401, "Invalid or expired token.")
+        raise HTTPException(401, "Invalid or expired token.") from None
 
 
 def get_merit():
@@ -77,7 +79,8 @@ def get_merit():
     nowhere else — operators never see or supply it.
     """
     from .merit import LiveMerit, MeritUnavailable
+
     try:
         return LiveMerit.from_env()
     except MeritUnavailable:
-        raise HTTPException(503, "Merit is not configured.")
+        raise HTTPException(503, "Merit is not configured.") from None

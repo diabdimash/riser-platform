@@ -59,8 +59,7 @@ def test_it_does_not_sign_in_until_it_is_used():
 
 
 def test_an_expired_session_is_renewed_once():
-    merit, calls = _live([MeritAPIError("expired", status_code=401),
-                          {"SER": "riser-1"}])
+    merit, calls = _live([MeritAPIError("expired", status_code=401), {"SER": "riser-1"}])
 
     assert merit.riser_lookup("site-1") == {"SER": "riser-1"}
     assert merit._auth.logins == 2
@@ -113,7 +112,6 @@ def test_saving_writes_nothing_to_the_servers_disk(tmp_path, monkeypatch):
     auth.session = _Session()
     monkeypatch.chdir(tmp_path)
 
-    MeritClient(auth).save_inspection(
-        {"data": {"inspection": {"id": "insp-12345678"}}})
+    MeritClient(auth).save_inspection({"data": {"inspection": {"id": "insp-12345678"}}})
 
     assert os.listdir(tmp_path) == []

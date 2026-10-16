@@ -25,10 +25,9 @@ this normalization a config file with ``riser_model = FT-H`` would
 silently fall back to the default spec.
 """
 
-from .base import ModelSpec
-from . import hmf as _hmf
 from . import fth as _fth
-
+from . import hmf as _hmf
+from .base import ModelSpec
 
 _SPECS = {
     "HMF": _hmf.SPEC,

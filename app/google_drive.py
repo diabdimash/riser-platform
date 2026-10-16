@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import io
 import os
-from typing import Optional
 
 from .drive import ChangePage, DriveChange, DriveFile
 
@@ -47,19 +46,22 @@ def credentials_from_env():
     user_token_file = os.environ.get("GOOGLE_USER_TOKEN_FILE")
 
     if service_account_file and user_token_file:
-        raise RuntimeError("Set GOOGLE_SERVICE_ACCOUNT_FILE or "
-                           "GOOGLE_USER_TOKEN_FILE, not both.")
+        raise RuntimeError("Set GOOGLE_SERVICE_ACCOUNT_FILE or GOOGLE_USER_TOKEN_FILE, not both.")
     if service_account_file:
         from google.oauth2 import service_account
+
         return service_account.Credentials.from_service_account_file(
-            service_account_file, scopes=SCOPES)
+            service_account_file, scopes=SCOPES
+        )
     if user_token_file:
         from google.oauth2.credentials import Credentials
+
         # Holds a refresh token; the client library renews the short-lived
         # access token from it as needed.
         return Credentials.from_authorized_user_file(user_token_file, SCOPES)
-    raise RuntimeError("No Drive identity: set GOOGLE_SERVICE_ACCOUNT_FILE, "
-                       "or GOOGLE_USER_TOKEN_FILE for testing.")
+    raise RuntimeError(
+        "No Drive identity: set GOOGLE_SERVICE_ACCOUNT_FILE, or GOOGLE_USER_TOKEN_FILE for testing."
+    )
 
 
 def _quoted(value: str) -> str:
@@ -97,7 +99,7 @@ def _to_file(payload: dict) -> DriveFile:
 
 
 class GoogleDrive:
-    def __init__(self, service, drive_id: Optional[str] = None):
+    def __init__(self, service, drive_id: str | None = None):
         """``drive_id`` is set when the project lives on a Shared Drive.
 
         It scopes the change stream to that drive. Without it, changes are
@@ -108,13 +110,12 @@ class GoogleDrive:
         self._drive_id = drive_id
 
     @classmethod
-    def from_env(cls) -> "GoogleDrive":
+    def from_env(cls) -> GoogleDrive:
         from googleapiclient.discovery import build
 
         # cache_discovery=False: the default on-disk discovery cache warns and
         # misbehaves in containers with no writable home directory.
-        service = build("drive", "v3", credentials=credentials_from_env(),
-                        cache_discovery=False)
+        service = build("drive", "v3", credentials=credentials_from_env(), cache_discovery=False)
         return cls(service, drive_id=os.environ.get("GOOGLE_SHARED_DRIVE_ID"))
 
     # -- shared-drive flags -------------------------------------------------
@@ -137,9 +138,7 @@ class GoogleDrive:
         params = {"supportsAllDrives": True}
         if self._drive_id:
             params["driveId"] = self._drive_id
-        return self._svc.changes().getStartPageToken(**params).execute()[
-            "startPageToken"
-        ]
+        return self._svc.changes().getStartPageToken(**params).execute()["startPageToken"]
 
     def list_children(self, folder_id: str) -> list:
         """Immediate children of a folder, following pagination.
@@ -150,13 +149,17 @@ class GoogleDrive:
         """
         out, token = [], None
         while True:
-            resp = self._svc.files().list(
-                q=f"{_quoted(folder_id)} in parents and trashed = false",
-                fields=f"nextPageToken, files({FILE_FIELDS})",
-                pageSize=1000,
-                pageToken=token,
-                **self._shared,
-            ).execute()
+            resp = (
+                self._svc.files()
+                .list(
+                    q=f"{_quoted(folder_id)} in parents and trashed = false",
+                    fields=f"nextPageToken, files({FILE_FIELDS})",
+                    pageSize=1000,
+                    pageToken=token,
+                    **self._shared,
+                )
+                .execute()
+            )
             out.extend(_to_file(f) for f in resp.get("files", []))
             token = resp.get("nextPageToken")
             if not token:
@@ -174,43 +177,45 @@ class GoogleDrive:
         changes: list = []
         page = token
         while True:
-            resp = self._svc.changes().list(
-                pageToken=page,
-                fields=(
-                    "nextPageToken, newStartPageToken, "
-                    f"changes(fileId, removed, file({FILE_FIELDS}))"
-                ),
-                pageSize=1000,
-                includeRemoved=True,
-                **self._shared,
-            ).execute()
+            resp = (
+                self._svc.changes()
+                .list(
+                    pageToken=page,
+                    fields=(
+                        "nextPageToken, newStartPageToken, "
+                        f"changes(fileId, removed, file({FILE_FIELDS}))"
+                    ),
+                    pageSize=1000,
+                    includeRemoved=True,
+                    **self._shared,
+                )
+                .execute()
+            )
 
             for entry in resp.get("changes", []):
                 payload = entry.get("file")
                 # A trashed file is gone from our point of view: it stops
                 # appearing in listings, so treating it as present would leave
                 # the database describing something no operator can see.
-                removed = bool(entry.get("removed")) or bool(
-                    payload and payload.get("trashed")
+                removed = bool(entry.get("removed")) or bool(payload and payload.get("trashed"))
+                changes.append(
+                    DriveChange(
+                        file_id=entry["fileId"],
+                        removed=removed,
+                        file=_to_file(payload) if payload and not removed else None,
+                    )
                 )
-                changes.append(DriveChange(
-                    file_id=entry["fileId"],
-                    removed=removed,
-                    file=_to_file(payload) if payload and not removed else None,
-                ))
 
             if resp.get("nextPageToken"):
                 page = resp["nextPageToken"]
                 continue
-            return ChangePage(changes=changes,
-                              next_token=resp.get("newStartPageToken", page))
+            return ChangePage(changes=changes, next_token=resp.get("newStartPageToken", page))
 
     def download(self, file_id: str) -> bytes:
         from googleapiclient.http import MediaIoBaseDownload
 
         buf = io.BytesIO()
-        request = self._svc.files().get_media(fileId=file_id,
-                                              supportsAllDrives=True)
+        request = self._svc.files().get_media(fileId=file_id, supportsAllDrives=True)
         downloader = MediaIoBaseDownload(buf, request)
         done = False
         while not done:
@@ -228,30 +233,42 @@ class GoogleDrive:
         if existing:
             return existing
 
-        created = self._svc.files().create(
-            body={
-                "name": name,
-                "mimeType": "application/vnd.google-apps.folder",
-                "parents": [parent_id],
-            },
-            fields="id",
-            supportsAllDrives=True,
-        ).execute()
+        created = (
+            self._svc.files()
+            .create(
+                body={
+                    "name": name,
+                    "mimeType": "application/vnd.google-apps.folder",
+                    "parents": [parent_id],
+                },
+                fields="id",
+                supportsAllDrives=True,
+            )
+            .execute()
+        )
         return created["id"]
 
-    def find_folder(self, parent_id: str, name: str) -> Optional[str]:
-        found = self._svc.files().list(
-            q=(f"{_quoted(parent_id)} in parents and name = {_quoted(name)} "
-               "and mimeType = 'application/vnd.google-apps.folder' "
-               "and trashed = false"),
-            fields="files(id)",
-            pageSize=1,
-            **self._shared,
-        ).execute().get("files", [])
+    def find_folder(self, parent_id: str, name: str) -> str | None:
+        found = (
+            self._svc.files()
+            .list(
+                q=(
+                    f"{_quoted(parent_id)} in parents and name = {_quoted(name)} "
+                    "and mimeType = 'application/vnd.google-apps.folder' "
+                    "and trashed = false"
+                ),
+                fields="files(id)",
+                pageSize=1,
+                **self._shared,
+            )
+            .execute()
+            .get("files", [])
+        )
         return found[0]["id"] if found else None
 
-    def upload(self, parent_id: str, name: str, content: bytes,
-               mime_type: str = "application/octet-stream") -> str:
+    def upload(
+        self, parent_id: str, name: str, content: bytes, mime_type: str = "application/octet-stream"
+    ) -> str:
         """Create the file, or replace the contents of one already there.
 
         Replacing rather than adding matters: regenerating a joint's sheets
@@ -261,25 +278,41 @@ class GoogleDrive:
         """
         from googleapiclient.http import MediaIoBaseUpload
 
-        media = MediaIoBaseUpload(io.BytesIO(content), mimetype=mime_type,
-                                  resumable=False)
+        media = MediaIoBaseUpload(io.BytesIO(content), mimetype=mime_type, resumable=False)
 
-        existing = self._svc.files().list(
-            q=f"{_quoted(parent_id)} in parents and name = {_quoted(name)} and trashed = false",
-            fields="files(id)",
-            pageSize=1,
-            **self._shared,
-        ).execute().get("files", [])
+        existing = (
+            self._svc.files()
+            .list(
+                q=f"{_quoted(parent_id)} in parents and name = {_quoted(name)} and trashed = false",
+                fields="files(id)",
+                pageSize=1,
+                **self._shared,
+            )
+            .execute()
+            .get("files", [])
+        )
 
         if existing:
-            updated = self._svc.files().update(
-                fileId=existing[0]["id"], media_body=media, fields="id",
-                supportsAllDrives=True,
-            ).execute()
+            updated = (
+                self._svc.files()
+                .update(
+                    fileId=existing[0]["id"],
+                    media_body=media,
+                    fields="id",
+                    supportsAllDrives=True,
+                )
+                .execute()
+            )
             return updated["id"]
 
-        created = self._svc.files().create(
-            body={"name": name, "parents": [parent_id]},
-            media_body=media, fields="id", supportsAllDrives=True,
-        ).execute()
+        created = (
+            self._svc.files()
+            .create(
+                body={"name": name, "parents": [parent_id]},
+                media_body=media,
+                fields="id",
+                supportsAllDrives=True,
+            )
+            .execute()
+        )
         return created["id"]

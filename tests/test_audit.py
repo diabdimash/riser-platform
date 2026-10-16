@@ -16,8 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.api import (app, get_authenticator, get_drive, get_extractor,
-                     get_repository)
+from app.api import app, get_authenticator, get_drive, get_extractor, get_repository
 from app.auth import FakeAuthenticator
 from app.drive import FakeDrive
 from app.repository import InMemoryRepository
@@ -32,13 +31,21 @@ def _png():
 
 
 def _canned(photo_type="BOX", condition=3):
-    return json.dumps({
-        "joint_number": SHORT, "photo_type": photo_type, "signature": "DA",
-        "findings": [{"component": "K", "raw_text": f"K-{condition}#",
-                      "clauses": [{"damage": "Pit", "zones": ["A"],
-                                   "condition": condition}]}],
-        "warnings": [],
-    })
+    return json.dumps(
+        {
+            "joint_number": SHORT,
+            "photo_type": photo_type,
+            "signature": "DA",
+            "findings": [
+                {
+                    "component": "K",
+                    "raw_text": f"K-{condition}#",
+                    "clauses": [{"damage": "Pit", "zones": ["A"], "condition": condition}],
+                }
+            ],
+            "warnings": [],
+        }
+    )
 
 
 class _Queued:
@@ -79,31 +86,50 @@ def client(repo, drive):
     app.dependency_overrides[get_extractor] = lambda: _Queued(q)
     app.dependency_overrides[get_authenticator] = lambda: FakeAuthenticator()
     c = TestClient(app, headers={"Authorization": f"Bearer {DI}"})
-    c.queue = q                    # type: ignore[attr-defined]
+    c.queue = q  # type: ignore[attr-defined]
     yield c
     app.dependency_overrides.clear()
 
 
 def _seed(client, project, condition=3):
     client.queue.append(_canned(condition=condition))
-    return client.post(f"/api/projects/{project.id}/joints/{SHORT}/photos",
-                       files={"file": ("p.png", _png(), "image/png")})
+    return client.post(
+        f"/api/projects/{project.id}/joints/{SHORT}/photos",
+        files={"file": ("p.png", _png(), "image/png")},
+    )
 
 
 # ---------------------------------------------------------------------------
 # The three questions ADR-0008 promises to answer
 # ---------------------------------------------------------------------------
 
+
 def test_the_history_answers_all_three_audit_questions(client, project):
     _seed(client, project, condition=3)
 
-    current = [v for v in client.get(f"/api/projects/{project.id}/joints/{SHORT}/history").json()[
-        "findings_versions"] if v["photo_type"] == "BOX"][-1]["extraction_id"]
-    client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
-               headers={"If-Match": current},
-               json={"photo_type": "BOX", "warnings": [], "findings": [
-                   {"component": "K", "condition": 5, "raw_text": "K-5#",
-                    "clauses": [{"damage": "Pit", "zones": ["A"], "condition": 5}]}]})
+    current = [
+        v
+        for v in client.get(f"/api/projects/{project.id}/joints/{SHORT}/history").json()[
+            "findings_versions"
+        ]
+        if v["photo_type"] == "BOX"
+    ][-1]["extraction_id"]
+    client.put(
+        f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
+        headers={"If-Match": current},
+        json={
+            "photo_type": "BOX",
+            "warnings": [],
+            "findings": [
+                {
+                    "component": "K",
+                    "condition": 5,
+                    "raw_text": "K-5#",
+                    "clauses": [{"damage": "Pit", "zones": ["A"], "condition": 5}],
+                }
+            ],
+        },
+    )
 
     client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets")
 
@@ -152,8 +178,7 @@ def test_the_recorded_hash_identifies_the_file_in_drive(client, project, drive):
     _seed(client, project)
     client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets")
 
-    sheet = client.get(
-        f"/api/projects/{project.id}/joints/{SHORT}/history").json()["sheets"][0]
+    sheet = client.get(f"/api/projects/{project.id}/joints/{SHORT}/history").json()["sheets"][0]
     in_drive = drive.download(sheet["drive_file_id"])
     assert hashlib.sha256(in_drive).hexdigest() == sheet["content_hash"]
 
@@ -164,11 +189,10 @@ def test_the_recorded_hash_identifies_the_file_in_drive(client, project, drive):
 
 
 def test_events_record_whether_a_person_or_the_system_acted(client, project):
-    _seed(client, project)                       # system: nobody asked
-    client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim")   # operator
+    _seed(client, project)  # system: nobody asked
+    client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim")  # operator
 
-    events = client.get(
-        f"/api/projects/{project.id}/joints/{SHORT}/history").json()["events"]
+    events = client.get(f"/api/projects/{project.id}/joints/{SHORT}/history").json()["events"]
     by_event = {e["event"]: e for e in events}
 
     assert by_event["photo.extracted"]["actor"] == "system"
@@ -179,14 +203,17 @@ def test_events_record_whether_a_person_or_the_system_acted(client, project):
 
 def test_a_stranger_cannot_read_a_joints_history(client, project):
     _seed(client, project)
-    r = client.get(f"/api/projects/{project.id}/joints/{SHORT}/history",
-                   headers={"Authorization": "Bearer op-stranger"})
+    r = client.get(
+        f"/api/projects/{project.id}/joints/{SHORT}/history",
+        headers={"Authorization": "Bearer op-stranger"},
+    )
     assert r.status_code == 404
 
 
 # ---------------------------------------------------------------------------
 # Atomicity — an entry lost to a crash is lost for good
 # ---------------------------------------------------------------------------
+
 
 def test_a_failure_rolls_back_the_change_and_its_entry_together(repo, project):
     """Half a record is worse than none.
@@ -208,10 +235,9 @@ def test_a_failure_rolls_back_the_change_and_its_entry_together(repo, project):
 
     repo.add_audit = exploding
     try:
-        with pytest.raises(RuntimeError):
-            with repo.transaction():
-                repo.add_extraction(photo.id, "operator", {"findings": []}, "BOX")
-                repo.add_audit("findings.edited", "operator")
+        with pytest.raises(RuntimeError), repo.transaction():
+            repo.add_extraction(photo.id, "operator", {"findings": []}, "BOX")
+            repo.add_audit("findings.edited", "operator")
     finally:
         repo.add_audit = original
 
@@ -240,14 +266,13 @@ def test_nested_transactions_do_not_commit_early(repo):
     """
     before = dict(repo.members)
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError), repo.transaction():
+        repo.add_member("proj-x", "op-outer", "viewer")
         with repo.transaction():
-            repo.add_member("proj-x", "op-outer", "viewer")
-            with repo.transaction():
-                repo.add_member("proj-x", "op-inner", "viewer")
-            raise RuntimeError("outer fails after the inner block finished")
+            repo.add_member("proj-x", "op-inner", "viewer")
+        raise RuntimeError("outer fails after the inner block finished")
 
-    assert repo.members == before        # neither survived
+    assert repo.members == before  # neither survived
 
 
 # ---------------------------------------------------------------------------
@@ -259,17 +284,29 @@ APP = pathlib.Path(__file__).resolve().parent.parent / "app"
 # nobody watching. And upload.py, because what reaches Merit is the third
 # thing ADR-0008 promises the trail can answer.
 CHECKED = ("service.py", "worker.py", "upload.py", "admin.py")
-MUTATORS = ("add_extraction", "add_sheet", "set_claim", "release_claim",
-            "approve_sheets", "set_project_merit_site", "set_joint_serial",
-            "start_merit_upload", "set_merit_inspection", "finish_merit_upload",
-            "create_project", "add_member")
+MUTATORS = (
+    "add_extraction",
+    "add_sheet",
+    "set_claim",
+    "release_claim",
+    "approve_sheets",
+    "set_project_merit_site",
+    "set_joint_serial",
+    "start_merit_upload",
+    "set_merit_inspection",
+    "finish_merit_upload",
+    "create_project",
+    "add_member",
+)
 
 
 def _state_changing_functions():
     for name in CHECKED:
         tree = ast.parse((APP / name).read_text(encoding="utf-8"))
         for node in tree.body:
-            if isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
+            if isinstance(node, ast.FunctionDef):
+                # Private helpers too: a write split out of a public function
+                # must still record itself.
                 body = ast.unparse(node)
                 if any(f".{m}(" in body for m in MUTATORS):
                     yield f"{name}:{node.name}", body
@@ -278,18 +315,16 @@ def _state_changing_functions():
 def test_there_are_state_changing_functions_to_check():
     names = [n for n, _ in _state_changing_functions()]
     assert len(names) >= 9
-    assert "worker.py:run_project" in names
+    assert "worker.py:_autonomous_gate" in names
     assert "upload.py:upload_joint" in names
 
 
 def test_every_state_change_is_recorded():
-    unaudited = [n for n, body in _state_changing_functions()
-                 if "add_audit" not in body]
+    unaudited = [n for n, body in _state_changing_functions() if "add_audit" not in body]
     assert not unaudited, f"these change state without recording it: {unaudited}"
 
 
 def test_every_state_change_is_recorded_atomically():
     """Auditing is not enough if the entry can be lost separately."""
-    loose = [n for n, body in _state_changing_functions()
-             if "repo.transaction()" not in body]
+    loose = [n for n, body in _state_changing_functions() if "repo.transaction()" not in body]
     assert not loose, f"these audit outside a transaction: {loose}"

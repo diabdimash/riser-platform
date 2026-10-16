@@ -7,3 +7,5 @@ Usage:
 from .auth import MeritAuth
 from .client import MeritClient
 from .payload import build_merit_payload
+
+__all__ = ["MeritAuth", "MeritClient", "build_merit_payload"]

@@ -32,7 +32,6 @@ from __future__ import annotations
 import hashlib
 import tempfile
 from pathlib import Path
-from typing import Optional
 
 from lib.merit.payload import RISER_TYPE_FOR_MODEL, build_merit_payload
 from lib.riser_model import get_riser_model
@@ -44,7 +43,7 @@ from .repository import Repository, UploadInProgress
 # What a Merit inspection is built from, and the sheet layout each is read
 # back with. All three or nothing: an inspection with a side missing is a
 # partial record in a system that shows it to the client as complete.
-REQUIRED_SHEETS = dict(zip(service.INSPECTION_SHEETS, ("Box", "Pin", "MainTube")))
+REQUIRED_SHEETS = dict(zip(service.INSPECTION_SHEETS, ("Box", "Pin", "MainTube"), strict=True))
 
 INSPECTION_KIND = "standard"
 
@@ -64,8 +63,7 @@ class UploadFailed(Exception):
     attempt's record names the inspection, if one was created.
     """
 
-    def __init__(self, message: str, upload_id: str,
-                 inspection_id: Optional[str] = None):
+    def __init__(self, message: str, upload_id: str, inspection_id: str | None = None):
         super().__init__(message)
         self.upload_id = upload_id
         self.inspection_id = inspection_id
@@ -75,8 +73,8 @@ class UploadFailed(Exception):
 # Configuration
 # ---------------------------------------------------------------------------
 
-def set_merit_site(repo: Repository, project_id: str, site_id: str,
-                   operator_id: str) -> None:
+
+def set_merit_site(repo: Repository, project_id: str, site_id: str, operator_id: str) -> None:
     service.require_role(repo, project_id, operator_id, "admin")
     project = repo.get_project(project_id)
     site_id = (site_id or "").strip()
@@ -85,14 +83,16 @@ def set_merit_site(repo: Repository, project_id: str, site_id: str,
 
     with repo.transaction():
         repo.set_project_merit_site(project_id, site_id)
-        repo.add_audit(event="project.merit_site_set", actor="operator",
-                       project_id=project_id, operator_id=operator_id,
-                       detail={"site_id": site_id,
-                               "previous": project.merit_site_id})
+        repo.add_audit(
+            event="project.merit_site_set",
+            actor="operator",
+            project_id=project_id,
+            operator_id=operator_id,
+            detail={"site_id": site_id, "previous": project.merit_site_id},
+        )
 
 
-def set_serials(repo: Repository, project_id: str, serials: dict,
-                operator_id: str) -> int:
+def set_serials(repo: Repository, project_id: str, serials: dict, operator_id: str) -> int:
     """Import the project's joint dictionary: short number -> serial number.
 
     Merit matches joints on serial, and the vision model only ever reads the
@@ -113,9 +113,13 @@ def set_serials(repo: Repository, project_id: str, serials: dict,
         for short, serial in clean.items():
             joint = repo.get_or_create_joint(project_id, short)
             repo.set_joint_serial(joint.id, serial)
-        repo.add_audit(event="project.serials_imported", actor="operator",
-                       project_id=project_id, operator_id=operator_id,
-                       detail={"count": len(clean), "serials": clean})
+        repo.add_audit(
+            event="project.serials_imported",
+            actor="operator",
+            project_id=project_id,
+            operator_id=operator_id,
+            detail={"count": len(clean), "serials": clean},
+        )
     return len(clean)
 
 
@@ -123,8 +127,10 @@ def set_serials(repo: Repository, project_id: str, serials: dict,
 # Approval
 # ---------------------------------------------------------------------------
 
-def approve_joint(repo: Repository, project_id: str, short_number: str,
-                  operator_id: str, reviewed: dict) -> int:
+
+def approve_joint(
+    repo: Repository, project_id: str, short_number: str, operator_id: str, reviewed: dict
+) -> int:
     """An operator accepts a joint's sheets, as they reviewed them.
 
     ``reviewed`` maps each sheet type to the content hash the operator was
@@ -140,19 +146,21 @@ def approve_joint(repo: Repository, project_id: str, short_number: str,
     if missing:
         raise ApprovalRefused(f"No {', '.join(missing)} sheet to approve yet.")
 
-    changed = [t for t in REQUIRED_SHEETS
-               if (reviewed or {}).get(t) != current[t].content_hash]
+    changed = [t for t in REQUIRED_SHEETS if (reviewed or {}).get(t) != current[t].content_hash]
     if changed:
-        raise ApprovalRefused(
-            f"{', '.join(changed)} changed since it was reviewed; review again.")
+        raise ApprovalRefused(f"{', '.join(changed)} changed since it was reviewed; review again.")
 
     sheets = [current[t] for t in REQUIRED_SHEETS]
     with repo.transaction():
         count = repo.approve_sheets([s.id for s in sheets], operator_id)
-        repo.add_audit(event="joint.approved", actor="operator",
-                       project_id=project_id, joint_id=joint.id,
-                       operator_id=operator_id,
-                       detail={"sheets": _describe(sheets)})
+        repo.add_audit(
+            event="joint.approved",
+            actor="operator",
+            project_id=project_id,
+            joint_id=joint.id,
+            operator_id=operator_id,
+            detail={"sheets": _describe(sheets)},
+        )
     return count
 
 
@@ -165,8 +173,7 @@ def ready_for_upload(repo: Repository, joint) -> bool:
     hour.
     """
     current = service.current_sheets(repo, joint.id)
-    if not all(t in current and current[t].approved_at is not None
-               for t in REQUIRED_SHEETS):
+    if not all(t in current and current[t].approved_at is not None for t in REQUIRED_SHEETS):
         return False
     return not repo.merit_uploads_for(joint.id)
 
@@ -175,9 +182,17 @@ def ready_for_upload(repo: Repository, joint) -> bool:
 # Upload
 # ---------------------------------------------------------------------------
 
-def upload_joint(repo: Repository, drive, merit, project_id: str,
-                 short_number: str, operator_id: Optional[str] = None,
-                 force: bool = False, riser_lookup: Optional[dict] = None):
+
+def upload_joint(
+    repo: Repository,
+    drive,
+    merit,
+    project_id: str,
+    short_number: str,
+    operator_id: str | None = None,
+    force: bool = False,
+    riser_lookup: dict | None = None,
+):
     """Send a joint's approved sheets to Merit. Returns the attempt's record.
 
     ``operator_id`` None means the system is uploading (the unattended
@@ -193,16 +208,46 @@ def upload_joint(repo: Repository, drive, merit, project_id: str,
         raise service.ProjectNotFound(project_id)
     if operator_id is not None:
         service.require_role(repo, project_id, operator_id, "reviewer")
-    actor = "operator" if operator_id else "system"
     joint = repo.get_or_create_joint(project_id, short_number)
 
-    # 1. Everything that can be checked without Merit -----------------------
+    model, sheets = _check_ready(repo, project, joint, force)
+    fills = _read_approved(drive, model, sheets)
+    riser_id = _find_riser(merit, project, joint, riser_lookup)
+    upload = _record_attempt(repo, project_id, joint, operator_id, riser_id, sheets, force)
+    inspection_id, payload = _send(
+        repo, merit, project_id, joint, operator_id, upload, model, riser_id, fills
+    )
+
+    with repo.transaction():
+        repo.finish_merit_upload(upload.id, "saved", payload=payload)
+        repo.add_audit(
+            event="merit.uploaded",
+            actor=_actor(operator_id),
+            project_id=project_id,
+            joint_id=joint.id,
+            operator_id=operator_id,
+            detail={
+                "upload_id": upload.id,
+                "inspection_id": inspection_id,
+                "riser_id": riser_id,
+                "sheets": _describe(sheets),
+            },
+        )
+    return next(u for u in repo.merit_uploads_for(joint.id) if u.id == upload.id)
+
+
+def _actor(operator_id):
+    return "operator" if operator_id else "system"
+
+
+def _check_ready(repo, project, joint, force):
+    """Step 1: everything that can be checked without Merit."""
     if not project.merit_site_id:
         raise UploadRefused("The project has no Merit site set.")
     if not joint.serial_number:
         raise UploadRefused(
-            f"{short_number} has no serial number; import the joint dictionary.")
-
+            f"{joint.short_number} has no serial number; import the joint dictionary."
+        )
     model = get_riser_model(project.riser_model)
     if model.name not in RISER_TYPE_FOR_MODEL:
         raise UploadRefused(f"Merit upload is not supported for {model.name}.")
@@ -214,12 +259,13 @@ def upload_joint(repo: Repository, drive, merit, project_id: str,
     unapproved = [t for t in REQUIRED_SHEETS if current[t].approved_at is None]
     if unapproved:
         raise UploadRefused(f"{', '.join(unapproved)} not approved.")
-
     if not force:
         _refuse_if_attempted(repo.merit_uploads_for(joint.id))
+    return model, [current[t] for t in REQUIRED_SHEETS]
 
-    # 2. Read back exactly what was approved ---------------------------------
-    sheets = [current[t] for t in REQUIRED_SHEETS]
+
+def _read_approved(drive, model, sheets):
+    """Step 2: read back exactly what was approved, refusing hand edits."""
     fills = {}
     for sheet in sheets:
         if not sheet.drive_file_id:
@@ -229,19 +275,23 @@ def upload_joint(repo: Repository, drive, merit, project_id: str,
             raise UploadRefused(
                 f"The {sheet.type} sheet has been edited in Drive since it was "
                 f"generated. Correct the findings instead, so the record and "
-                f"the upload agree.")
-        fills[sheet.type] = _read_fill(content,
-                                       model.config(REQUIRED_SHEETS[sheet.type]))
+                f"the upload agree."
+            )
+        fills[sheet.type] = _read_fill(content, model.config(REQUIRED_SHEETS[sheet.type]))
+    return fills
 
-    # 3. Find the riser ----------------------------------------------------------
-    lookup = riser_lookup if riser_lookup is not None \
-        else merit.riser_lookup(project.merit_site_id)
+
+def _find_riser(merit, project, joint, riser_lookup):
+    """Step 3: the joint's riser record at the project's Merit site."""
+    lookup = riser_lookup if riser_lookup is not None else merit.riser_lookup(project.merit_site_id)
     riser_id = lookup.get(joint.serial_number.strip())
     if not riser_id:
-        raise UploadRefused(
-            f"Serial {joint.serial_number} is not a riser at this Merit site.")
+        raise UploadRefused(f"Serial {joint.serial_number} is not a riser at this Merit site.")
+    return riser_id
 
-    # 4. Record the attempt before Merit is written to ------------------------
+
+def _record_attempt(repo, project_id, joint, operator_id, riser_id, sheets, force):
+    """Step 4: record the attempt before Merit is written to (ADR-0012)."""
     with repo.transaction():
         prior = repo.merit_uploads_for(joint.id)
         if not force:
@@ -250,41 +300,59 @@ def upload_joint(repo: Repository, drive, merit, project_id: str,
             # overlap, not one that follows the other.
             _refuse_if_attempted(prior)
         for stale in (u for u in prior if u.status == "pending"):
-            repo.finish_merit_upload(stale.id, "abandoned",
-                                     error="Overridden by an operator.")
-            repo.add_audit(event="merit.upload_abandoned", actor=actor,
-                           project_id=project_id, joint_id=joint.id,
-                           operator_id=operator_id,
-                           detail={"upload_id": stale.id,
-                                   "inspection_id": stale.inspection_id})
+            repo.finish_merit_upload(stale.id, "abandoned", error="Overridden by an operator.")
+            repo.add_audit(
+                event="merit.upload_abandoned",
+                actor=_actor(operator_id),
+                project_id=project_id,
+                joint_id=joint.id,
+                operator_id=operator_id,
+                detail={"upload_id": stale.id, "inspection_id": stale.inspection_id},
+            )
         try:
-            upload = repo.start_merit_upload(joint.id, riser_id,
-                                             _describe(sheets), operator_id)
+            upload = repo.start_merit_upload(joint.id, riser_id, _describe(sheets), operator_id)
         except UploadInProgress:
-            raise UploadRefused(f"An upload of {short_number} is already running.")
-        repo.add_audit(event="merit.upload_started", actor=actor,
-                       project_id=project_id, joint_id=joint.id,
-                       operator_id=operator_id,
-                       detail={"upload_id": upload.id, "riser_id": riser_id,
-                               "sheets": _describe(sheets), "forced": force})
+            raise UploadRefused(f"An upload of {joint.short_number} is already running.") from None
+        repo.add_audit(
+            event="merit.upload_started",
+            actor=_actor(operator_id),
+            project_id=project_id,
+            joint_id=joint.id,
+            operator_id=operator_id,
+            detail={
+                "upload_id": upload.id,
+                "riser_id": riser_id,
+                "sheets": _describe(sheets),
+                "forced": force,
+            },
+        )
+    return upload
 
-    # 5. Write to Merit, recording each step as it lands ----------------------
+
+def _send(repo, merit, project_id, joint, operator_id, upload, model, riser_id, fills):
+    """Step 5: write to Merit, recording each step as it lands."""
     inspection_id, payload = None, None
     try:
         template = merit.create_inspection(riser_id, INSPECTION_KIND)
         inspection_id = template["data"]["inspection"]["id"]
         with repo.transaction():
             repo.set_merit_inspection(upload.id, inspection_id)
-            repo.add_audit(event="merit.inspection_created", actor=actor,
-                           project_id=project_id, joint_id=joint.id,
-                           operator_id=operator_id,
-                           detail={"upload_id": upload.id,
-                                   "inspection_id": inspection_id})
-
+            repo.add_audit(
+                event="merit.inspection_created",
+                actor=_actor(operator_id),
+                project_id=project_id,
+                joint_id=joint.id,
+                operator_id=operator_id,
+                detail={"upload_id": upload.id, "inspection_id": inspection_id},
+            )
         payload = build_merit_payload(
             template,
-            fills["BOX"], fills["PIN"], fills["MAIN_TUBE"],
-            model.config("Box"), model.config("Pin"), model.config("MainTube"),
+            fills["BOX"],
+            fills["PIN"],
+            fills["MAIN_TUBE"],
+            model.config("Box"),
+            model.config("Pin"),
+            model.config("MainTube"),
             expected_model=model.name,
             expected_inspection_kind=INSPECTION_KIND,
         )
@@ -292,30 +360,21 @@ def upload_joint(repo: Repository, drive, merit, project_id: str,
     except Exception as e:
         error = f"{type(e).__name__}: {e}"[:2000]
         with repo.transaction():
-            repo.finish_merit_upload(upload.id, "failed", payload=payload,
-                                     error=error)
-            repo.add_audit(event="merit.upload_failed", actor=actor,
-                           project_id=project_id, joint_id=joint.id,
-                           operator_id=operator_id,
-                           detail={"upload_id": upload.id,
-                                   "inspection_id": inspection_id,
-                                   "error": error})
+            repo.finish_merit_upload(upload.id, "failed", payload=payload, error=error)
+            repo.add_audit(
+                event="merit.upload_failed",
+                actor=_actor(operator_id),
+                project_id=project_id,
+                joint_id=joint.id,
+                operator_id=operator_id,
+                detail={"upload_id": upload.id, "inspection_id": inspection_id, "error": error},
+            )
         raise UploadFailed(error, upload.id, inspection_id) from e
-
-    with repo.transaction():
-        repo.finish_merit_upload(upload.id, "saved", payload=payload)
-        repo.add_audit(event="merit.uploaded", actor=actor,
-                       project_id=project_id, joint_id=joint.id,
-                       operator_id=operator_id,
-                       detail={"upload_id": upload.id,
-                               "inspection_id": inspection_id,
-                               "riser_id": riser_id,
-                               "sheets": _describe(sheets)})
-
-    return next(u for u in repo.merit_uploads_for(joint.id) if u.id == upload.id)
+    return inspection_id, payload
 
 
 # ---------------------------------------------------------------------------
+
 
 def _refuse_if_attempted(prior) -> None:
     saved = [u for u in prior if u.status == "saved"]
@@ -323,19 +382,31 @@ def _refuse_if_attempted(prior) -> None:
         raise UploadRefused(
             f"Already uploaded as Merit inspection {saved[-1].inspection_id}. "
             f"Uploading again creates a second inspection; force it if that "
-            f"is intended.")
+            f"is intended."
+        )
     pending = [u for u in prior if u.status == "pending"]
     if pending:
-        where = (f"inspection {pending[-1].inspection_id}"
-                 if pending[-1].inspection_id else "no inspection id yet")
+        where = (
+            f"inspection {pending[-1].inspection_id}"
+            if pending[-1].inspection_id
+            else "no inspection id yet"
+        )
         raise UploadRefused(
             f"An earlier upload never reported back ({where}). Check Merit, "
-            f"then force a new upload if nothing arrived.")
+            f"then force a new upload if nothing arrived."
+        )
 
 
 def _describe(sheets) -> list:
-    return [{"sheet_id": s.id, "type": s.type, "content_hash": s.content_hash,
-             "drive_file_id": s.drive_file_id} for s in sheets]
+    return [
+        {
+            "sheet_id": s.id,
+            "type": s.type,
+            "content_hash": s.content_hash,
+            "drive_file_id": s.drive_file_id,
+        }
+        for s in sheets
+    ]
 
 
 def _read_fill(content: bytes, config: dict):

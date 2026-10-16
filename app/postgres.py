@@ -23,7 +23,6 @@ import atexit
 import os
 import threading
 from contextlib import contextmanager
-from typing import Optional
 
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
@@ -39,7 +38,6 @@ from .repository import (
     SheetRecord,
     UploadInProgress,
 )
-
 
 _POOL = None
 _POOL_LOCK = threading.Lock()
@@ -70,9 +68,13 @@ def _shared_pool() -> ConnectionPool:
                 # round trips where one would do — measured at three times
                 # the latency on every page. Writes that must land together
                 # still do: transaction() opens a real one.
-                _POOL = ConnectionPool(dsn, min_size=1, max_size=10, open=True,
-                                       kwargs={"prepare_threshold": None,
-                                               "autocommit": True})
+                _POOL = ConnectionPool(
+                    dsn,
+                    min_size=1,
+                    max_size=10,
+                    open=True,
+                    kwargs={"prepare_threshold": None, "autocommit": True},
+                )
                 # Closed at exit, or a short-lived process (the worker, an
                 # admin command) ends with the pool's threads still running
                 # and psycopg warning that it could not stop them.
@@ -88,7 +90,7 @@ class PostgresRepository:
         self._tx = None
 
     @classmethod
-    def from_env(cls) -> "PostgresRepository":
+    def from_env(cls) -> PostgresRepository:
         return cls(_shared_pool())
 
     @contextmanager
@@ -100,7 +102,7 @@ class PostgresRepository:
         neither does — which is what makes the trail trustworthy (ADR-0008).
         """
         if self._tx is not None:
-            yield                       # nested — join the one in progress
+            yield  # nested — join the one in progress
             return
         # The connections are autocommit, so the transaction is explicit:
         # BEGIN here, COMMIT when the block leaves cleanly, ROLLBACK if it
@@ -123,7 +125,7 @@ class PostgresRepository:
 
     # -- projects and joints ------------------------------------------------
 
-    def get_project(self, project_id: str) -> Optional[Project]:
+    def get_project(self, project_id: str) -> Project | None:
         with self._conn() as con:
             row = con.execute(
                 "select id, name, riser_model, autonomy, "
@@ -133,8 +135,7 @@ class PostgresRepository:
             ).fetchone()
         if row is None:
             return None
-        return Project(str(row[0]), row[1], row[2], row[3], row[4], row[5],
-                       row[6])
+        return Project(str(row[0]), row[1], row[2], row[3], row[4], row[5], row[6])
 
     def get_or_create_joint(self, project_id: str, short_number: str) -> Joint:
         # Upsert rather than select-then-insert: two photos of the same joint
@@ -170,14 +171,12 @@ class PostgresRepository:
             ).fetchone()
         if row is None:
             return None
-        return (Project(str(row[0]), row[1], row[2], row[3], row[4], row[5], row[6]),
-                row[7])
+        return (Project(str(row[0]), row[1], row[2], row[3], row[4], row[5], row[6]), row[7])
 
-    def member_role(self, project_id: str, operator_id: str) -> Optional[str]:
+    def member_role(self, project_id: str, operator_id: str) -> str | None:
         with self._conn() as con:
             row = con.execute(
-                "select role::text from project_member "
-                "where project_id = %s and operator_id = %s",
+                "select role::text from project_member where project_id = %s and operator_id = %s",
                 (project_id, operator_id),
             ).fetchone()
         return row[0] if row else None
@@ -194,14 +193,17 @@ class PostgresRepository:
 
     def is_system_admin(self, operator_id: str) -> bool:
         with self._conn() as con:
-            row = con.execute("select 1 from system_admin where operator_id = %s",
-                              (operator_id,)).fetchone()
+            row = con.execute(
+                "select 1 from system_admin where operator_id = %s", (operator_id,)
+            ).fetchone()
         return row is not None
 
     def add_system_admin(self, operator_id: str) -> None:
         with self._conn() as con:
-            con.execute("insert into system_admin (operator_id) values (%s) "
-                        "on conflict do nothing", (operator_id,))
+            con.execute(
+                "insert into system_admin (operator_id) values (%s) on conflict do nothing",
+                (operator_id,),
+            )
 
     def projects_for(self, operator_id: str) -> list:
         with self._conn() as con:
@@ -217,8 +219,7 @@ class PostgresRepository:
                 """,
                 (operator_id,),
             ).fetchall()
-        return [(Project(str(r[0]), r[1], r[2], r[3], r[4], r[5], r[6]), r[7])
-                for r in rows]
+        return [(Project(str(r[0]), r[1], r[2], r[3], r[4], r[5], r[6]), r[7]) for r in rows]
 
     def joint_overview(self, project_id: str) -> list:
         # One statement for the whole project, mirroring the per-joint reads
@@ -322,19 +323,34 @@ class PostgresRepository:
             ).fetchall()
         return [
             JointOverview(
-                joint_id=str(r[0]), short_number=r[1], serial_number=r[2],
-                photos=r[3], photos_read=r[4], photo_types=tuple(r[5]),
-                edited=r[6], finding_count=r[7], warning_count=r[8],
-                max_condition=r[9], sheet_types=tuple(r[10]),
-                all_approved=bool(r[10]) and r[11], merit_status=r[12],
-                claimed_by=str(r[13]) if r[13] else None, claimed_by_email=r[14],
+                joint_id=str(r[0]),
+                short_number=r[1],
+                serial_number=r[2],
+                photos=r[3],
+                photos_read=r[4],
+                photo_types=tuple(r[5]),
+                edited=r[6],
+                finding_count=r[7],
+                warning_count=r[8],
+                max_condition=r[9],
+                sheet_types=tuple(r[10]),
+                all_approved=bool(r[10]) and r[11],
+                merit_status=r[12],
+                claimed_by=str(r[13]) if r[13] else None,
+                claimed_by_email=r[14],
             )
             for r in rows
         ]
 
-    def create_project(self, name, riser_model, autonomy="assisted",
-                       drive_folder_id=None, output_drive_folder_id=None,
-                       merit_site_id=None) -> Project:
+    def create_project(
+        self,
+        name,
+        riser_model,
+        autonomy="assisted",
+        drive_folder_id=None,
+        output_drive_folder_id=None,
+        merit_site_id=None,
+    ) -> Project:
         with self._conn() as con:
             row = con.execute(
                 """
@@ -344,11 +360,24 @@ class PostgresRepository:
                 values (%s, %s, %s::autonomy, %s, %s, %s)
                 returning id
                 """,
-                (name, riser_model, autonomy, drive_folder_id,
-                 output_drive_folder_id, merit_site_id),
+                (
+                    name,
+                    riser_model,
+                    autonomy,
+                    drive_folder_id,
+                    output_drive_folder_id,
+                    merit_site_id,
+                ),
             ).fetchone()
-        return Project(str(row[0]), name, riser_model, autonomy,
-                       drive_folder_id, output_drive_folder_id, merit_site_id)
+        return Project(
+            str(row[0]),
+            name,
+            riser_model,
+            autonomy,
+            drive_folder_id,
+            output_drive_folder_id,
+            merit_site_id,
+        )
 
     def emails_for(self, operator_ids) -> dict:
         ids = [i for i in set(operator_ids) if i]
@@ -361,7 +390,7 @@ class PostgresRepository:
             ).fetchall()
         return {str(r[0]): r[1] for r in rows}
 
-    def operator_id_for_email(self, email) -> Optional[str]:
+    def operator_id_for_email(self, email) -> str | None:
         # auth.users belongs to Supabase Auth; the service role may read it.
         with self._conn() as con:
             row = con.execute(
@@ -370,7 +399,7 @@ class PostgresRepository:
             ).fetchone()
         return str(row[0]) if row else None
 
-    def find_joint(self, project_id, short_number) -> Optional[Joint]:
+    def find_joint(self, project_id, short_number) -> Joint | None:
         with self._conn() as con:
             row = con.execute(
                 "select id, project_id, short_number, serial_number from joint "
@@ -379,11 +408,10 @@ class PostgresRepository:
             ).fetchone()
         return Joint(str(row[0]), str(row[1]), row[2], row[3]) if row else None
 
-    def get_joint(self, joint_id) -> Optional[Joint]:
+    def get_joint(self, joint_id) -> Joint | None:
         with self._conn() as con:
             row = con.execute(
-                "select id, project_id, short_number, serial_number from joint "
-                "where id = %s",
+                "select id, project_id, short_number, serial_number from joint where id = %s",
                 (joint_id,),
             ).fetchone()
         return Joint(str(row[0]), str(row[1]), row[2], row[3]) if row else None
@@ -419,8 +447,12 @@ class PostgresRepository:
             ).fetchone()
         if row is None:
             return None
-        return {"joint_id": str(row[0]), "operator_id": str(row[1]),
-                "claimed_at": row[2], "expires_at": row[3]}
+        return {
+            "joint_id": str(row[0]),
+            "operator_id": str(row[1]),
+            "claimed_at": row[2],
+            "expires_at": row[3],
+        }
 
     def set_claim(self, joint_id: str, operator_id: str, hours: int = 8):
         # One statement so two operators claiming at once cannot both win. The
@@ -443,8 +475,12 @@ class PostgresRepository:
             ).fetchone()
 
         if row is not None:
-            return {"joint_id": str(row[0]), "operator_id": str(row[1]),
-                    "claimed_at": row[2], "expires_at": row[3]}
+            return {
+                "joint_id": str(row[0]),
+                "operator_id": str(row[1]),
+                "claimed_at": row[2],
+                "expires_at": row[3],
+            }
         # No row means the conflict branch was skipped: somebody else holds a
         # live claim. Return theirs, so the caller can say who.
         return self.get_claim(joint_id)
@@ -452,8 +488,7 @@ class PostgresRepository:
     def release_claim(self, joint_id: str, operator_id: str) -> bool:
         with self._conn() as con:
             row = con.execute(
-                "delete from claim where joint_id = %s and operator_id = %s "
-                "returning joint_id",
+                "delete from claim where joint_id = %s and operator_id = %s returning joint_id",
                 (joint_id, operator_id),
             ).fetchone()
         return row is not None
@@ -487,13 +522,20 @@ class PostgresRepository:
                 ).fetchone()
         return Photo(str(row[0]), str(row[1]), row[2], row[3], row[4])
 
-    def add_extraction(self, photo_id, source, findings, photo_type=None,
-                       raw_response=None, operator_id=None,
-                       vision_model=None, drive_version=None) -> ExtractionRecord:
+    def add_extraction(
+        self,
+        photo_id,
+        source,
+        findings,
+        photo_type=None,
+        raw_response=None,
+        operator_id=None,
+        vision_model=None,
+        drive_version=None,
+    ) -> ExtractionRecord:
         findings_list = (findings or {}).get("findings") or []
         conditions = [
-            f.get("condition") for f in findings_list
-            if isinstance(f.get("condition"), int)
+            f.get("condition") for f in findings_list if isinstance(f.get("condition"), int)
         ]
         summary = {
             "finding_count": len(findings_list),
@@ -514,9 +556,18 @@ class PostgresRepository:
                 ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 returning id, version, created_at
                 """,
-                (photo_id, source, operator_id, Jsonb(findings), raw_response,
-                 summary["finding_count"], summary["max_condition"],
-                 summary["warning_count"], vision_model, drive_version),
+                (
+                    photo_id,
+                    source,
+                    operator_id,
+                    Jsonb(findings),
+                    raw_response,
+                    summary["finding_count"],
+                    summary["max_condition"],
+                    summary["warning_count"],
+                    vision_model,
+                    drive_version,
+                ),
             ).fetchone()
 
             # The photo's type follows its latest reading, whoever made it:
@@ -529,10 +580,16 @@ class PostgresRepository:
                 )
 
         return ExtractionRecord(
-            id=str(row[0]), photo_id=str(photo_id), version=row[1],
-            source=source, findings=findings, photo_type=photo_type,
-            raw_response=raw_response, operator_id=operator_id,
-            vision_model=vision_model, created_at=row[2],
+            id=str(row[0]),
+            photo_id=str(photo_id),
+            version=row[1],
+            source=source,
+            findings=findings,
+            photo_type=photo_type,
+            raw_response=raw_response,
+            operator_id=operator_id,
+            vision_model=vision_model,
+            created_at=row[2],
             drive_version=drive_version,
         )
 
@@ -560,17 +617,23 @@ class PostgresRepository:
 
         return {
             r[5]: ExtractionRecord(
-                id=str(r[0]), photo_id=str(r[1]), version=r[2], source=r[3],
-                findings=r[4], photo_type=r[5], raw_response=r[6],
+                id=str(r[0]),
+                photo_id=str(r[1]),
+                version=r[2],
+                source=r[3],
+                findings=r[4],
+                photo_type=r[5],
+                raw_response=r[6],
                 operator_id=str(r[7]) if r[7] else None,
-                vision_model=r[8], created_at=r[9],
+                vision_model=r[8],
+                created_at=r[9],
             )
             for r in rows
         }
 
     # -- reconcile ----------------------------------------------------------
 
-    def get_photo_by_drive_id(self, drive_file_id) -> Optional[Photo]:
+    def get_photo_by_drive_id(self, drive_file_id) -> Photo | None:
         with self._conn() as con:
             row = con.execute(
                 "select id, joint_id, filename, drive_file_id, type::text "
@@ -581,8 +644,9 @@ class PostgresRepository:
             return None
         return Photo(str(row[0]), str(row[1]), row[2], row[3], row[4])
 
-    def set_photo_drive_state(self, photo_id, drive_version=None,
-                              filename=None, removed=False) -> None:
+    def set_photo_drive_state(
+        self, photo_id, drive_version=None, filename=None, removed=False
+    ) -> None:
         with self._conn() as con:
             con.execute(
                 """
@@ -595,8 +659,7 @@ class PostgresRepository:
                 (drive_version, filename, removed, photo_id),
             )
 
-    def set_project_sync(self, project_id, drive_change_token,
-                         error=None) -> None:
+    def set_project_sync(self, project_id, drive_change_token, error=None) -> None:
         with self._conn() as con:
             con.execute(
                 """
@@ -642,8 +705,7 @@ class PostgresRepository:
                 "       drive_folder_id, output_drive_folder_id, merit_site_id "
                 "from project where archived_at is null order by name",
             ).fetchall()
-        return [Project(str(r[0]), r[1], r[2], r[3], r[4], r[5], r[6])
-                for r in rows]
+        return [Project(str(r[0]), r[1], r[2], r[3], r[4], r[5], r[6]) for r in rows]
 
     def audit_for_project(self, project_id) -> list:
         with self._conn() as con:
@@ -653,12 +715,20 @@ class PostgresRepository:
                 "from audit_entry where project_id = %s order by id",
                 (project_id,),
             ).fetchall()
-        return [{"id": r[0], "joint_id": str(r[1]) if r[1] else None,
-                 "event": r[2], "actor": r[3],
-                 "operator_id": str(r[4]) if r[4] else None,
-                 "detail": r[5], "occurred_at": r[6]} for r in rows]
+        return [
+            {
+                "id": r[0],
+                "joint_id": str(r[1]) if r[1] else None,
+                "event": r[2],
+                "actor": r[3],
+                "operator_id": str(r[4]) if r[4] else None,
+                "detail": r[5],
+                "occurred_at": r[6],
+            }
+            for r in rows
+        ]
 
-    def get_project_sync(self, project_id) -> Optional[str]:
+    def get_project_sync(self, project_id) -> str | None:
         with self._conn() as con:
             row = con.execute(
                 "select drive_change_token from project where id = %s",
@@ -666,21 +736,21 @@ class PostgresRepository:
             ).fetchone()
         return row[0] if row else None
 
-    def get_photo(self, photo_id) -> Optional[Photo]:
+    def get_photo(self, photo_id) -> Photo | None:
         with self._conn() as con:
             row = con.execute(
-                "select id, joint_id, filename, drive_file_id, type::text "
-                "from photo where id = %s",
+                "select id, joint_id, filename, drive_file_id, type::text from photo where id = %s",
                 (photo_id,),
             ).fetchone()
         if row is None:
             return None
         return Photo(str(row[0]), str(row[1]), row[2], row[3], row[4])
 
-    def get_photo_drive_version(self, photo_id) -> Optional[str]:
+    def get_photo_drive_version(self, photo_id) -> str | None:
         with self._conn() as con:
             row = con.execute(
-                "select drive_version from photo where id = %s", (photo_id,),
+                "select drive_version from photo where id = %s",
+                (photo_id,),
             ).fetchone()
         return row[0] if row else None
 
@@ -704,13 +774,15 @@ class PostgresRepository:
 
     def set_project_merit_site(self, project_id, site_id) -> None:
         with self._conn() as con:
-            con.execute("update project set merit_site_id = %s where id = %s",
-                        (site_id, project_id))
+            con.execute(
+                "update project set merit_site_id = %s where id = %s", (site_id, project_id)
+            )
 
     def set_joint_serial(self, joint_id, serial_number) -> None:
         with self._conn() as con:
-            con.execute("update joint set serial_number = %s where id = %s",
-                        (serial_number, joint_id))
+            con.execute(
+                "update joint set serial_number = %s where id = %s", (serial_number, joint_id)
+            )
 
     _UPLOAD_COLUMNS = (
         "id, joint_id, status::text, riser_id, sheets, inspection_id, "
@@ -720,10 +792,17 @@ class PostgresRepository:
     @staticmethod
     def _upload(r) -> MeritUpload:
         return MeritUpload(
-            id=str(r[0]), joint_id=str(r[1]), status=r[2], riser_id=r[3],
-            sheets=r[4] or [], inspection_id=r[5], payload=r[6], error=r[7],
+            id=str(r[0]),
+            joint_id=str(r[1]),
+            status=r[2],
+            riser_id=r[3],
+            sheets=r[4] or [],
+            inspection_id=r[5],
+            payload=r[6],
+            error=r[7],
             uploaded_by=str(r[8]) if r[8] else None,
-            started_at=r[9], finished_at=r[10],
+            started_at=r[9],
+            finished_at=r[10],
         )
 
     def merit_uploads_for(self, joint_id) -> list:
@@ -735,8 +814,7 @@ class PostgresRepository:
             ).fetchall()
         return [self._upload(r) for r in rows]
 
-    def start_merit_upload(self, joint_id, riser_id, sheets,
-                           uploaded_by=None) -> MeritUpload:
+    def start_merit_upload(self, joint_id, riser_id, sheets, uploaded_by=None) -> MeritUpload:
         try:
             with self._conn() as con:
                 row = con.execute(
@@ -760,8 +838,7 @@ class PostgresRepository:
                 (inspection_id, upload_id),
             )
 
-    def finish_merit_upload(self, upload_id, status, payload=None,
-                            error=None) -> None:
+    def finish_merit_upload(self, upload_id, status, payload=None, error=None) -> None:
         with self._conn() as con:
             con.execute(
                 """
@@ -770,8 +847,7 @@ class PostgresRepository:
                     error = %s, finished_at = now()
                 where id = %s
                 """,
-                (status, Jsonb(payload) if payload is not None else None,
-                 error, upload_id),
+                (status, Jsonb(payload) if payload is not None else None, error, upload_id),
             )
 
     def set_project_output_folder(self, project_id, folder_id) -> None:
@@ -781,9 +857,16 @@ class PostgresRepository:
                 (folder_id, project_id),
             )
 
-    def add_sheet(self, joint_id, sheet_type, content_hash, built_from,
-                  generated_by="system", generator_id=None,
-                  drive_file_id=None) -> SheetRecord:
+    def add_sheet(
+        self,
+        joint_id,
+        sheet_type,
+        content_hash,
+        built_from,
+        generated_by="system",
+        generator_id=None,
+        drive_file_id=None,
+    ) -> SheetRecord:
         with self._conn() as con:
             row = con.execute(
                 """
@@ -792,12 +875,25 @@ class PostgresRepository:
                 values (%s, %s::sheet_type, %s, %s, %s::actor_type, %s, %s)
                 returning id
                 """,
-                (joint_id, sheet_type, content_hash, Jsonb(built_from),
-                 generated_by, generator_id, drive_file_id),
+                (
+                    joint_id,
+                    sheet_type,
+                    content_hash,
+                    Jsonb(built_from),
+                    generated_by,
+                    generator_id,
+                    drive_file_id,
+                ),
             ).fetchone()
-        return SheetRecord(str(row[0]), str(joint_id), sheet_type,
-                           content_hash, list(built_from), generated_by,
-                           drive_file_id)
+        return SheetRecord(
+            str(row[0]),
+            str(joint_id),
+            sheet_type,
+            content_hash,
+            list(built_from),
+            generated_by,
+            drive_file_id,
+        )
 
     def extraction_history(self, joint_id: str) -> list:
         with self._conn() as con:
@@ -815,10 +911,16 @@ class PostgresRepository:
             ).fetchall()
         return [
             ExtractionRecord(
-                id=str(r[0]), photo_id=str(r[1]), version=r[2], source=r[3],
-                findings=r[4], photo_type=r[5], raw_response=r[6],
+                id=str(r[0]),
+                photo_id=str(r[1]),
+                version=r[2],
+                source=r[3],
+                findings=r[4],
+                photo_type=r[5],
+                raw_response=r[6],
                 operator_id=str(r[7]) if r[7] else None,
-                vision_model=r[8], created_at=r[9],
+                vision_model=r[8],
+                created_at=r[9],
             )
             for r in rows
         ]
@@ -832,9 +934,20 @@ class PostgresRepository:
                 "from sheet where joint_id = %s order by generated_at",
                 (joint_id,),
             ).fetchall()
-        return [SheetRecord(str(r[0]), str(r[1]), r[2], r[3], r[4] or [],
-                            r[5], r[6], r[7], str(r[8]) if r[8] else None)
-                for r in rows]
+        return [
+            SheetRecord(
+                str(r[0]),
+                str(r[1]),
+                r[2],
+                r[3],
+                r[4] or [],
+                r[5],
+                r[6],
+                r[7],
+                str(r[8]) if r[8] else None,
+            )
+            for r in rows
+        ]
 
     def audit_for(self, joint_id: str) -> list:
         with self._conn() as con:
@@ -843,12 +956,20 @@ class PostgresRepository:
                 "from audit_entry where joint_id = %s order by occurred_at",
                 (joint_id,),
             ).fetchall()
-        return [{"event": r[0], "actor": r[1],
-                 "operator_id": str(r[2]) if r[2] else None,
-                 "detail": r[3], "occurred_at": r[4]} for r in rows]
+        return [
+            {
+                "event": r[0],
+                "actor": r[1],
+                "operator_id": str(r[2]) if r[2] else None,
+                "detail": r[3],
+                "occurred_at": r[4],
+            }
+            for r in rows
+        ]
 
-    def add_audit(self, event, actor, project_id=None, joint_id=None,
-                  operator_id=None, detail=None) -> None:
+    def add_audit(
+        self, event, actor, project_id=None, joint_id=None, operator_id=None, detail=None
+    ) -> None:
         with self._conn() as con:
             con.execute(
                 """
@@ -856,14 +977,14 @@ class PostgresRepository:
                                          operator_id, detail)
                 values (%s, %s, %s, %s::actor_type, %s, %s)
                 """,
-                (project_id, joint_id, event, actor, operator_id,
-                 Jsonb(detail or {})),
+                (project_id, joint_id, event, actor, operator_id, Jsonb(detail or {})),
             )
 
 
 # ---------------------------------------------------------------------------
 # Migrations
 # ---------------------------------------------------------------------------
+
 
 def migrate(dsn: str, directory) -> list:
     """Apply every migration in ``directory`` not yet applied. Returns names.
@@ -891,7 +1012,6 @@ def migrate(dsn: str, directory) -> list:
                 continue
             with con.transaction():
                 con.execute(path.read_text(encoding="utf-8"))
-                con.execute("insert into schema_migration (name) values (%s)",
-                            (path.name,))
+                con.execute("insert into schema_migration (name) values (%s)", (path.name,))
             applied_now.append(path.name)
     return applied_now

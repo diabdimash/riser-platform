@@ -1,0 +1,81 @@
+[project]
+name = "riser-platform"
+version = "0.1.0"
+description = "Hosted riser inspection: photos to findings to sheets to Merit."
+requires-python = ">=3.13"
+# Dependencies live in requirements.in / requirements-dev.in and are pinned
+# by pip-compile into requirements.txt / requirements-dev.txt. The service is
+# deployed, not installed as a package, so they are not repeated here.
+
+# ---------------------------------------------------------------------------
+# Lint and format: ruff
+# ---------------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+extend-exclude = ["templates"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes: undefined names, unused imports
+    "B",        # bugbear: likely bugs
+    "I",        # import order
+    "UP",       # modern syntax for the Python version in use
+    "SIM",      # simpler equivalent constructs
+    "C90",      # complexity
+    "RET",      # return-statement consistency
+    "PIE",
+]
+ignore = [
+    "E501",     # line length is the formatter's job
+    "B008",     # FastAPI declares dependencies as call defaults by design
+    "SIM105",   # contextlib.suppress over try/except/pass: a matter of taste
+    "SIM108",   # a nested one-line conditional is not clearer than if/else
+    "RET504",   # assigning before returning often reads better
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.ruff.lint.per-file-ignores]
+# Carried over from the desktop application unchanged; its own tests cover it.
+"lib/**" = ["C901", "B", "SIM", "RET", "E741", "UP", "E402"]
+"app/web/xlsx_grid.py" = ["C901"]
+"tests/**" = ["E741"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "lib"]
+
+[tool.ruff.format]
+# Defaults: double quotes, spaces, magic trailing commas.
+
+# ---------------------------------------------------------------------------
+# Tests: pytest
+# ---------------------------------------------------------------------------
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]
+addopts = "-q"
+filterwarnings = [
+    # openpyxl cannot render the WMF logo in the sheet templates; harmless.
+    "ignore:wmf image format is not supported:UserWarning",
+]
+
+# ---------------------------------------------------------------------------
+# Types: mypy
+# ---------------------------------------------------------------------------
+
+[tool.mypy]
+python_version = "3.13"
+files = ["app"]
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+# The domain core is carried over; typed at its edges only.
+module = ["lib.*"]
+follow_imports = "silent"

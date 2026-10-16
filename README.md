@@ -62,13 +62,39 @@ loading a project used to stall for minutes (ADR-0007).
 3. `db/migrations/0001_core.sql` — the schema, which encodes most of the
    domain decisions in one readable place.
 
-## Running the tests
+## Development
+
+The project has its own environment, so its packages never touch any other
+Python program on the machine:
 
 ```bash
-pip install -r requirements.txt
-python -m pytest -q
+python -m venv .venv
+.venv\Scripts\activate            # Windows; on Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt -r requirements-dev.txt
 ```
 
-The suite needs no database, no network and no API key: the vision model is
-faked through the seam described in ADR-0005, and the fill and notation layers
-are pure.
+Everyday commands:
+
+```bash
+pytest                               # the whole suite: no database, network or API key
+ruff check . && ruff format .        # lint, then format (CI checks both)
+python scripts/run_local.py          # the app on http://localhost:8000, settings from .env
+python -m app.admin --help           # migrations, projects, members, checks
+```
+
+Live checks against the real Supabase database (read `.env`, change nothing):
+
+```bash
+RISER_LIVE_DB=1 pytest tests/test_postgres_live.py
+```
+
+Dependencies are pinned. To add or upgrade one, edit `requirements.in` (or
+`requirements-dev.in` for tools), then:
+
+```bash
+pip-compile requirements.in
+pip-compile requirements-dev.in
+```
+
+and run the suite before committing the new pins. CI (`.github/workflows/ci.yml`)
+runs lint, format and tests on every push to `main`.

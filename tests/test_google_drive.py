@@ -7,8 +7,6 @@ nothing. All three are testable against a stub that mimics the client's fluent
 chain, and all three fail quietly in production if they are wrong.
 """
 
-import pytest
-
 from app.google_drive import GoogleDrive, _to_file
 
 
@@ -62,6 +60,7 @@ class StubService:
 # The mapping — where a rename could be mistaken for a replacement
 # ---------------------------------------------------------------------------
 
+
 def test_content_marker_comes_from_the_checksum_not_the_version():
     """Drive's ``version`` bumps on metadata changes; a rename is one.
 
@@ -70,40 +69,47 @@ def test_content_marker_comes_from_the_checksum_not_the_version():
     invalidating findings that were still correct. The checksum moves only when
     the bytes move, so it is the only safe source.
     """
-    f = _to_file({
-        "id": "abc", "name": "box.jpg", "mimeType": "image/jpeg",
-        "parents": ["folder1"], "md5Checksum": "deadbeef", "version": "42",
-    })
+    f = _to_file(
+        {
+            "id": "abc",
+            "name": "box.jpg",
+            "mimeType": "image/jpeg",
+            "parents": ["folder1"],
+            "md5Checksum": "deadbeef",
+            "version": "42",
+        }
+    )
 
     assert f.version == "deadbeef"
 
 
 def test_a_rename_does_not_move_the_content_marker():
-    before = _to_file({"id": "abc", "name": "DSC_0001.jpg",
-                       "md5Checksum": "same", "version": "7"})
+    before = _to_file({"id": "abc", "name": "DSC_0001.jpg", "md5Checksum": "same", "version": "7"})
     # Same bytes, new name, and Drive has bumped its own version counter.
-    after = _to_file({"id": "abc", "name": "BOX_side.jpg",
-                      "md5Checksum": "same", "version": "8"})
+    after = _to_file({"id": "abc", "name": "BOX_side.jpg", "md5Checksum": "same", "version": "8"})
 
-    assert before.version == after.version      # reconcile sees no change
+    assert before.version == after.version  # reconcile sees no change
     assert before.name != after.name
 
 
 def test_google_native_files_fall_back_to_version():
     """Docs and Sheets have no fixed bytes, so no checksum. Never photos."""
-    f = _to_file({"id": "d1", "name": "Notes",
-                  "mimeType": "application/vnd.google-apps.document",
-                  "version": "3"})
+    f = _to_file(
+        {
+            "id": "d1",
+            "name": "Notes",
+            "mimeType": "application/vnd.google-apps.document",
+            "version": "3",
+        }
+    )
 
     assert f.version == "3"
     assert f.is_image is False
 
 
 def test_trashed_and_folder_flags_map_through():
-    folder = _to_file({"id": "f1", "name": "J17",
-                       "mimeType": "application/vnd.google-apps.folder"})
-    trashed = _to_file({"id": "p1", "name": "box.jpg",
-                        "mimeType": "image/jpeg", "trashed": True})
+    folder = _to_file({"id": "f1", "name": "J17", "mimeType": "application/vnd.google-apps.folder"})
+    trashed = _to_file({"id": "p1", "name": "box.jpg", "mimeType": "image/jpeg", "trashed": True})
 
     assert folder.is_folder and not folder.is_image
     assert trashed.trashed and trashed.is_image
@@ -112,6 +118,7 @@ def test_trashed_and_folder_flags_map_through():
 # ---------------------------------------------------------------------------
 # Shared-drive flags — omitted, a Shared Drive returns nothing and no error
 # ---------------------------------------------------------------------------
+
 
 def test_listing_passes_the_shared_drive_flags():
     svc = StubService({"files.list": {"files": []}})
@@ -137,12 +144,17 @@ def test_without_a_shared_drive_no_drive_id_is_sent():
 # Pagination — a dropped page is a silently half-synced project
 # ---------------------------------------------------------------------------
 
+
 def test_listing_follows_every_page():
-    svc = StubService({"files.list": [
-        {"files": [{"id": "1", "name": "a.jpg"}], "nextPageToken": "p2"},
-        {"files": [{"id": "2", "name": "b.jpg"}], "nextPageToken": "p3"},
-        {"files": [{"id": "3", "name": "c.jpg"}]},
-    ]})
+    svc = StubService(
+        {
+            "files.list": [
+                {"files": [{"id": "1", "name": "a.jpg"}], "nextPageToken": "p2"},
+                {"files": [{"id": "2", "name": "b.jpg"}], "nextPageToken": "p3"},
+                {"files": [{"id": "3", "name": "c.jpg"}]},
+            ]
+        }
+    )
 
     files = GoogleDrive(svc).list_children("folder-1")
 
@@ -157,12 +169,20 @@ def test_the_change_stream_drains_and_keeps_the_final_token():
     Storing ``nextPageToken`` instead would replay the same window forever;
     storing nothing would lose the stream's position entirely. Both are quiet.
     """
-    svc = StubService({"changes.list": [
-        {"changes": [{"fileId": "1", "file": {"id": "1", "name": "a.jpg"}}],
-         "nextPageToken": "p2"},
-        {"changes": [{"fileId": "2", "file": {"id": "2", "name": "b.jpg"}}],
-         "newStartPageToken": "TOKEN-99"},
-    ]})
+    svc = StubService(
+        {
+            "changes.list": [
+                {
+                    "changes": [{"fileId": "1", "file": {"id": "1", "name": "a.jpg"}}],
+                    "nextPageToken": "p2",
+                },
+                {
+                    "changes": [{"fileId": "2", "file": {"id": "2", "name": "b.jpg"}}],
+                    "newStartPageToken": "TOKEN-99",
+                },
+            ]
+        }
+    )
 
     page = GoogleDrive(svc).list_changes("TOKEN-1")
 
@@ -175,11 +195,18 @@ def test_a_trashed_file_reads_as_removed():
     """Trashing is not deletion to Drive, but it is to us: the file stops
     appearing in listings, so treating it as present leaves the database
     describing something no operator can see."""
-    svc = StubService({"changes.list": [
-        {"changes": [{"fileId": "1",
-                      "file": {"id": "1", "name": "a.jpg", "trashed": True}}],
-         "newStartPageToken": "T2"},
-    ]})
+    svc = StubService(
+        {
+            "changes.list": [
+                {
+                    "changes": [
+                        {"fileId": "1", "file": {"id": "1", "name": "a.jpg", "trashed": True}}
+                    ],
+                    "newStartPageToken": "T2",
+                },
+            ]
+        }
+    )
 
     page = GoogleDrive(svc).list_changes("T1")
 
@@ -191,6 +218,7 @@ def test_a_trashed_file_reads_as_removed():
 # Writing
 # ---------------------------------------------------------------------------
 
+
 def test_creating_a_folder_reuses_one_that_already_exists():
     """Drive allows duplicate names, so a blind create makes a second
     ``spreadsheets`` folder on the next run and output splits across both."""
@@ -199,14 +227,16 @@ def test_creating_a_folder_reuses_one_that_already_exists():
     folder_id = GoogleDrive(svc).create_folder("parent", "spreadsheets")
 
     assert folder_id == "existing"
-    assert svc.kwargs_for("files.create") == []      # nothing was created
+    assert svc.kwargs_for("files.create") == []  # nothing was created
 
 
 def test_creating_a_folder_when_absent():
-    svc = StubService({
-        "files.list": {"files": []},
-        "files.create": {"id": "new-folder"},
-    })
+    svc = StubService(
+        {
+            "files.list": {"files": []},
+            "files.create": {"id": "new-folder"},
+        }
+    )
 
     assert GoogleDrive(svc).create_folder("parent", "spreadsheets") == "new-folder"
 
@@ -214,7 +244,6 @@ def test_creating_a_folder_when_absent():
 def test_uploading_replaces_a_file_of_the_same_name(monkeypatch):
     """Regenerating a joint's sheets should leave one file per type, not a new
     copy each run — and updating in place keeps the file id stable."""
-    import app.google_drive as gd
 
     class _Media:
         def __init__(self, *a, **k):
@@ -226,13 +255,14 @@ def test_uploading_replaces_a_file_of_the_same_name(monkeypatch):
         type("m", (), {"MediaIoBaseUpload": _Media, "MediaIoBaseDownload": object}),
     )
 
-    svc = StubService({
-        "files.list": {"files": [{"id": "already-there"}]},
-        "files.update": {"id": "already-there"},
-    })
+    svc = StubService(
+        {
+            "files.list": {"files": [{"id": "already-there"}]},
+            "files.update": {"id": "already-there"},
+        }
+    )
 
-    file_id = GoogleDrive(svc).upload("parent", "BOX_J17.xlsx", b"data",
-                                      "application/vnd.ms-excel")
+    file_id = GoogleDrive(svc).upload("parent", "BOX_J17.xlsx", b"data", "application/vnd.ms-excel")
 
     assert file_id == "already-there"
     assert svc.kwargs_for("files.create") == []

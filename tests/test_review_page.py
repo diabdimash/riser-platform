@@ -11,6 +11,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from test_worker import SHORT, ByWidth, _photograph
 
 from app.api import app, get_authenticator, get_drive, get_repository
 from app.auth import FakeAuthenticator
@@ -20,7 +21,6 @@ from app.web import images
 from app.web import session as sess
 from app.web.pages import get_sessions
 from app.worker import run_project
-from test_worker import SHORT, ByWidth, _photograph
 
 BASE = "http://localhost:8000"
 SAME_SITE = {"Origin": BASE}
@@ -81,6 +81,7 @@ def _current(repo, project, angle="BOX"):
 # What the page shows
 # ---------------------------------------------------------------------------
 
+
 def test_the_page_shows_every_angle_and_its_findings(client, project):
     r = _as(client, "viewer").get(_url(project))
 
@@ -126,6 +127,7 @@ def test_history_answers_the_audit_questions(client, project):
 # Photos
 # ---------------------------------------------------------------------------
 
+
 def _photo(repo, project, angle="BOX"):
     joint = repo.find_joint(project.id, SHORT)
     return next(p for p in repo.photos_for(joint.id) if p.type == angle)
@@ -138,8 +140,10 @@ def test_photos_are_served_as_jpeg_with_a_validator(client, repo, project):
 
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
     assert Image.open(io.BytesIO(r.content)).format == "JPEG"
-    again = client.get(f"/projects/{project.id}/photos/{photo.id}?size=thumb",
-                       headers={"If-None-Match": r.headers["etag"]})
+    again = client.get(
+        f"/projects/{project.id}/photos/{photo.id}?size=thumb",
+        headers={"If-None-Match": r.headers["etag"]},
+    )
     assert again.status_code == 304
 
 
@@ -158,7 +162,7 @@ def test_photos_are_turned_the_right_way_up():
     """Phones store orientation as a tag; the browser must not have to."""
     img = Image.new("RGB", (40, 20))
     exif = img.getexif()
-    exif[0x0112] = 6                       # rotate 90° clockwise to display
+    exif[0x0112] = 6  # rotate 90° clockwise to display
     buf = io.BytesIO()
     img.save(buf, format="JPEG", exif=exif.tobytes())
 
@@ -170,6 +174,7 @@ def test_photos_are_turned_the_right_way_up():
 # ---------------------------------------------------------------------------
 # Sheets
 # ---------------------------------------------------------------------------
+
 
 def test_the_sheet_preview_renders_the_filed_sheet(client, project):
     r = _as(client, "viewer").get(_url(project, "/sheets/BOX"))
@@ -200,6 +205,7 @@ def test_a_sheet_downloads_with_a_safe_name(client, project):
 # Corrections
 # ---------------------------------------------------------------------------
 
+
 def _lines(repo, project, angle="BOX"):
     return [f["raw_text"] for f in _current(repo, project, angle).findings["findings"]]
 
@@ -212,8 +218,9 @@ def _form(ptype, expected, lines, **details):
 
 
 def _save(client, project, ptype, expected, lines, headers=SAME_SITE, **details):
-    return client.post(_url(project, "/save"), headers=headers,
-                       data=_form(ptype, expected, lines, **details))
+    return client.post(
+        _url(project, "/save"), headers=headers, data=_form(ptype, expected, lines, **details)
+    )
 
 
 def test_a_correction_is_saved_as_a_new_version_and_rebuilds_the_sheets(client, repo, project):
@@ -271,8 +278,14 @@ def test_a_viewer_cannot_save(client, repo, project):
 def test_a_save_from_another_site_is_refused(client, repo, project):
     before = _current(repo, project)
 
-    r = _save(_as(client, "editor"), project, "BOX", before.id, ["K-5#"],
-              headers={"Origin": "https://evil.example"})
+    r = _save(
+        _as(client, "editor"),
+        project,
+        "BOX",
+        before.id,
+        ["K-5#"],
+        headers={"Origin": "https://evil.example"},
+    )
 
     assert r.status_code == 403
     assert _current(repo, project).id == before.id
@@ -281,8 +294,11 @@ def test_a_save_from_another_site_is_refused(client, repo, project):
 def test_the_preview_says_what_each_line_means_without_saving(client, repo, project):
     before = _current(repo, project)
 
-    r = _as(client, "editor").post(_url(project, "/findings/BOX/preview"), headers=SAME_SITE,
-                                   data={"lines": ["K-4# PIT SG OW B", "", "C-2#"]})
+    r = _as(client, "editor").post(
+        _url(project, "/findings/BOX/preview"),
+        headers=SAME_SITE,
+        data={"lines": ["K-4# PIT SG OW B", "", "C-2#"]},
+    )
 
     rows = r.json()
     assert rows[0]["component_name"] == "Kill Line" and rows[0]["condition"] == 4
@@ -320,8 +336,13 @@ def test_saving_ends_the_claim(client, repo, project):
     client = _as(client, "editor")
     client.post(_url(project, "/claim"), headers=FETCH)
 
-    _save(client, project, "BOX", _current(repo, project).id,
-          [line.replace("-3#", "-4#") for line in _lines(repo, project)])
+    _save(
+        client,
+        project,
+        "BOX",
+        _current(repo, project).id,
+        [line.replace("-3#", "-4#") for line in _lines(repo, project)],
+    )
 
     assert repo.get_claim(joint.id) is None
 
@@ -345,11 +366,19 @@ def test_the_page_has_no_claim_button_to_forget(client, project):
 # Drive, checked when the page opens
 # ---------------------------------------------------------------------------
 
+
 def test_the_drive_check_finds_nothing_new_on_a_settled_joint(client, project):
     r = _as(client, "viewer").post(_url(project, "/drive-check"), headers=FETCH)
 
-    assert r.json() == {"ok": True, "found_folder": True, "changed": False,
-                        "discovered": 0, "replaced": 0, "removed": 0, "unread": 0}
+    assert r.json() == {
+        "ok": True,
+        "found_folder": True,
+        "changed": False,
+        "discovered": 0,
+        "replaced": 0,
+        "removed": 0,
+        "unread": 0,
+    }
 
 
 def test_the_drive_check_records_a_new_photo_at_once(client, repo, drive, project):
@@ -364,6 +393,7 @@ def test_the_drive_check_records_a_new_photo_at_once(client, repo, drive, projec
     assert len(repo.photos_for(joint.id)) == 5
     # Recorded exactly as the periodic pass would: the next one adds nothing.
     from app.reconcile import reconcile_project
+
     assert reconcile_project(repo, drive, project.id).photos_discovered == 0
 
 
@@ -387,8 +417,11 @@ def test_the_drive_check_says_when_the_folder_is_gone(client, repo, drive, proje
     assert d["ok"] and not d["found_folder"]
 
 
-def test_read_now_reads_only_this_joints_new_photos(with_extractor, repo, drive, project, extractor):
+def test_read_now_reads_only_this_joints_new_photos(
+    with_extractor, repo, drive, project, extractor
+):
     from test_worker import WIDTH, _png
+
     folder = drive.find_folder(project.drive_folder_id, SHORT)
     pin = _photo(repo, project, "PIN")
     drive.replace_file(pin.drive_file_id, content=_png(WIDTH["PIN"]), version="2")
@@ -399,9 +432,11 @@ def test_read_now_reads_only_this_joints_new_photos(with_extractor, repo, drive,
     r = with_extractor.post(_url(project, "/read-new"), headers=SAME_SITE)
 
     assert "Read+1+photo" in r.headers["location"]
-    assert len(extractor.sizes) == 1                      # J99 untouched
-    assert repo.pending_extraction(project.id) == [] or         all(repo.get_photo(p).joint_id != repo.find_joint(project.id, SHORT).id
-            for p in repo.pending_extraction(project.id))
+    assert len(extractor.sizes) == 1  # J99 untouched
+    assert repo.pending_extraction(project.id) == [] or all(
+        repo.get_photo(p).joint_id != repo.find_joint(project.id, SHORT).id
+        for p in repo.pending_extraction(project.id)
+    )
     assert folder
 
 
@@ -409,16 +444,29 @@ def test_read_now_reads_only_this_joints_new_photos(with_extractor, repo, drive,
 # Photo details: angle, joint number, RFID, inspector. One save, one version.
 # ---------------------------------------------------------------------------
 
+
 def test_details_and_findings_save_as_one_version(client, repo, project):
     before = _current(repo, project)
 
-    r = _save(_as(client, "editor"), project, "BOX", before.id, _lines(repo, project),
-              new_type="BOX", joint_number="PAR 117", rfid_present="no", signature="DA")
+    r = _save(
+        _as(client, "editor"),
+        project,
+        "BOX",
+        before.id,
+        _lines(repo, project),
+        new_type="BOX",
+        joint_number="PAR 117",
+        rfid_present="no",
+        signature="DA",
+    )
 
     after = _current(repo, project)
     assert r.status_code == 303 and after.version == before.version + 1
-    assert (after.findings["joint_number"], after.findings["rfid_present"],
-            after.findings["signature"]) == ("PAR 117", False, "DA")
+    assert (
+        after.findings["joint_number"],
+        after.findings["rfid_present"],
+        after.findings["signature"],
+    ) == ("PAR 117", False, "DA")
     assert after.findings["findings"] == before.findings["findings"]
 
 
@@ -426,8 +474,7 @@ def test_changing_the_angle_moves_the_photo_and_says_what_it_displaced(client, r
     box = _current(repo, project, "BOX")
     pin_photo = _current(repo, project, "PIN").photo_id
 
-    r = _save(_as(client, "editor"), project, "BOX", box.id, _lines(repo, project),
-              new_type="PIN")
+    r = _save(_as(client, "editor"), project, "BOX", box.id, _lines(repo, project), new_type="PIN")
 
     assert "BOX+is+now+PIN" in r.headers["location"]
     assert "Other+photos" in r.headers["location"]
@@ -442,8 +489,14 @@ def test_changing_the_angle_moves_the_photo_and_says_what_it_displaced(client, r
 def test_a_bad_detail_is_refused_whole(client, repo, project):
     before = _current(repo, project)
 
-    r = _save(_as(client, "editor"), project, "BOX", before.id, _lines(repo, project),
-              signature="not initials!")
+    r = _save(
+        _as(client, "editor"),
+        project,
+        "BOX",
+        before.id,
+        _lines(repo, project),
+        signature="not initials!",
+    )
 
     assert "error=" in r.headers["location"]
     assert _current(repo, project).id == before.id
@@ -456,9 +509,17 @@ def test_saving_the_form_unchanged_writes_nothing(client, repo, project):
     f = before.findings
     rfid = {True: "yes", False: "no"}.get(f.get("rfid_present"), "unknown")
 
-    _save(_as(client, "editor"), project, "BOX", before.id, _lines(repo, project),
-          new_type="BOX", joint_number=f.get("joint_number") or "",
-          rfid_present=rfid, signature=f.get("signature") or "")
+    _save(
+        _as(client, "editor"),
+        project,
+        "BOX",
+        before.id,
+        _lines(repo, project),
+        new_type="BOX",
+        joint_number=f.get("joint_number") or "",
+        rfid_present=rfid,
+        signature=f.get("signature") or "",
+    )
 
     assert _current(repo, project).id == before.id
 
@@ -466,6 +527,7 @@ def test_saving_the_form_unchanged_writes_nothing(client, repo, project):
 # ---------------------------------------------------------------------------
 # Reading again, placing photos, rebuilding, restoring
 # ---------------------------------------------------------------------------
+
 
 class _Recording(ByWidth):
     """ByWidth that remembers the size of each image it was shown."""
@@ -487,6 +549,7 @@ def extractor():
 @pytest.fixture
 def with_extractor(client, extractor):
     from app.api import get_extractor
+
     app.dependency_overrides[get_extractor] = lambda: extractor
     return client
 
@@ -496,8 +559,10 @@ def test_read_again_is_attributed_to_the_operator(with_extractor, repo, project,
     photo = _photo(repo, project)
 
     r = _as(with_extractor, "editor").post(
-        _url(project, f"/photos/{photo.id}/reread"), headers=SAME_SITE,
-        data={"rotation": "90", "shown_type": "BOX"})
+        _url(project, f"/photos/{photo.id}/reread"),
+        headers=SAME_SITE,
+        data={"rotation": "90", "shown_type": "BOX"},
+    )
 
     assert r.status_code == 303 and "read+again" in r.headers["location"]
     after = _current(repo, project)
@@ -512,8 +577,9 @@ def test_read_again_reads_the_photo_the_way_it_was_turned(repo, drive, project):
     from app import service
 
     joint = repo.find_joint(project.id, SHORT)
-    wide = drive.add_file("wide.png", drive.create_folder(project.drive_folder_id, SHORT),
-                          content=_wide_png())
+    wide = drive.add_file(
+        "wide.png", drive.create_folder(project.drive_folder_id, SHORT), content=_wide_png()
+    )
     photo = repo.add_photo(joint.id, filename="wide.png", drive_file_id=wide)
     seen = []
 
@@ -525,8 +591,7 @@ def test_read_again_reads_the_photo_the_way_it_was_turned(repo, drive, project):
             return json.dumps({"photo_type": "BOX", "findings": [], "warnings": []})
 
     repo.add_member(project.id, "op-x", "editor")
-    service.reread_photo(repo, drive, Shape(), project.id, SHORT, photo.id, "op-x",
-                         rotation=90)
+    service.reread_photo(repo, drive, Shape(), project.id, SHORT, photo.id, "op-x", rotation=90)
 
     assert seen == [(20, 40)]
 
@@ -539,19 +604,20 @@ def _wide_png():
 
 def test_rotation_must_be_quarter_turns(with_extractor, repo, project):
     photo = _photo(repo, project)
-    r = _as(with_extractor, "editor").post(_url(project, f"/photos/{photo.id}/reread"),
-                                           headers=SAME_SITE, data={"rotation": "45"})
+    r = _as(with_extractor, "editor").post(
+        _url(project, f"/photos/{photo.id}/reread"), headers=SAME_SITE, data={"rotation": "45"}
+    )
     assert "error=" in r.headers["location"]
 
 
 def test_a_photo_of_unknown_angle_can_be_placed(client, repo, project):
     joint = repo.find_joint(project.id, SHORT)
     stray = repo.add_photo(joint.id, filename="extra.jpg", drive_file_id="file-extra")
-    repo.add_extraction(stray.id, "vision_model", {"findings": [], "warnings": []},
-                        photo_type=None)
+    repo.add_extraction(stray.id, "vision_model", {"findings": [], "warnings": []}, photo_type=None)
 
-    r = _as(client, "editor").post(_url(project, f"/photos/{stray.id}/type"),
-                                   headers=SAME_SITE, data={"photo_type": "RH PIN"})
+    r = _as(client, "editor").post(
+        _url(project, f"/photos/{stray.id}/type"), headers=SAME_SITE, data={"photo_type": "RH PIN"}
+    )
 
     assert r.status_code == 303 and "Photo+set+as+RH+PIN" in r.headers["location"]
     assert repo.latest_extractions(joint.id)["RH PIN"].photo_id == stray.id
@@ -570,8 +636,13 @@ def test_rebuild_sheets_on_request(client, repo, project):
 def test_restore_brings_back_an_earlier_version_as_a_new_one(client, repo, project):
     client = _as(client, "editor")
     original = _current(repo, project)
-    _save(client, project, "BOX", original.id,
-          [line.replace("-3#", "-5#") for line in _lines(repo, project)])
+    _save(
+        client,
+        project,
+        "BOX",
+        original.id,
+        [line.replace("-3#", "-5#") for line in _lines(repo, project)],
+    )
     assert _current(repo, project).id != original.id
 
     r = client.post(_url(project, f"/restore/{original.id}"), headers=SAME_SITE)
@@ -585,6 +656,7 @@ def test_restore_brings_back_an_earlier_version_as_a_new_one(client, repo, proje
 # ---------------------------------------------------------------------------
 # Uploaded joints are locked
 # ---------------------------------------------------------------------------
+
 
 def _upload_saved(repo, project):
     joint = repo.find_joint(project.id, SHORT)
@@ -611,6 +683,7 @@ def test_an_uploaded_joint_cannot_be_changed(client, repo, project):
 # The dashboard: needs attention, process now
 # ---------------------------------------------------------------------------
 
+
 def test_needs_attention_lists_joints_whose_sheets_carry_warnings(client, repo, drive):
     from test_worker import _reading
 
@@ -628,6 +701,7 @@ def test_needs_attention_lists_joints_whose_sheets_carry_warnings(client, repo, 
 def test_process_now_runs_one_pass_at_a_time(client, repo, project, monkeypatch):
     from app import processing
     from app.api import get_extractor
+
     processing.reset()
     started = []
 
@@ -643,6 +717,7 @@ def test_process_now_runs_one_pass_at_a_time(client, repo, project, monkeypatch)
     second = client.post(f"/projects/{project.id}/process", headers=SAME_SITE)
 
     from urllib.parse import unquote_plus
+
     assert "Processing started" in unquote_plus(first.headers["location"])
     assert "Already processing" in unquote_plus(second.headers["location"])
     assert started == [(project.id, "op-editor")]
@@ -652,6 +727,7 @@ def test_process_now_runs_one_pass_at_a_time(client, repo, project, monkeypatch)
 
 def test_a_processing_run_reports_what_it_did(repo, drive, project):
     from app import processing
+
     processing.reset()
     _photograph(drive, project, short="J18")
 
@@ -664,6 +740,7 @@ def test_a_processing_run_reports_what_it_did(repo, drive, project):
 
 def test_a_number_written_differently_is_the_same_joint():
     from app.web.pages import same_joint
+
     assert same_joint("PAR 117", "PAR-117") and same_joint("117", "PAR-117")
     assert not same_joint("PAR-101", "PAR-101B")
 
@@ -679,34 +756,38 @@ def test_a_photo_drive_cannot_supply_shows_a_message(client, repo, project, driv
     assert b"unavailable" in r.content
 
 
-
 # ---------------------------------------------------------------------------
 # One save for the whole joint
 # ---------------------------------------------------------------------------
+
 
 def test_one_save_writes_every_changed_photo_and_rebuilds_once(client, repo, project):
     joint = repo.find_joint(project.id, SHORT)
     box, pin, rh = (_current(repo, project, t) for t in ("BOX", "PIN", "RH BOX"))
     sheets_before = len(repo.sheets_for(joint.id))
     data = {}
-    data.update(_form("BOX", box.id, [l.replace("-3#", "-4#") for l in _lines(repo, project, "BOX")]))
+    data.update(
+        _form("BOX", box.id, [l.replace("-3#", "-4#") for l in _lines(repo, project, "BOX")])
+    )
     data.update(_form("PIN", pin.id, _lines(repo, project, "PIN"), signature="DA"))
-    data.update(_form("RH BOX", rh.id, _lines(repo, project, "RH BOX")))   # unchanged
+    data.update(_form("RH BOX", rh.id, _lines(repo, project, "RH BOX")))  # unchanged
 
     r = _as(client, "editor").post(_url(project, "/save"), headers=SAME_SITE, data=data)
 
     assert r.status_code == 303 and "Saved+BOX" in r.headers["location"]
     assert _current(repo, project, "BOX").version == box.version + 1
     assert _current(repo, project, "PIN").findings["signature"] == "DA"
-    assert _current(repo, project, "RH BOX").id == rh.id            # left alone
-    assert len(repo.sheets_for(joint.id)) == sheets_before + 3     # rebuilt once
+    assert _current(repo, project, "RH BOX").id == rh.id  # left alone
+    assert len(repo.sheets_for(joint.id)) == sheets_before + 3  # rebuilt once
 
 
 def test_one_bad_photo_means_nothing_is_saved(client, repo, project):
     """All or nothing: a problem on one photo leaves every photo as it was."""
     box, pin = _current(repo, project, "BOX"), _current(repo, project, "PIN")
     data = {}
-    data.update(_form("BOX", box.id, [l.replace("-3#", "-4#") for l in _lines(repo, project, "BOX")]))
+    data.update(
+        _form("BOX", box.id, [l.replace("-3#", "-4#") for l in _lines(repo, project, "BOX")])
+    )
     data.update(_form("PIN", pin.id, _lines(repo, project, "PIN"), signature="not initials"))
 
     r = _as(client, "editor").post(_url(project, "/save"), headers=SAME_SITE, data=data)
@@ -731,7 +812,7 @@ def test_two_photos_can_swap_types_in_one_save(client, repo, project):
 
 def test_the_page_remembers_which_photo_type_was_open(client, project):
     r = _as(client, "viewer").get(_url(project, "?type=RH%20PIN"))
-    assert 'data-type-panel="RH PIN">' in r.text      # the open one carries no hidden
+    assert 'data-type-panel="RH PIN">' in r.text  # the open one carries no hidden
 
 
 def test_conditions_four_and_five_are_marked_for_their_colours(client, repo, project):

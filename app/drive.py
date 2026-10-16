@@ -24,7 +24,7 @@ that is incremental.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Optional, Protocol
+from typing import Protocol
 
 # Drive's own type for a folder. Anything else is a file.
 FOLDER_MIME = "application/vnd.google-apps.folder"
@@ -38,13 +38,13 @@ class DriveFile:
     name: str
     mime_type: str = ""
     parents: tuple = ()
-    modified_time: Optional[str] = None
+    modified_time: str | None = None
 
     # Drive's own change marker, bumped whenever content changes. Comparing it
     # is how a replaced photo is told from an untouched one — cheaper and more
     # reliable than re-reading bytes, and unlike mtime it is not something a
     # sync client can quietly rewrite.
-    version: Optional[str] = None
+    version: str | None = None
 
     trashed: bool = False
 
@@ -64,15 +64,16 @@ class DriveChange:
     ``removed`` covers deletion, trashing, and losing access — from our side
     they are the same fact: the file is no longer there for us.
     """
+
     file_id: str
     removed: bool = False
-    file: Optional[DriveFile] = None
+    file: DriveFile | None = None
 
 
 @dataclass
 class ChangePage:
     changes: list = field(default_factory=list)
-    next_token: Optional[str] = None
+    next_token: str | None = None
 
 
 class Drive(Protocol):
@@ -88,21 +89,18 @@ class Drive(Protocol):
         """Everything changed since ``token``, plus the token to use next."""
         ...
 
-    def download(self, file_id: str) -> bytes:
-        ...
+    def download(self, file_id: str) -> bytes: ...
 
-    def create_folder(self, parent_id: str, name: str) -> str:
-        ...
+    def create_folder(self, parent_id: str, name: str) -> str: ...
 
-    def find_folder(self, parent_id: str, name: str) -> Optional[str]:
+    def find_folder(self, parent_id: str, name: str) -> str | None:
         """The id of a subfolder with this name, or None. One request.
 
         For looking at one joint without listing a project of thousands.
         """
         ...
 
-    def upload(self, parent_id: str, name: str, content: bytes,
-               mime_type: str) -> str:
+    def upload(self, parent_id: str, name: str, content: bytes, mime_type: str) -> str:
         """Create or replace a file by name within a folder. Returns its id."""
         ...
 
@@ -110,6 +108,7 @@ class Drive(Protocol):
 # ---------------------------------------------------------------------------
 # In-memory implementation
 # ---------------------------------------------------------------------------
+
 
 class FakeDrive:
     """A Drive that lives in dictionaries, with a real change log.
@@ -121,7 +120,7 @@ class FakeDrive:
 
     def __init__(self):
         self.files: dict = {}
-        self._changes: list = []          # (sequence, DriveChange)
+        self._changes: list = []  # (sequence, DriveChange)
         self._seq = 0
         self._n = 0
 
@@ -135,15 +134,14 @@ class FakeDrive:
         self._seq += 1
         self._changes.append((self._seq, change))
 
-    def add_folder(self, name: str, parent_id: Optional[str] = None) -> str:
+    def add_folder(self, name: str, parent_id: str | None = None) -> str:
         fid = self._next_id("folder")
         f = DriveFile(fid, name, FOLDER_MIME, (parent_id,) if parent_id else ())
         self.files[fid] = f
         self._record(DriveChange(fid, file=f))
         return fid
 
-    def add_file(self, name: str, parent_id: str, content: bytes = b"x",
-                 version: str = "1") -> str:
+    def add_file(self, name: str, parent_id: str, content: bytes = b"x", version: str = "1") -> str:
         fid = self._next_id("file")
         f = DriveFile(fid, name, "image/jpeg", (parent_id,), version=version)
         self.files[fid] = f
@@ -152,12 +150,10 @@ class FakeDrive:
         self._record(DriveChange(fid, file=f))
         return fid
 
-    def replace_file(self, file_id: str, content: bytes = b"y",
-                     version: str = "2") -> None:
+    def replace_file(self, file_id: str, content: bytes = b"y", version: str = "2") -> None:
         """Same file, new content — the case that must be distinguishable."""
         old = self.files[file_id]
-        f = DriveFile(old.id, old.name, old.mime_type, old.parents,
-                      old.modified_time, version)
+        f = DriveFile(old.id, old.name, old.mime_type, old.parents, old.modified_time, version)
         self.files[file_id] = f
         getattr(self, "_contents", {})[file_id] = content
         self._record(DriveChange(file_id, file=f))
@@ -165,8 +161,7 @@ class FakeDrive:
     def rename_file(self, file_id: str, name: str) -> None:
         """A rename must NOT read as a new photo — the id is the identity."""
         old = self.files[file_id]
-        f = DriveFile(old.id, name, old.mime_type, old.parents,
-                      old.modified_time, old.version)
+        f = DriveFile(old.id, name, old.mime_type, old.parents, old.modified_time, old.version)
         self.files[file_id] = f
         self._record(DriveChange(file_id, file=f))
 
@@ -193,14 +188,15 @@ class FakeDrive:
     def create_folder(self, parent_id: str, name: str) -> str:
         return self.find_folder(parent_id, name) or self.add_folder(name, parent_id)
 
-    def find_folder(self, parent_id: str, name: str) -> Optional[str]:
+    def find_folder(self, parent_id: str, name: str) -> str | None:
         for f in self.list_children(parent_id):
             if f.is_folder and f.name == name:
                 return f.id
         return None
 
-    def upload(self, parent_id: str, name: str, content: bytes,
-               mime_type: str = "application/octet-stream") -> str:
+    def upload(
+        self, parent_id: str, name: str, content: bytes, mime_type: str = "application/octet-stream"
+    ) -> str:
         for f in self.list_children(parent_id):
             if not f.is_folder and f.name == name:
                 self.replace_file(f.id, content)

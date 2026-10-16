@@ -29,9 +29,8 @@ Special cases:
 import logging
 import re
 
-from lib.domain import Finding, DamageClause
+from lib.domain import DamageClause, Finding
 from lib.models import get_spec
-from lib.models.base import ModelSpec
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +163,7 @@ CONDITION_NAMES = {
 # Public helpers
 # ---------------------------------------------------------------------
 
+
 def resolve_component(code, spec=None):
     """Map an alias (or any case-variant) to the canonical component key.
 
@@ -185,10 +185,10 @@ def resolve_component(code, spec=None):
 # Finding line regex: COMPONENT-CONDITION optionally followed by # and damage block
 _FINDING_RE = re.compile(
     r"^\s*"
-    r"([A-Za-z]+\d*)"       # component
+    r"([A-Za-z]+\d*)"  # component
     r"\s*-\s*"
-    r"(\d|[Nn]/?[Aa])"       # condition digit, or NA / N/A (component not installed)
-    r"(?:\s*#\s*(.*))?"      # optional # and damage block
+    r"(\d|[Nn]/?[Aa])"  # condition digit, or NA / N/A (component not installed)
+    r"(?:\s*#\s*(.*))?"  # optional # and damage block
     r"\s*$"
 )
 
@@ -370,10 +370,7 @@ def _clause_boundary_upper(spec):
     key = id(spec)
     cached = _CLAUSE_BOUNDARY_CACHE.get(key)
     if cached is None:
-        cached = (
-            {t.upper() for t in spec.damage_codes}
-            | _CLAUSE_BOUNDARY_OCR_VARIANTS
-        )
+        cached = {t.upper() for t in spec.damage_codes} | _CLAUSE_BOUNDARY_OCR_VARIANTS
         _CLAUSE_BOUNDARY_CACHE[key] = cached
     return cached
 
@@ -399,9 +396,7 @@ def _split_comma_separated_clauses(piece: str, warnings: list, spec=None) -> lis
         if tok == ",":
             next_tok = tokens[i + 1] if i + 1 < len(tokens) else None
             if next_tok and next_tok.upper() in boundary:
-                warnings.append(
-                    f"Treated comma before {next_tok!r} as a clause separator."
-                )
+                warnings.append(f"Treated comma before {next_tok!r} as a clause separator.")
                 if current:
                     result.append(" ".join(current))
                 current = []
@@ -443,7 +438,7 @@ def _parse_clause(text: str, spec=None):
     note_match = re.search(r"<([^>]*)>\s*$", text)
     if note_match:
         note = note_match.group(1).strip()
-        text = text[:note_match.start()].strip()
+        text = text[: note_match.start()].strip()
 
     # Per-clause condition is determined below from the first token;
     # initialize it None here so the note-only branch can use it
@@ -461,7 +456,8 @@ def _parse_clause(text: str, spec=None):
         if note:
             return (
                 DamageClause(
-                    damage="", condition=clause_condition,
+                    damage="",
+                    condition=clause_condition,
                     note=note,
                 ),
                 warnings,
@@ -510,7 +506,7 @@ def _parse_clause(text: str, spec=None):
         # Try longest damage codes first (REPLACE, SCOR before S, etc.)
         for code_upper in sorted(damage_canonical.keys(), key=len, reverse=True):
             if damage_upper.startswith(code_upper) and len(damage_upper) > len(code_upper):
-                suffix = damage_upper[len(code_upper):]
+                suffix = damage_upper[len(code_upper) :]
                 if all(ch in "ABCD," for ch in suffix):
                     damage = damage_canonical[code_upper]
                     # Inject zone letters back into rest
@@ -521,7 +517,7 @@ def _parse_clause(text: str, spec=None):
         if damage not in valid_damage:
             for code_upper in sorted(damage_canonical.keys(), key=len, reverse=True):
                 if damage_upper.startswith(code_upper) and len(damage_upper) > len(code_upper):
-                    suffix = damage_upper[len(code_upper):]
+                    suffix = damage_upper[len(code_upper) :]
                     if suffix in location_canonical:
                         damage = damage_canonical[code_upper]
                         rest.insert(0, location_canonical[suffix])
@@ -580,14 +576,19 @@ def _parse_clause(text: str, spec=None):
 
     return (
         DamageClause(
-            damage=damage, location=location, iw_ow=iw_ow,
-            zones=deduped, condition=clause_condition, note=note,
+            damage=damage,
+            location=location,
+            iw_ow=iw_ow,
+            zones=deduped,
+            condition=clause_condition,
+            note=note,
         ),
         warnings,
     )
 
 
 # ------- photo type detection -------
+
 
 def parse_photo_type(line: str):
     """Detect a photo type marker. Returns 'BOX', 'PIN', 'RH BOX',
@@ -631,6 +632,7 @@ def parse_rfid(line: str):
 
 
 # ------- notes text formatter -------
+
 
 def _join_zones_prose(zones) -> str:
     """Natural-language zone joining (spec §6):
@@ -695,8 +697,7 @@ def describe_clause(clause: DamageClause, spec=None) -> str:
 # Applies system-wide: line component own-cells, aggregated MT/RH
 # cells, and the inferred-MT line (see fill.py for the latter two).
 _DEFAULT_FIT_PHRASE = (
-    "This subcomponent was found fit for its intended service "
-    "at the time of the inspection."
+    "This subcomponent was found fit for its intended service at the time of the inspection."
 )
 
 
@@ -723,13 +724,14 @@ def _cap_first(text: str) -> str:
             while j < len(line) and not line[j].isalpha():
                 j += 1
             if j < len(line) and line[j].islower():
-                line = line[:j] + line[j].upper() + line[j + 1:]
+                line = line[:j] + line[j].upper() + line[j + 1 :]
         out.append(line)
     return "\n".join(out)
 
 
-def render_finding_lines(finding: Finding, prefix: str = "", spec=None,
-                         clause_renderer=None) -> list:
+def render_finding_lines(
+    finding: Finding, prefix: str = "", spec=None, clause_renderer=None
+) -> list:
     """Render ONE finding into its contributed line(s).
 
     Returns a list of ``(condition, text)`` tuples — one per line — where
@@ -758,9 +760,14 @@ def render_finding_lines(finding: Finding, prefix: str = "", spec=None,
 
     if getattr(finding, "_not_installed", False):
         lead = f"{prefix} - " if prefix else ""
-        return [(_ord, _cap_first(
-            f"{lead}This component was not installed at the time of the inspection."
-        ))]
+        return [
+            (
+                _ord,
+                _cap_first(
+                    f"{lead}This component was not installed at the time of the inspection."
+                ),
+            )
+        ]
 
     if cond == 0:
         if prefix:
@@ -781,7 +788,7 @@ def render_finding_lines(finding: Finding, prefix: str = "", spec=None,
             base = f"Condition {cond}: {prefix}"
         else:
             base = f"Condition {cond}"
-        is_clean_baseline = (cond in (1, 2) and len(finding.clauses) <= 1)
+        is_clean_baseline = cond in (1, 2) and len(finding.clauses) <= 1
         if is_clean_baseline:
             sep = " - " if prefix else ": "
             base += f"{sep}{_DEFAULT_FIT_PHRASE}"

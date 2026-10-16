@@ -17,10 +17,10 @@ import pytest
 from lib import models as models_pkg
 from lib import sheet_configs
 from lib.riser_model import (
-    IncompleteRiserModel,
     REQUIRED_ROUTING_MATRICES,
-    RiserModel,
     SIDES,
+    IncompleteRiserModel,
+    RiserModel,
     UnknownRiserModel,
     _build,
     available_riser_models,
@@ -29,10 +29,10 @@ from lib.riser_model import (
 )
 from lib.sheet_configs import routing
 
-
 # ---------------------------------------------------------------------------
 # 1. Normalisation and unknown-model handling
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("variant", ["FTH", "fth", "FT-H", "ft-h", " FT-H ", "Ft-H"])
 def test_name_variants_resolve_to_the_same_model(variant):
@@ -85,6 +85,7 @@ def test_all_registries_share_one_normaliser():
 #    If any of these fail, the refactor changed behaviour.
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.parametrize("name", available_riser_models())
 def test_spec_matches_get_spec(name):
     assert get_riser_model(name).spec is models_pkg.get_spec(name)
@@ -115,9 +116,7 @@ def test_route_matches_the_underlying_matrix(name):
         ("Box", False, "NoSuchDamage", "NoSuchLocation", mod.ROUTING_BOX_LINE),
     ]
     for side, is_mt, damage, location, matrix in cases:
-        assert rm.route(side, is_mt, damage, location) == matrix.get(
-            (damage, location)
-        )
+        assert rm.route(side, is_mt, damage, location) == matrix.get((damage, location))
 
 
 @pytest.mark.parametrize("name", available_riser_models())
@@ -126,9 +125,7 @@ def test_route_lp_matches_the_underlying_matrix(name):
     mod = routing._MODULES[name]
     for side, matrix in (("Box", mod.ROUTING_BOX_LP), ("Pin", mod.ROUTING_PIN_LP)):
         for damage, location in [("Pit", "SG"), ("Cor", None), ("Nope", None)]:
-            assert rm.route_lp(side, damage, location) == matrix.get(
-                (damage, location)
-            )
+            assert rm.route_lp(side, damage, location) == matrix.get((damage, location))
 
 
 @pytest.mark.parametrize("name", available_riser_models())
@@ -156,6 +153,7 @@ def test_unknown_side_raises():
 # ---------------------------------------------------------------------------
 # 3. Completeness — the safety property.
 # ---------------------------------------------------------------------------
+
 
 def test_incomplete_model_fails_to_construct_naming_what_is_missing(monkeypatch):
     """A model registered in models/ but missing its Pin config must fail.
@@ -195,9 +193,10 @@ def test_missing_routing_matrix_is_reported(monkeypatch):
 
     monkeypatch.setitem(models_pkg._SPECS, fake, models_pkg.get_spec("HMF"))
     monkeypatch.setitem(routing._MODULES, fake, PartialRouting)
-    for side, cfg_side in zip(SIDES, SIDES):
+    for cfg_side in SIDES:
         monkeypatch.setitem(
-            sheet_configs._REGISTRY, (fake, cfg_side),
+            sheet_configs._REGISTRY,
+            (fake, cfg_side),
             sheet_configs.get_config("HMF", cfg_side),
         )
 

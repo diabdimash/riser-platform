@@ -1,0 +1,9 @@
+# Development and CI on top of the service's own requirements. Pin with:
+#     pip-compile requirements-dev.in        -> requirements-dev.txt
+-c requirements.txt
+
+pytest
+httpx                    # FastAPI's test client
+ruff
+mypy
+pip-tools

@@ -38,19 +38,17 @@ instances. Each public entry point derives the spec from
 """
 
 from .config import DEFAULT_CONDITION
-from .domain import Extraction, Finding, DamageClause, FillResult
+from .domain import DamageClause, Extraction, FillResult, Finding
 from .models import get_spec
 from .notation import (
-    resolve_component,
+    _lower_note,
+    describe_clause,
     describe_finding,
     render_finding_lines,
-    describe_clause,
-    _lower_note,
-    _cap_first,
+    resolve_component,
 )
-from .sheet_configs.routing import NA, ALL
 from .riser_model import get_riser_model
-
+from .sheet_configs.routing import ALL, NA
 
 # Routing lookups go through the RiserModel front door, so model-name
 # normalisation happens in exactly one place instead of once per registry.
@@ -60,6 +58,7 @@ from .riser_model import get_riser_model
 # These stay as module-level helpers rather than threading a RiserModel
 # through fill.py's internals — that plumbing belongs with the wider
 # fill.py cleanup, not here.
+
 
 def routing_lookup(model_name, side, is_mt, damage, location):
     return get_riser_model(model_name).route(side, is_mt, damage, location)
@@ -72,7 +71,9 @@ def routing_lookup_lp(model_name, side, damage, location=None):
 def routing_lookup_ss(model_name, side, damage, location=None):
     return get_riser_model(model_name).route_ss(side, damage, location)
 
+
 import logging
+
 logger = logging.getLogger(__name__)
 
 
@@ -102,8 +103,7 @@ def _spec_from_config(config: dict):
     spec = get_spec(model)
     if spec is None:
         logger.warning(
-            "fill._spec_from_config: config declared unknown model "
-            "%r — falling back to HMF.", model
+            "fill._spec_from_config: config declared unknown model %r — falling back to HMF.", model
         )
         return _DEFAULT_SPEC
     return spec
@@ -111,15 +111,20 @@ def _spec_from_config(config: dict):
 
 # All sub-field keys we know about.
 SUB_FIELD_KEYS = (
-    "wall", "sg_pit", "sg_scor",
-    "isf_pit", "isf_scor",
-    "ltp_pit", "ltp_scor",
+    "wall",
+    "sg_pit",
+    "sg_scor",
+    "isf_pit",
+    "isf_scor",
+    "ltp_pit",
+    "ltp_scor",
 )
 
 
 # ------------------------------------------------------------------------
 # Normalization: resolve aliases, fold LP into MT, drop cross-side qualifiers.
 # ------------------------------------------------------------------------
+
 
 def _classify_lp_clause(clause: DamageClause, side: str, model: str) -> str:
     """Route an LP clause to the correct LTP sub-field using the LP matrix.
@@ -181,7 +186,7 @@ def _normalize_findings(extraction: Extraction, config: dict, warnings: list, sp
         if code == "LP":
             if not template_has_lp:
                 warnings.append(
-                    f"LP finding dropped: this template ({config.get('model','?')} "
+                    f"LP finding dropped: this template ({config.get('model', '?')} "
                     f"{side}) has no Lifting Tool Profile section."
                 )
                 continue
@@ -198,8 +203,8 @@ def _normalize_findings(extraction: Extraction, config: dict, warnings: list, sp
                     lp_transfers.append((ltp_key, zones, clause.condition))
             else:
                 # LP condition-only: Rule 2 inside LP means all LTP zones
-                lp_transfers.append(("ltp_pit",  ["A","B","C"], lp_cond))
-                lp_transfers.append(("ltp_scor", ["A","B","C"], lp_cond))
+                lp_transfers.append(("ltp_pit", ["A", "B", "C"], lp_cond))
+                lp_transfers.append(("ltp_scor", ["A", "B", "C"], lp_cond))
             lp_transfers.append(("__lp_finding__", f, lp_cond))
             continue
 
@@ -210,15 +215,11 @@ def _normalize_findings(extraction: Extraction, config: dict, warnings: list, sp
             # zones forced to A (the SS section has only zone A) and
             # the "Seal Sub" prefix in notes.
             mt_comp = config["components"].get("MT", {})
-            template_supports_ss = (
-                spec.name == "FTH"
-                and side == "Pin"
-                and "wall" in mt_comp
-            )
+            template_supports_ss = spec.name == "FTH" and side == "Pin" and "wall" in mt_comp
             if not template_supports_ss:
                 warnings.append(
                     f"SS finding dropped: this template "
-                    f"({config.get('model','?')} {side}) has no Seal Sub "
+                    f"({config.get('model', '?')} {side}) has no Seal Sub "
                     f"section. SS is FT-H Pin only."
                 )
                 continue
@@ -236,7 +237,10 @@ def _normalize_findings(extraction: Extraction, config: dict, warnings: list, sp
             if ss_damage_clauses:
                 for clause in ss_damage_clauses:
                     routed = routing_lookup_ss(
-                        spec.name, side, clause.damage, clause.location,
+                        spec.name,
+                        side,
+                        clause.damage,
+                        clause.location,
                     )
                     if routed is None:
                         warnings.append(
@@ -251,9 +255,7 @@ def _normalize_findings(extraction: Extraction, config: dict, warnings: list, sp
                             f"is NA on FT-H Pin SS; clause dropped."
                         )
                         continue
-                    ss_transfers.append(
-                        (tuple(routed), clause, clause.condition)
-                    )
+                    ss_transfers.append((tuple(routed), clause, clause.condition))
             else:
                 # SS condition-only (e.g. SS-2#): fill wall(A) with the
                 # condition. This mirrors Rule 2 (no damage = fill all
@@ -274,7 +276,7 @@ def _normalize_findings(extraction: Extraction, config: dict, warnings: list, sp
             if "wall" not in mt_comp:
                 warnings.append(
                     f"FL finding dropped: this template "
-                    f"({config.get('model','?')} {side}) has no Main Tube "
+                    f"({config.get('model', '?')} {side}) has no Main Tube "
                     f"wall section."
                 )
                 continue
@@ -309,8 +311,7 @@ def _normalize_findings(extraction: Extraction, config: dict, warnings: list, sp
 
         if code not in config["components"]:
             warnings.append(
-                f"Finding for '{raw_code}' has no matching section in this "
-                f"template; skipped."
+                f"Finding for '{raw_code}' has no matching section in this template; skipped."
             )
             continue
 
@@ -349,8 +350,7 @@ def _normalize_findings(extraction: Extraction, config: dict, warnings: list, sp
                 # Look up the readable name for the warning text.
                 dname = spec.damage_names.get(clause.damage, clause.damage)
                 warnings.append(
-                    f"{code}: {clause.damage} ({dname}) is Pin-only; "
-                    f"clause dropped on {side} side."
+                    f"{code}: {clause.damage} ({dname}) is Pin-only; clause dropped on {side} side."
                 )
                 continue
 
@@ -398,12 +398,20 @@ def _normalize_findings(extraction: Extraction, config: dict, warnings: list, sp
             normalized._empty_mt_marker = True
         findings.append(normalized)
 
-    return (findings, lp_transfers, worst_lp_cond, ss_transfers,
-            worst_ss_cond, fl_transfers, worst_fl_cond)
+    return (
+        findings,
+        lp_transfers,
+        worst_lp_cond,
+        ss_transfers,
+        worst_ss_cond,
+        fl_transfers,
+        worst_fl_cond,
+    )
 
 
-def _apply_lp_to_mt(findings: list, lp_transfers: list, worst_lp_cond,
-                    config: dict, warnings: list):
+def _apply_lp_to_mt(
+    findings: list, lp_transfers: list, worst_lp_cond, config: dict, warnings: list
+):
     """Merge LP transfers into MT's finding, synthesizing MT if absent.
     Bumps MT's overall condition if LP is more severe, but preserves MT's
     original condition for its own clauses (so MT's own sub-fields don't
@@ -431,8 +439,9 @@ def _apply_lp_to_mt(findings: list, lp_transfers: list, worst_lp_cond,
     return findings
 
 
-def _apply_ss_to_mt(findings: list, ss_transfers: list, worst_ss_cond,
-                    config: dict, warnings: list):
+def _apply_ss_to_mt(
+    findings: list, ss_transfers: list, worst_ss_cond, config: dict, warnings: list
+):
     """Merge SS transfers into MT's finding, synthesizing MT if absent.
 
     SS findings route to the same wall/isf_pit/isf_scor cells as MT
@@ -450,8 +459,7 @@ def _apply_ss_to_mt(findings: list, ss_transfers: list, worst_ss_cond,
 
     mt = next((x for x in findings if x.component == "MT"), None)
     if mt is None:
-        mt = Finding(component="MT", condition=worst_ss_cond,
-                     raw_text="(synthesized from SS)")
+        mt = Finding(component="MT", condition=worst_ss_cond, raw_text="(synthesized from SS)")
         findings.append(mt)
         # For a purely SS-synthesized MT, Rule 2's per-cell baseline
         # must stay at DEFAULT_CONDITION (2). SS specifies which cells
@@ -467,20 +475,17 @@ def _apply_ss_to_mt(findings: list, ss_transfers: list, worst_ss_cond,
         # already saved by _apply_lp_to_mt.
         if not hasattr(mt, "_own_condition"):
             mt._own_condition = mt.condition
-        if worst_ss_cond is not None and (
-            mt.condition is None or worst_ss_cond > mt.condition
-        ):
+        if worst_ss_cond is not None and (mt.condition is None or worst_ss_cond > mt.condition):
             mt.condition = worst_ss_cond
 
     mt._ss_transfers = list(ss_transfers)
-    mt._ss_findings = [
-        item[1] for item in ss_transfers if item[0] == "__ss_finding__"
-    ]
+    mt._ss_findings = [item[1] for item in ss_transfers if item[0] == "__ss_finding__"]
     return findings
 
 
-def _apply_fl_to_mt(findings: list, fl_transfers: list, worst_fl_cond,
-                    config: dict, warnings: list):
+def _apply_fl_to_mt(
+    findings: list, fl_transfers: list, worst_fl_cond, config: dict, warnings: list
+):
     """Merge FL (Flange) transfers into MT's finding, synthesizing MT if absent.
 
     FL is a pseudo-component (sister to LP/SS) on both sides and both models.
@@ -494,29 +499,25 @@ def _apply_fl_to_mt(findings: list, fl_transfers: list, worst_fl_cond,
 
     mt = next((x for x in findings if x.component == "MT"), None)
     if mt is None:
-        mt = Finding(component="MT", condition=worst_fl_cond,
-                     raw_text="(synthesized from FL)")
+        mt = Finding(component="MT", condition=worst_fl_cond, raw_text="(synthesized from FL)")
         findings.append(mt)
         if not hasattr(mt, "_own_condition"):
             mt._own_condition = DEFAULT_CONDITION
     else:
         if not hasattr(mt, "_own_condition"):
             mt._own_condition = mt.condition
-        if worst_fl_cond is not None and (
-            mt.condition is None or worst_fl_cond > mt.condition
-        ):
+        if worst_fl_cond is not None and (mt.condition is None or worst_fl_cond > mt.condition):
             mt.condition = worst_fl_cond
 
     mt._fl_transfers = list(fl_transfers)
-    mt._fl_findings = [
-        item[1] for item in fl_transfers if item[0] == "__fl_finding__"
-    ]
+    mt._fl_findings = [item[1] for item in fl_transfers if item[0] == "__fl_finding__"]
     return findings
 
 
 # ------------------------------------------------------------------------
 # Rule 1: fill cells for components that were never mentioned.
 # ------------------------------------------------------------------------
+
 
 def _apply_rule_1(mentioned_codes: set, config: dict, cell_values: dict):
     """Fill unmentioned-component sections with 5s + 'not inspected' notes.
@@ -543,6 +544,7 @@ def _apply_rule_1(mentioned_codes: set, config: dict, cell_values: dict):
 # Header / meta / RFID handling.
 # ------------------------------------------------------------------------
 
+
 def _fill_meta(extraction: Extraction, config: dict, cell_values: dict):
     """Write joint number + RFID into header cells, and RH notes."""
     if extraction.joint_number:
@@ -565,6 +567,7 @@ def _fill_meta(extraction: Extraction, config: dict, cell_values: dict):
 # ------------------------------------------------------------------------
 # Notes-text augmentation for IW/OW.
 # ------------------------------------------------------------------------
+
 
 def _describe_ss_clause(clause: DamageClause, spec) -> str:
     """Render an SS clause for the notes cell.
@@ -617,7 +620,7 @@ def _notes_with_annotations(finding: Finding, side: str = "Box", spec=None) -> s
     e.g. FT-H's DPG renders as "dowel pin groove" only when the FT-H
     spec is passed. Defaults to HMF if None.
     """
-    is_mt = (finding.component == "MT")
+    is_mt = finding.component == "MT"
     if not is_mt:
         return describe_finding(finding, spec=spec)
 
@@ -649,9 +652,8 @@ def _notes_with_annotations(finding: Finding, side: str = "Box", spec=None) -> s
     inferred_line = None
     if getattr(finding, "_empty_mt_marker", False) and (ss_findings or fl_findings):
         from .notation import _DEFAULT_FIT_PHRASE
-        inferred_line = (
-            f"Condition {DEFAULT_CONDITION}: {mt_prefix} - {_DEFAULT_FIT_PHRASE}"
-        )
+
+        inferred_line = f"Condition {DEFAULT_CONDITION}: {mt_prefix} - {_DEFAULT_FIT_PHRASE}"
 
     pool = []
     # MT body contributes ONLY its damage clauses here. When it has damage,
@@ -684,6 +686,7 @@ def _notes_with_annotations(finding: Finding, side: str = "Box", spec=None) -> s
 # Per-component fill: Rule 2 / 3 / 4 / 5.
 # ------------------------------------------------------------------------
 
+
 def _summarize_clauses(f) -> str:
     """One-line clause summary for warning messages.
 
@@ -711,7 +714,7 @@ def _fill_component(f: Finding, config: dict, cell_values: dict, warnings: list,
     code = f.component
     comp = config["components"][code]
     side = config["side"]
-    is_mt = (code == "MT")
+    is_mt = code == "MT"
     overall_cell_cond = f.condition if f.condition is not None else DEFAULT_CONDITION
 
     # Condition 0 = component is missing → fill everything with 5
@@ -770,9 +773,17 @@ def _fill_component(f: Finding, config: dict, cell_values: dict, warnings: list,
     _apply_fl_transfers(f, comp, cell_values, warnings)
 
 
-def _apply_clause(f: Finding, clause: DamageClause, comp: dict,
-                  side: str, is_mt: bool, overall_cond: int,
-                  cell_values: dict, warnings: list, spec):
+def _apply_clause(
+    f: Finding,
+    clause: DamageClause,
+    comp: dict,
+    side: str,
+    is_mt: bool,
+    overall_cond: int,
+    cell_values: dict,
+    warnings: list,
+    spec,
+):
     """Apply one damage clause to the component's sub-fields.
 
     Uses clause.condition (per-clause) for cell values, not overall_cond.
@@ -811,8 +822,7 @@ def _apply_clause(f: Finding, clause: DamageClause, comp: dict,
     # Expand the ALL sentinel to every sub-field the component actually has
     if target_keys == ALL:
         target_keys = [
-            k for k in comp
-            if k not in ("overall", "notes", "name") and isinstance(comp[k], dict)
+            k for k in comp if k not in ("overall", "notes", "name") and isinstance(comp[k], dict)
         ]
 
     # Determine the zones to fill. Rule 5 fallbacks:
@@ -876,8 +886,9 @@ def _apply_clause(f: Finding, clause: DamageClause, comp: dict,
             )
 
 
-def _rule5_fallback_zones(clause: DamageClause, target_keys: list,
-                          side: str, is_mt: bool, warnings: list, comp_code: str):
+def _rule5_fallback_zones(
+    clause: DamageClause, target_keys: list, side: str, is_mt: bool, warnings: list, comp_code: str
+):
     """Return the zones to fill when a clause has no zones.
 
     Per standard 8.3 Rule 5:
@@ -891,10 +902,10 @@ def _rule5_fallback_zones(clause: DamageClause, target_keys: list,
         return ["C"]  # safety net; normalization should have set this already
     warnings.append(
         f"{comp_code}: Rule 5 fallback applied for {clause.damage}"
-        f"{' '+loc if loc else ''} (no zones given)."
+        f"{' ' + loc if loc else ''} (no zones given)."
     )
     if loc == "SG":
-        return ["A", "B"]         # Box SG only has A,B
+        return ["A", "B"]  # Box SG only has A,B
     if loc == "TB":
         return ["A", "B", "C"]
     # No location: fill all zones of every target sub-field.
@@ -912,8 +923,7 @@ def _apply_lp_transfers(f: Finding, comp: dict, cell_values: dict, warnings: lis
             continue  # sentinel for notes, not a real cell transfer
         if ltp_key not in comp:
             warnings.append(
-                f"MT: LTP sub-field '{ltp_key}' not in this template; "
-                f"LP finding skipped."
+                f"MT: LTP sub-field '{ltp_key}' not in this template; LP finding skipped."
             )
             continue
         available = comp[ltp_key]
@@ -945,8 +955,7 @@ def _apply_ss_transfers(f: Finding, comp: dict, cell_values: dict, warnings: lis
         for ck in cell_keys:
             if ck not in comp:
                 warnings.append(
-                    f"MT: SS routed to sub-field '{ck}' not in this "
-                    f"template; SS clause skipped."
+                    f"MT: SS routed to sub-field '{ck}' not in this template; SS clause skipped."
                 )
                 continue
             available = comp[ck]
@@ -955,8 +964,7 @@ def _apply_ss_transfers(f: Finding, comp: dict, cell_values: dict, warnings: lis
             # zones appear only in the rendered notes text.
             if "A" not in available:
                 warnings.append(
-                    f"MT: sub-field '{ck}' has no zone A in this "
-                    f"template; SS clause skipped."
+                    f"MT: sub-field '{ck}' has no zone A in this template; SS clause skipped."
                 )
                 continue
             existing = cell_values.get(available["A"], 0)
@@ -981,15 +989,13 @@ def _apply_fl_transfers(f: Finding, comp: dict, cell_values: dict, warnings: lis
         for ck in cell_keys:
             if ck not in comp:
                 warnings.append(
-                    f"MT: FL routed to sub-field '{ck}' not in this "
-                    f"template; FL clause skipped."
+                    f"MT: FL routed to sub-field '{ck}' not in this template; FL clause skipped."
                 )
                 continue
             available = comp[ck]
             if "A" not in available:
                 warnings.append(
-                    f"MT: sub-field '{ck}' has no zone A in this "
-                    f"template; FL clause skipped."
+                    f"MT: sub-field '{ck}' has no zone A in this template; FL clause skipped."
                 )
                 continue
             existing = cell_values.get(available["A"], 0)
@@ -999,6 +1005,7 @@ def _apply_fl_transfers(f: Finding, comp: dict, cell_values: dict, warnings: lis
 # ------------------------------------------------------------------------
 # Public entry point.
 # ------------------------------------------------------------------------
+
 
 def render_finding_portions(findings, config, spec):
     """Map each finding's raw marking -> the exact text it contributes to
@@ -1034,17 +1041,18 @@ def render_finding_portions(findings, config, spec):
             ss = getattr(f, "_ss_findings", None) or []
             fl = getattr(f, "_fl_findings", None) or []
             if has_dmg:
-                portion[rt] = joined(f, prefix=mt_prefix); kept.add(rt)
+                portion[rt] = joined(f, prefix=mt_prefix)
+                kept.add(rt)
             elif not lp and not ss and not fl:
-                portion[rt] = describe_finding(f, prefix=mt_prefix, spec=spec); kept.add(rt)
+                portion[rt] = describe_finding(f, prefix=mt_prefix, spec=spec)
+                kept.add(rt)
             elif getattr(f, "_empty_mt_marker", False) and (ss or fl):
                 # Explicit empty "MT-" with SS folded in: this row's
                 # contribution to the cell is the inferred baseline line
                 # (same one the sheet leads with), not a blank.
                 from .notation import _DEFAULT_FIT_PHRASE
-                portion[rt] = (
-                    f"Condition {DEFAULT_CONDITION}: {mt_prefix} - {_DEFAULT_FIT_PHRASE}"
-                )
+
+                portion[rt] = f"Condition {DEFAULT_CONDITION}: {mt_prefix} - {_DEFAULT_FIT_PHRASE}"
                 kept.add(rt)
             elif not rt.startswith("(synthesized"):
                 # MT body has only free-text notes (no damage) with LP/SS/FL
@@ -1054,19 +1062,19 @@ def render_finding_portions(findings, config, spec):
                 portion[rt] = joined(f, prefix=mt_prefix) if has_note else ""
                 kept.add(rt)
             for lpf in lp:
-                portion[lpf.raw_text or ""] = joined(
-                    lpf, prefix="Lifting Tool Profile")
+                portion[lpf.raw_text or ""] = joined(lpf, prefix="Lifting Tool Profile")
                 kept.add(lpf.raw_text or "")
             for ssf in ss:
                 portion[ssf.raw_text or ""] = joined(
-                    ssf, prefix="Seal Sub",
-                    clause_renderer=_describe_ss_clause)
+                    ssf, prefix="Seal Sub", clause_renderer=_describe_ss_clause
+                )
                 kept.add(ssf.raw_text or "")
             for flf in fl:
                 portion[flf.raw_text or ""] = joined(flf, prefix="Flange")
                 kept.add(flf.raw_text or "")
         else:
-            portion[rt] = describe_finding(f, spec=spec); kept.add(rt)
+            portion[rt] = describe_finding(f, spec=spec)
+            kept.add(rt)
 
     dropped = set()
     for f in findings:
@@ -1091,9 +1099,8 @@ def build_fill(extraction: Extraction, config: dict) -> FillResult:
 
     _fill_meta(extraction, config, cell_values)
 
-    (findings, lp_transfers, worst_lp, ss_transfers, worst_ss,
-     fl_transfers, worst_fl) = _normalize_findings(
-        extraction, config, warnings, spec
+    (findings, lp_transfers, worst_lp, ss_transfers, worst_ss, fl_transfers, worst_fl) = (
+        _normalize_findings(extraction, config, warnings, spec)
     )
     findings = _apply_lp_to_mt(findings, lp_transfers, worst_lp, config, warnings)
     findings = _apply_ss_to_mt(findings, ss_transfers, worst_ss, config, warnings)
@@ -1206,14 +1213,12 @@ def build_rh_side_fill(extraction, side_config):
             continue
         if resolved in spec.box_only_components and side != "Box":
             warnings.append(
-                f"{resolved}: this component is Box-only; finding dropped "
-                f"on the {side} side."
+                f"{resolved}: this component is Box-only; finding dropped on the {side} side."
             )
             continue
         if resolved in spec.pin_only_components and side != "Pin":
             warnings.append(
-                f"{resolved}: this component is Pin-only; finding dropped "
-                f"on the {side} side."
+                f"{resolved}: this component is Pin-only; finding dropped on the {side} side."
             )
             continue
         all_findings.append(f)
@@ -1232,8 +1237,7 @@ def build_rh_side_fill(extraction, side_config):
         all_findings.sort(key=lambda f: -(_effective_cond(f) or 0))
 
         # Worst condition: 0 → 5; NA findings excluded entirely.
-        conditions = [c for c in (_effective_cond(f) for f in all_findings)
-                      if c is not None]
+        conditions = [c for c in (_effective_cond(f) for f in all_findings) if c is not None]
         worst = max(conditions) if conditions else None
         if worst is not None:
             cell_values[rh_comp["overall"]] = worst
@@ -1256,9 +1260,7 @@ def build_rh_side_fill(extraction, side_config):
             # picks "Riser Guard, no buoyancy" / "Slick Joint, no buoyancy"
             # automatically when applicable, falling back to the row label.
             if resolved == "BM":
-                notes_lines.append(
-                    describe_finding(f, prefix="Buoyancy Module", spec=spec)
-                )
+                notes_lines.append(describe_finding(f, prefix="Buoyancy Module", spec=spec))
                 continue
 
             name = all_names.get(resolved, f.component)
@@ -1281,9 +1283,7 @@ def build_rh_side_fill(extraction, side_config):
             # Free-text notes on condition-only clauses (no damage code).
             # Used heavily by SL/ARK findings (e.g. `SL-4# <NOT ENGAGED>`),
             # where the failure mode is in the note rather than a damage code.
-            condition_only_clauses = [
-                c for c in f.clauses if not c.damage and c.note
-            ]
+            condition_only_clauses = [c for c in f.clauses if not c.damage and c.note]
 
             # Format: "Condition X: Name - description" per clause/note.
             # Mirrors the MT/LP/SS section formatting on the same sheet,
@@ -1294,14 +1294,10 @@ def build_rh_side_fill(extraction, side_config):
             # the dash separator too rather than the old parens form.
             for c in damage_clauses:
                 c_cond = c.condition if c.condition is not None else cond
-                notes_lines.append(
-                    f"Condition {c_cond}: {name} - {describe_clause(c, spec=spec)}"
-                )
+                notes_lines.append(f"Condition {c_cond}: {name} - {describe_clause(c, spec=spec)}")
             for c in condition_only_clauses:
                 c_cond = c.condition if c.condition is not None else cond
-                notes_lines.append(
-                    f"Condition {c_cond}: {name} - {_lower_note(c.note)}"
-                )
+                notes_lines.append(f"Condition {c_cond}: {name} - {_lower_note(c.note)}")
 
             if not damage_clauses and not condition_only_clauses:
                 # Clean baseline — no damage codes, no free-text notes.
@@ -1312,9 +1308,8 @@ def build_rh_side_fill(extraction, side_config):
                 # components render inline (not through describe_finding).
                 if cond in (1, 2) and len(f.clauses) <= 1:
                     from .notation import _DEFAULT_FIT_PHRASE
-                    notes_lines.append(
-                        f"Condition {cond}: {name} - {_DEFAULT_FIT_PHRASE}"
-                    )
+
+                    notes_lines.append(f"Condition {cond}: {name} - {_DEFAULT_FIT_PHRASE}")
                 else:
                     notes_lines.append(f"Condition {cond}: {name}")
 
@@ -1393,8 +1388,7 @@ def build_maintube_fill(rh_box_ex, rh_pin_ex, mt_config):
                 continue
             # Resolve aliases so RG findings show up here too.
             bm_findings = [
-                f for f in ex.findings
-                if resolve_component(f.component or "", spec).upper() == "BM"
+                f for f in ex.findings if resolve_component(f.component or "", spec).upper() == "BM"
             ]
             for f in bm_findings:
                 eff_cond = 5 if f.condition == 0 else f.condition
@@ -1403,9 +1397,7 @@ def build_maintube_fill(rh_box_ex, rh_pin_ex, mt_config):
                 # The MainTube BM row header already says "Buoyancy Module"
                 # so no fallback prefix is needed; describe_finding picks
                 # the RG/Slick prefix automatically when applicable.
-                notes_lines.append(
-                    f"{side_label}:\n{describe_finding(f, spec=spec)}"
-                )
+                notes_lines.append(f"{side_label}:\n{describe_finding(f, spec=spec)}")
 
         if all_conditions:
             cell_values[bm_mt["condition"]] = max(all_conditions)
@@ -1421,10 +1413,7 @@ def build_maintube_fill(rh_box_ex, rh_pin_ex, mt_config):
         for side_label, ex in [("Box", rh_box_ex), ("Pin", rh_pin_ex)]:
             if ex is None:
                 continue
-            ec_findings = [
-                f for f in ex.findings
-                if (f.component or "").upper() == "EC"
-            ]
+            ec_findings = [f for f in ex.findings if (f.component or "").upper() == "EC"]
             for f in ec_findings:
                 eff_cond = 5 if f.condition == 0 else f.condition
                 if eff_cond is not None and not getattr(f, "_not_installed", False):
@@ -1437,13 +1426,17 @@ def build_maintube_fill(rh_box_ex, rh_pin_ex, mt_config):
                     )
                     continue
                 if f.condition == 0:
-                    notes_lines.append(f"{side_label}:\nCondition 5: External Coating - component is missing")
+                    notes_lines.append(
+                        f"{side_label}:\nCondition 5: External Coating - component is missing"
+                    )
                     continue
                 cond = f.condition if f.condition is not None else "?"
                 ec_damage = [c for c in f.clauses if c.damage]
                 if ec_damage:
                     descs = [describe_clause(c, spec=spec) for c in ec_damage]
-                    notes_lines.append(f"{side_label}:\nCondition {cond}: External Coating - {'; '.join(descs)}")
+                    notes_lines.append(
+                        f"{side_label}:\nCondition {cond}: External Coating - {'; '.join(descs)}"
+                    )
                 else:
                     # Clean baseline — apply the default fit-phrase
                     # when condition is 1 or 2 and the finding is a
@@ -1452,14 +1445,13 @@ def build_maintube_fill(rh_box_ex, rh_pin_ex, mt_config):
                     # so we apply the rule directly here.
                     if cond in (1, 2) and len(f.clauses) <= 1:
                         from .notation import _DEFAULT_FIT_PHRASE
+
                         notes_lines.append(
                             f"{side_label}:\nCondition {cond}: External Coating "
                             f"- {_DEFAULT_FIT_PHRASE}"
                         )
                     else:
-                        notes_lines.append(
-                            f"{side_label}:\nCondition {cond}: External Coating"
-                        )
+                        notes_lines.append(f"{side_label}:\nCondition {cond}: External Coating")
 
         if all_conditions:
             cell_values[ec_mt["condition"]] = max(all_conditions)

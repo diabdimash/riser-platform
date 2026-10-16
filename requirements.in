@@ -1,0 +1,21 @@
+# What the service needs to run. Edit this, then pin:
+#     pip-compile requirements.in            -> requirements.txt
+# Deployments install requirements.txt, so every build gets the same versions.
+
+# Domain core
+anthropic
+openpyxl
+Pillow
+requests
+
+# Service
+fastapi
+uvicorn[standard]
+python-multipart
+jinja2
+psycopg[binary,pool]
+google-api-python-client
+google-auth
+google-auth-oauthlib     # testing only: Drive as a person (ADR-0013)
+PyJWT[crypto]            # ES256/RS256 sign-in tokens need the crypto extra
+python-dotenv            # local .env only

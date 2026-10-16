@@ -14,8 +14,7 @@ Endpoints used:
 
 import logging
 import time
-from pathlib import Path
-from typing import Optional, Dict, List, Any
+from typing import Dict, List, Optional
 
 import requests
 
@@ -29,8 +28,8 @@ RETRY_BACKOFF = 2  # seconds, doubled each retry
 
 class MeritAPIError(Exception):
     """Raised when a Merit API call fails after retries."""
-    def __init__(self, message: str, status_code: int = None,
-                 endpoint: str = None):
+
+    def __init__(self, message: str, status_code: int = None, endpoint: str = None):
         self.status_code = status_code
         self.endpoint = endpoint
         super().__init__(message)
@@ -73,15 +72,16 @@ class MeritClient:
         sites = []
         for account in accounts:
             for site in account.get("sites", []):
-                sites.append({
-                    "id": site.get("id"),
-                    "name": site.get("name"),
-                    "account": account.get("name", ""),
-                    "account_id": account.get("id"),
-                })
+                sites.append(
+                    {
+                        "id": site.get("id"),
+                        "name": site.get("name"),
+                        "account": account.get("name", ""),
+                        "account_id": account.get("id"),
+                    }
+                )
 
-        logger.info("Found %d sites across %d accounts",
-                     len(sites), len(accounts))
+        logger.info("Found %d sites across %d accounts", len(sites), len(accounts))
         return sites
 
     # ------------------------------------------------------------------
@@ -138,8 +138,7 @@ class MeritClient:
                 logger.info("Riser '%s' → %s", serial_number, riser_id)
                 return riser_id
 
-        logger.warning("Riser with serial '%s' not found at site %s",
-                       serial_number, site_id)
+        logger.warning("Riser with serial '%s' not found at site %s", serial_number, site_id)
         return None
 
     def build_riser_lookup(self, site_id: str) -> Dict[str, str]:
@@ -160,8 +159,7 @@ class MeritClient:
     # Inspections
     # ------------------------------------------------------------------
 
-    def create_inspection(self, riser_id: str,
-                          inspection_type: str = "standard") -> Dict:
+    def create_inspection(self, riser_id: str, inspection_type: str = "standard") -> Dict:
         """Create a new blank inspection for a riser.
 
         Merit generates the inspection UUID. Returns the full template dict
@@ -197,8 +195,12 @@ class MeritClient:
                 endpoint="getNewInspection",
             )
 
-        logger.info("Created inspection %s for riser %s (type=%s)",
-                     inspection.get("id", "?"), riser_id, inspection_type)
+        logger.info(
+            "Created inspection %s for riser %s (type=%s)",
+            inspection.get("id", "?"),
+            riser_id,
+            inspection_type,
+        )
         return data
 
     def save_inspection(self, payload: Dict) -> bool:
@@ -207,9 +209,7 @@ class MeritClient:
         Sends the payload EXACTLY as built by build_merit_payload —
         wrapped in {"data": {"inspection": {...}}}. No modifications.
         """
-        inspection_id = (payload.get("data", {})
-                                .get("inspection", {})
-                                .get("id", "?"))
+        inspection_id = payload.get("data", {}).get("inspection", {}).get("id", "?")
 
         # No copy of the payload is written to disk here. The desktop app did
         # that for debugging; on a server it would leave inspection data in
@@ -234,8 +234,7 @@ class MeritClient:
         params = {"id": inspection_id, "_": _timestamp()}
         return self._get(url, params=params)
 
-    def search_inspections(self, site_ids: List[str],
-                           count: int = 300) -> List[Dict]:
+    def search_inspections(self, site_ids: List[str], count: int = 300) -> List[Dict]:
         """Search inspections across one or more sites."""
         url = f"{self.base_url}/searchInspections"
         payload = {
@@ -300,8 +299,7 @@ class MeritClient:
                 # Auth failure — don't retry
                 if resp.status_code in (401, 403):
                     raise MeritAPIError(
-                        f"Authentication rejected (HTTP {resp.status_code}). "
-                        f"Re-login required.",
+                        f"Authentication rejected (HTTP {resp.status_code}). Re-login required.",
                         status_code=resp.status_code,
                         endpoint=url,
                     )
@@ -314,7 +312,10 @@ class MeritClient:
                         error_body = "(could not read response)"
                     logger.error(
                         "%s %s → HTTP %d: %s",
-                        method, url, resp.status_code, error_body,
+                        method,
+                        url,
+                        resp.status_code,
+                        error_body,
                     )
                     raise MeritAPIError(
                         f"HTTP {resp.status_code}: {error_body}",
@@ -326,10 +327,14 @@ class MeritClient:
                 if resp.status_code >= 500:
                     logger.warning(
                         "%s %s → HTTP %d (attempt %d/%d)",
-                        method, url, resp.status_code, attempt, MAX_RETRIES,
+                        method,
+                        url,
+                        resp.status_code,
+                        attempt,
+                        MAX_RETRIES,
                     )
                     last_error = f"HTTP {resp.status_code}"
-                    time.sleep(RETRY_BACKOFF ** attempt)
+                    time.sleep(RETRY_BACKOFF**attempt)
                     continue
 
                 # Success — parse JSON
@@ -340,13 +345,20 @@ class MeritClient:
                     return {"success": True}
 
             except requests.exceptions.Timeout:
-                logger.warning("Timeout on %s %s (attempt %d/%d)",
-                               method, url, attempt, MAX_RETRIES)
+                logger.warning(
+                    "Timeout on %s %s (attempt %d/%d)", method, url, attempt, MAX_RETRIES
+                )
                 last_error = "timeout"
 
             except requests.exceptions.ConnectionError as e:
-                logger.warning("Connection error on %s %s: %s (attempt %d/%d)",
-                               method, url, e, attempt, MAX_RETRIES)
+                logger.warning(
+                    "Connection error on %s %s: %s (attempt %d/%d)",
+                    method,
+                    url,
+                    e,
+                    attempt,
+                    MAX_RETRIES,
+                )
                 last_error = str(e)
 
             except requests.exceptions.RequestException as e:
@@ -354,10 +366,9 @@ class MeritClient:
                 return None
 
             if attempt < MAX_RETRIES:
-                time.sleep(RETRY_BACKOFF ** attempt)
+                time.sleep(RETRY_BACKOFF**attempt)
 
-        logger.error("Failed after %d attempts: %s %s (%s)",
-                     MAX_RETRIES, method, url, last_error)
+        logger.error("Failed after %d attempts: %s %s (%s)", MAX_RETRIES, method, url, last_error)
         return None
 
 

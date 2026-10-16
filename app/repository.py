@@ -20,13 +20,13 @@ from __future__ import annotations
 import copy
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta, timezone
-from typing import Optional, Protocol
-
+from datetime import UTC, datetime, timedelta
+from typing import Protocol
 
 # ---------------------------------------------------------------------------
 # Records
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class Project:
@@ -39,12 +39,12 @@ class Project:
     # spreadsheets are filed. The second is resolved on first use — a
     # subfolder of the first, so access is inherited rather than granted
     # separately (see the schema).
-    drive_folder_id: Optional[str] = None
-    output_drive_folder_id: Optional[str] = None
+    drive_folder_id: str | None = None
+    output_drive_folder_id: str | None = None
 
     # The Merit site this project's joints are uploaded to. Nothing is
     # uploaded until it is set.
-    merit_site_id: Optional[str] = None
+    merit_site_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -52,18 +52,18 @@ class Joint:
     id: str
     project_id: str
     short_number: str
-    serial_number: Optional[str] = None
+    serial_number: str | None = None
 
 
 @dataclass(frozen=True)
 class Photo:
     id: str
     joint_id: str
-    filename: Optional[str] = None
-    drive_file_id: Optional[str] = None
-    type: Optional[str] = None
+    filename: str | None = None
+    drive_file_id: str | None = None
+    type: str | None = None
     # Drive's content marker when last seen; what cached images are keyed on.
-    drive_version: Optional[str] = None
+    drive_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -74,18 +74,19 @@ class ExtractionRecord:
     database, so this carries whatever came back rather than what was asked
     for.
     """
+
     id: str
     photo_id: str
     version: int
     source: str
     findings: dict
-    photo_type: Optional[str] = None
-    raw_response: Optional[str] = None
-    operator_id: Optional[str] = None
-    vision_model: Optional[str] = None
-    created_at: Optional[datetime] = None
+    photo_type: str | None = None
+    raw_response: str | None = None
+    operator_id: str | None = None
+    vision_model: str | None = None
+    created_at: datetime | None = None
     # The Drive content this was read from (vision_model rows only).
-    drive_version: Optional[str] = None
+    drive_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -96,12 +97,12 @@ class SheetRecord:
     content_hash: str
     built_from: list = field(default_factory=list)
     generated_by: str = "system"
-    drive_file_id: Optional[str] = None
+    drive_file_id: str | None = None
     # Approval is recorded on the sheet, not inferred from anything else. A
     # null approver on an approved sheet means the system approved it
     # (Autonomous, no warnings); an unapproved sheet has no approved_at.
-    approved_at: Optional[datetime] = None
-    approved_by: Optional[str] = None
+    approved_at: datetime | None = None
+    approved_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -120,17 +121,18 @@ class MeritUpload:
     The record exists before the send so that a crash cannot leave Merit
     holding an inspection this system has no memory of making.
     """
+
     id: str
     joint_id: str
     status: str
     riser_id: str
     sheets: list
-    inspection_id: Optional[str] = None
-    payload: Optional[dict] = None
-    error: Optional[str] = None
-    uploaded_by: Optional[str] = None
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
+    inspection_id: str | None = None
+    payload: dict | None = None
+    error: str | None = None
+    uploaded_by: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -141,21 +143,22 @@ class JointOverview:
     thirty seconds and a project can hold hundreds of joints; assembling this
     from per-joint reads would be thousands of round trips per refresh.
     """
+
     joint_id: str
     short_number: str
-    serial_number: Optional[str]
-    photos: int                 # photos on record, not removed
-    photos_read: int            # of those, read at their current content
-    photo_types: tuple          # types with findings, sorted
-    edited: bool                # an operator has corrected something
+    serial_number: str | None
+    photos: int  # photos on record, not removed
+    photos_read: int  # of those, read at their current content
+    photo_types: tuple  # types with findings, sorted
+    edited: bool  # an operator has corrected something
     finding_count: int
-    warning_count: int          # top-level and per-finding, as the gate counts
-    max_condition: Optional[int]
-    sheet_types: tuple          # current sheet types, sorted
-    all_approved: bool          # every current sheet approved
-    merit_status: Optional[str] # latest upload attempt, if any
-    claimed_by: Optional[str]
-    claimed_by_email: Optional[str] = None
+    warning_count: int  # top-level and per-finding, as the gate counts
+    max_condition: int | None
+    sheet_types: tuple  # current sheet types, sorted
+    all_approved: bool  # every current sheet approved
+    merit_status: str | None  # latest upload attempt, if any
+    claimed_by: str | None
+    claimed_by_email: str | None = None
 
 
 class UploadInProgress(Exception):
@@ -183,8 +186,7 @@ class Repository(Protocol):
 
     # -- projects and joints ------------------------------------------------
 
-    def get_project(self, project_id: str) -> Optional[Project]:
-        ...
+    def get_project(self, project_id: str) -> Project | None: ...
 
     def get_or_create_joint(self, project_id: str, short_number: str) -> Joint:
         """Joints appear when their first photo does, so this is upsert-shaped.
@@ -203,7 +205,7 @@ class Repository(Protocol):
         """
         ...
 
-    def member_role(self, project_id: str, operator_id: str) -> Optional[str]:
+    def member_role(self, project_id: str, operator_id: str) -> str | None:
         """This operator's role in this project, or None if not a member.
 
         The backend connects as the service role and therefore bypasses
@@ -221,11 +223,9 @@ class Repository(Protocol):
         """
         ...
 
-    def is_system_admin(self, operator_id: str) -> bool:
-        ...
+    def is_system_admin(self, operator_id: str) -> bool: ...
 
-    def add_system_admin(self, operator_id: str) -> None:
-        ...
+    def add_system_admin(self, operator_id: str) -> None: ...
 
     def projects_for(self, operator_id: str) -> list:
         """``[(Project, role)]`` — every active project this operator is in."""
@@ -235,18 +235,21 @@ class Repository(Protocol):
         """A :class:`JointOverview` per joint, ordered by short number."""
         ...
 
-    def create_project(self, name: str, riser_model: str,
-                       autonomy: str = "assisted",
-                       drive_folder_id: Optional[str] = None,
-                       output_drive_folder_id: Optional[str] = None,
-                       merit_site_id: Optional[str] = None) -> Project:
-        ...
+    def create_project(
+        self,
+        name: str,
+        riser_model: str,
+        autonomy: str = "assisted",
+        drive_folder_id: str | None = None,
+        output_drive_folder_id: str | None = None,
+        merit_site_id: str | None = None,
+    ) -> Project: ...
 
     def emails_for(self, operator_ids: list) -> dict:
         """``{operator_id: email}`` for showing people by name, not id."""
         ...
 
-    def operator_id_for_email(self, email: str) -> Optional[str]:
+    def operator_id_for_email(self, email: str) -> str | None:
         """The Supabase auth user with this email, if there is one.
 
         Operators are created by Supabase Auth, not by this system; this is
@@ -258,7 +261,7 @@ class Repository(Protocol):
         """Every joint in the project, for the review queue."""
         ...
 
-    def find_joint(self, project_id: str, short_number: str) -> Optional[Joint]:
+    def find_joint(self, project_id: str, short_number: str) -> Joint | None:
         """The joint, if it exists. Never creates one.
 
         Reads must not create: a page asked about a joint that does not exist
@@ -266,8 +269,7 @@ class Repository(Protocol):
         """
         ...
 
-    def get_joint(self, joint_id: str) -> Optional[Joint]:
-        ...
+    def get_joint(self, joint_id: str) -> Joint | None: ...
 
     def photos_for(self, joint_id: str) -> list:
         """The joint's photos still in Drive, oldest first."""
@@ -298,21 +300,20 @@ class Repository(Protocol):
     def add_photo(
         self,
         joint_id: str,
-        filename: Optional[str] = None,
-        drive_file_id: Optional[str] = None,
-    ) -> Photo:
-        ...
+        filename: str | None = None,
+        drive_file_id: str | None = None,
+    ) -> Photo: ...
 
     def add_extraction(
         self,
         photo_id: str,
         source: str,
         findings: dict,
-        photo_type: Optional[str] = None,
-        raw_response: Optional[str] = None,
-        operator_id: Optional[str] = None,
-        vision_model: Optional[str] = None,
-        drive_version: Optional[str] = None,
+        photo_type: str | None = None,
+        raw_response: str | None = None,
+        operator_id: str | None = None,
+        vision_model: str | None = None,
+        drive_version: str | None = None,
     ) -> ExtractionRecord:
         """Append a version. Never updates an existing one — see ADR-0008.
 
@@ -323,7 +324,7 @@ class Repository(Protocol):
 
     # -- reconcile ----------------------------------------------------------
 
-    def get_photo_by_drive_id(self, drive_file_id: str) -> Optional[Photo]:
+    def get_photo_by_drive_id(self, drive_file_id: str) -> Photo | None:
         """The photo a Drive file corresponds to, if we have seen it.
 
         This is the lookup that makes the identity decision pay: a renamed
@@ -334,8 +335,8 @@ class Repository(Protocol):
     def set_photo_drive_state(
         self,
         photo_id: str,
-        drive_version: Optional[str] = None,
-        filename: Optional[str] = None,
+        drive_version: str | None = None,
+        filename: str | None = None,
         removed: bool = False,
     ) -> None:
         """Record what Drive now says about a photo we already know."""
@@ -344,10 +345,9 @@ class Repository(Protocol):
     def set_project_sync(
         self,
         project_id: str,
-        drive_change_token: Optional[str],
-        error: Optional[str] = None,
-    ) -> None:
-        ...
+        drive_change_token: str | None,
+        error: str | None = None,
+    ) -> None: ...
 
     def list_active_projects(self) -> list:
         """Every project not archived. What the unattended pass iterates."""
@@ -357,7 +357,7 @@ class Repository(Protocol):
         """The project's whole trail, oldest first. Feeds the off-site copy."""
         ...
 
-    def get_project_sync(self, project_id: str) -> Optional[str]:
+    def get_project_sync(self, project_id: str) -> str | None:
         """The Drive change token stored by the last reconcile, or None.
 
         None means the project has never been reconciled, which is what sends
@@ -366,10 +366,9 @@ class Repository(Protocol):
         """
         ...
 
-    def get_photo(self, photo_id: str) -> Optional[Photo]:
-        ...
+    def get_photo(self, photo_id: str) -> Photo | None: ...
 
-    def get_photo_drive_version(self, photo_id: str) -> Optional[str]:
+    def get_photo_drive_version(self, photo_id: str) -> str | None:
         """The content checksum recorded for a photo when last seen in Drive.
 
         Comparing against this is what tells a replaced photo from an untouched
@@ -378,7 +377,7 @@ class Repository(Protocol):
         """
         ...
 
-    def approve_sheets(self, sheet_ids: list, approver_id: Optional[str] = None) -> int:
+    def approve_sheets(self, sheet_ids: list, approver_id: str | None = None) -> int:
         """Mark exactly these sheets approved. Returns how many changed.
 
         By id, not "the joint's current sheets": the unattended pass can
@@ -393,8 +392,7 @@ class Repository(Protocol):
 
     # -- Merit --------------------------------------------------------------
 
-    def set_project_merit_site(self, project_id: str, site_id: str) -> None:
-        ...
+    def set_project_merit_site(self, project_id: str, site_id: str) -> None: ...
 
     def set_joint_serial(self, joint_id: str, serial_number: str) -> None:
         """The manufacturer's serial — what Merit matches the joint on."""
@@ -404,8 +402,9 @@ class Repository(Protocol):
         """Every upload attempt for the joint, oldest first."""
         ...
 
-    def start_merit_upload(self, joint_id: str, riser_id: str, sheets: list,
-                           uploaded_by: Optional[str] = None) -> MeritUpload:
+    def start_merit_upload(
+        self, joint_id: str, riser_id: str, sheets: list, uploaded_by: str | None = None
+    ) -> MeritUpload:
         """Record an attempt as pending, before anything is sent.
 
         Raises :class:`UploadInProgress` if one is already pending for the
@@ -418,9 +417,9 @@ class Repository(Protocol):
         """The id Merit assigned, recorded the moment it is known."""
         ...
 
-    def finish_merit_upload(self, upload_id: str, status: str,
-                            payload: Optional[dict] = None,
-                            error: Optional[str] = None) -> None:
+    def finish_merit_upload(
+        self, upload_id: str, status: str, payload: dict | None = None, error: str | None = None
+    ) -> None:
         """Move a pending attempt to saved, failed or abandoned."""
         ...
 
@@ -470,8 +469,8 @@ class Repository(Protocol):
         content_hash: str,
         built_from: list,
         generated_by: str = "system",
-        generator_id: Optional[str] = None,
-        drive_file_id: Optional[str] = None,
+        generator_id: str | None = None,
+        drive_file_id: str | None = None,
     ) -> SheetRecord:
         """Record a spreadsheet that was produced.
 
@@ -493,20 +492,18 @@ class Repository(Protocol):
         """
         ...
 
-    def sheets_for(self, joint_id: str) -> list:
-        ...
+    def sheets_for(self, joint_id: str) -> list: ...
 
-    def audit_for(self, joint_id: str) -> list:
-        ...
+    def audit_for(self, joint_id: str) -> list: ...
 
     def add_audit(
         self,
         event: str,
         actor: str,
-        project_id: Optional[str] = None,
-        joint_id: Optional[str] = None,
-        operator_id: Optional[str] = None,
-        detail: Optional[dict] = None,
+        project_id: str | None = None,
+        joint_id: str | None = None,
+        operator_id: str | None = None,
+        detail: dict | None = None,
     ) -> None:
         """Record something that happened. Append-only; never fails silently
         in a way that loses the entry — see ADR-0008."""
@@ -516,6 +513,7 @@ class Repository(Protocol):
 # ---------------------------------------------------------------------------
 # In-memory implementation
 # ---------------------------------------------------------------------------
+
 
 class InMemoryRepository:
     """Keeps everything in dictionaries. Used by the tests.
@@ -530,17 +528,17 @@ class InMemoryRepository:
         self.projects: dict = {}
         self.joints: dict = {}
         self.photos: dict = {}
-        self.photo_versions: dict = {}   # photo_id -> drive_version
+        self.photo_versions: dict = {}  # photo_id -> drive_version
         self.removed_photos: set = set()
         self.extractions: list = []
         self.sheets: list = []
         self.audit: list = []
-        self.sync: dict = {}             # project_id -> change token + status
-        self.members: dict = {}          # (project_id, operator_id) -> role
+        self.sync: dict = {}  # project_id -> change token + status
+        self.members: dict = {}  # (project_id, operator_id) -> role
         self.system_admins: set = set()
-        self.claims: dict = {}           # joint_id -> claim
+        self.claims: dict = {}  # joint_id -> claim
         self.merit_uploads: list = []
-        self.operators: dict = {}        # email -> auth user id (test setup)
+        self.operators: dict = {}  # email -> auth user id (test setup)
         self._in_transaction = False
         self._n = 0
 
@@ -554,15 +552,26 @@ class InMemoryRepository:
         does not have. That has happened here before.
         """
         if self._in_transaction:
-            yield                       # nested — the outer one owns the undo
+            yield  # nested — the outer one owns the undo
             return
 
         snapshot = {
             name: copy.deepcopy(getattr(self, name))
-            for name in ("projects", "joints", "photos", "photo_versions",
-                         "removed_photos", "extractions", "sheets", "audit",
-                         "sync", "members", "claims", "merit_uploads",
-                         "system_admins")
+            for name in (
+                "projects",
+                "joints",
+                "photos",
+                "photo_versions",
+                "removed_photos",
+                "extractions",
+                "sheets",
+                "audit",
+                "sync",
+                "members",
+                "claims",
+                "merit_uploads",
+                "system_admins",
+            )
         }
         counter = self._n
         self._in_transaction = True
@@ -580,13 +589,24 @@ class InMemoryRepository:
         self._n += 1
         return f"{prefix}-{self._n}"
 
-    def create_project(self, name: str, riser_model: str,
-                       autonomy: str = "assisted",
-                       drive_folder_id=None,
-                       output_drive_folder_id=None,
-                       merit_site_id=None) -> Project:
-        p = Project(self._id("proj"), name, riser_model, autonomy,
-                    drive_folder_id, output_drive_folder_id, merit_site_id)
+    def create_project(
+        self,
+        name: str,
+        riser_model: str,
+        autonomy: str = "assisted",
+        drive_folder_id=None,
+        output_drive_folder_id=None,
+        merit_site_id=None,
+    ) -> Project:
+        p = Project(
+            self._id("proj"),
+            name,
+            riser_model,
+            autonomy,
+            drive_folder_id,
+            output_drive_folder_id,
+            merit_site_id,
+        )
         self.projects[p.id] = p
         return p
 
@@ -626,56 +646,67 @@ class InMemoryRepository:
         self.system_admins.add(operator_id)
 
     def projects_for(self, operator_id):
-        out = [(self.projects[pid], role)
-               for (pid, op), role in self.members.items()
-               if op == operator_id and pid in self.projects]
+        out = [
+            (self.projects[pid], role)
+            for (pid, op), role in self.members.items()
+            if op == operator_id and pid in self.projects
+        ]
         return sorted(out, key=lambda pr: pr[0].name)
 
     def joint_overview(self, project_id):
         emails = {op: email for email, op in self.operators.items()}
-        read = {(e.photo_id, e.drive_version) for e in self.extractions
-                if e.source == "vision_model"}
+        read = {
+            (e.photo_id, e.drive_version) for e in self.extractions if e.source == "vision_model"
+        }
         rows = []
-        for joint in sorted(self.list_joints(project_id),
-                            key=lambda j: j.short_number):
-            photos = [p for p in self.photos.values()
-                      if p.joint_id == joint.id and p.id not in self.removed_photos]
+        for joint in sorted(self.list_joints(project_id), key=lambda j: j.short_number):
+            photos = [
+                p
+                for p in self.photos.values()
+                if p.joint_id == joint.id and p.id not in self.removed_photos
+            ]
             latest = self.latest_extractions(joint.id)
-            conditions = [f.get("condition")
-                          for rec in latest.values()
-                          for f in (rec.findings.get("findings") or [])
-                          if isinstance(f.get("condition"), int)]
+            conditions = [
+                f.get("condition")
+                for rec in latest.values()
+                for f in (rec.findings.get("findings") or [])
+                if isinstance(f.get("condition"), int)
+            ]
             warnings = sum(
                 len(rec.findings.get("warnings") or [])
-                + sum(len(f.get("warnings") or [])
-                      for f in (rec.findings.get("findings") or []))
-                for rec in latest.values())
+                + sum(len(f.get("warnings") or []) for f in (rec.findings.get("findings") or []))
+                for rec in latest.values()
+            )
             current = {}
             for sheet in self.sheets:
                 if sheet.joint_id == joint.id:
                     current[sheet.type] = sheet
             uploads = [u for u in self.merit_uploads if u.joint_id == joint.id]
             claim = self.get_claim(joint.id)
-            rows.append(JointOverview(
-                joint_id=joint.id,
-                short_number=joint.short_number,
-                serial_number=joint.serial_number,
-                photos=len(photos),
-                photos_read=sum(1 for p in photos
-                                if (p.id, self.photo_versions.get(p.id)) in read),
-                photo_types=tuple(sorted(latest)),
-                edited=any(r.source == "operator" for r in latest.values()),
-                finding_count=sum(len(r.findings.get("findings") or [])
-                                  for r in latest.values()),
-                warning_count=warnings,
-                max_condition=max(conditions) if conditions else None,
-                sheet_types=tuple(sorted(current)),
-                all_approved=bool(current) and all(
-                    s.approved_at is not None for s in current.values()),
-                merit_status=uploads[-1].status if uploads else None,
-                claimed_by=claim["operator_id"] if claim else None,
-                claimed_by_email=emails.get(claim["operator_id"]) if claim else None,
-            ))
+            rows.append(
+                JointOverview(
+                    joint_id=joint.id,
+                    short_number=joint.short_number,
+                    serial_number=joint.serial_number,
+                    photos=len(photos),
+                    photos_read=sum(
+                        1 for p in photos if (p.id, self.photo_versions.get(p.id)) in read
+                    ),
+                    photo_types=tuple(sorted(latest)),
+                    edited=any(r.source == "operator" for r in latest.values()),
+                    finding_count=sum(
+                        len(r.findings.get("findings") or []) for r in latest.values()
+                    ),
+                    warning_count=warnings,
+                    max_condition=max(conditions) if conditions else None,
+                    sheet_types=tuple(sorted(current)),
+                    all_approved=bool(current)
+                    and all(s.approved_at is not None for s in current.values()),
+                    merit_status=uploads[-1].status if uploads else None,
+                    claimed_by=claim["operator_id"] if claim else None,
+                    claimed_by_email=emails.get(claim["operator_id"]) if claim else None,
+                )
+            )
         return rows
 
     def operator_id_for_email(self, email):
@@ -698,9 +729,11 @@ class InMemoryRepository:
         return self.joints.get(joint_id)
 
     def photos_for(self, joint_id):
-        return [replace(p, drive_version=self.photo_versions.get(p.id))
-                for p in self.photos.values()
-                if p.joint_id == joint_id and p.id not in self.removed_photos]
+        return [
+            replace(p, drive_version=self.photo_versions.get(p.id))
+            for p in self.photos.values()
+            if p.joint_id == joint_id and p.id not in self.removed_photos
+        ]
 
     # -- claims -------------------------------------------------------------
 
@@ -708,19 +741,19 @@ class InMemoryRepository:
         claim = self.claims.get(joint_id)
         if claim is None:
             return None
-        if claim["expires_at"] <= datetime.now(timezone.utc):
-            return None            # expired claims are not claims
+        if claim["expires_at"] <= datetime.now(UTC):
+            return None  # expired claims are not claims
         return claim
 
     def set_claim(self, joint_id, operator_id, hours=8):
         live = self.get_claim(joint_id)
         if live is not None and live["operator_id"] != operator_id:
-            return live            # somebody else holds it
+            return live  # somebody else holds it
         claim = {
             "joint_id": joint_id,
             "operator_id": operator_id,
-            "claimed_at": datetime.now(timezone.utc),
-            "expires_at": datetime.now(timezone.utc) + timedelta(hours=hours),
+            "claimed_at": datetime.now(UTC),
+            "expires_at": datetime.now(UTC) + timedelta(hours=hours),
         }
         self.claims[joint_id] = claim
         return claim
@@ -736,7 +769,7 @@ class InMemoryRepository:
         if drive_file_id is not None:
             for existing in self.photos.values():
                 if existing.drive_file_id == drive_file_id:
-                    return existing          # unique(drive_file_id)
+                    return existing  # unique(drive_file_id)
         p = Photo(self._id("photo"), joint_id, filename, drive_file_id)
         self.photos[p.id] = p
         return p
@@ -746,12 +779,19 @@ class InMemoryRepository:
     # every test.
     _PHOTO_TYPES = frozenset({"BOX", "PIN", "RH BOX", "RH PIN"})
 
-    def add_extraction(self, photo_id, source, findings, photo_type=None,
-                       raw_response=None, operator_id=None, vision_model=None,
-                       drive_version=None):
+    def add_extraction(
+        self,
+        photo_id,
+        source,
+        findings,
+        photo_type=None,
+        raw_response=None,
+        operator_id=None,
+        vision_model=None,
+        drive_version=None,
+    ):
         if photo_type is not None and photo_type not in self._PHOTO_TYPES:
-            raise ValueError(
-                f"invalid input value for enum photo_type: {photo_type!r}")
+            raise ValueError(f"invalid input value for enum photo_type: {photo_type!r}")
         prior = [e for e in self.extractions if e.photo_id == photo_id]
         rec = ExtractionRecord(
             id=self._id("ext"),
@@ -769,7 +809,7 @@ class InMemoryRepository:
             raw_response=raw_response,
             operator_id=operator_id,
             vision_model=vision_model,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
             drive_version=drive_version,
         )
         self.extractions.append(rec)
@@ -779,8 +819,11 @@ class InMemoryRepository:
         photo = self.photos[photo_id]
         if photo_type:
             self.photos[photo_id] = Photo(
-                photo.id, photo.joint_id, photo.filename,
-                photo.drive_file_id, photo_type,
+                photo.id,
+                photo.joint_id,
+                photo.filename,
+                photo.drive_file_id,
+                photo_type,
             )
         return self._detach(rec)
 
@@ -789,9 +832,11 @@ class InMemoryRepository:
         # reading once had), skip removed photos, newest reading wins. Keying
         # on each reading's own type let a retyped photo appear under both
         # angles here and only one in Postgres.
-        types = {p.id: p.type for p in self.photos.values()
-                 if p.joint_id == joint_id and p.type
-                 and p.id not in self.removed_photos}
+        types = {
+            p.id: p.type
+            for p in self.photos.values()
+            if p.joint_id == joint_id and p.type and p.id not in self.removed_photos
+        }
         latest: dict = {}
         for order, rec in enumerate(self.extractions):
             ptype = types.get(rec.photo_id)
@@ -801,8 +846,10 @@ class InMemoryRepository:
             held = latest.get(ptype)
             if held is None or key > held[0]:
                 latest[ptype] = (key, rec)
-        return {ptype: replace(self._detach(rec), photo_type=ptype)
-                for ptype, (_, rec) in latest.items()}
+        return {
+            ptype: replace(self._detach(rec), photo_type=ptype)
+            for ptype, (_, rec) in latest.items()
+        }
 
     @staticmethod
     def _detach(rec: ExtractionRecord) -> ExtractionRecord:
@@ -822,15 +869,13 @@ class InMemoryRepository:
                 return p
         return None
 
-    def set_photo_drive_state(self, photo_id, drive_version=None,
-                              filename=None, removed=False):
+    def set_photo_drive_state(self, photo_id, drive_version=None, filename=None, removed=False):
         p = self.photos[photo_id]
         self.photos[photo_id] = replace(
             p, filename=filename if filename is not None else p.filename
         )
         self.photo_versions[photo_id] = (
-            drive_version if drive_version is not None
-            else self.photo_versions.get(photo_id)
+            drive_version if drive_version is not None else self.photo_versions.get(photo_id)
         )
         if removed:
             self.removed_photos.add(photo_id)
@@ -839,8 +884,7 @@ class InMemoryRepository:
         return list(self.projects.values())
 
     def audit_for_project(self, project_id):
-        return [copy.deepcopy(e) for e in self.audit
-                if e.get("project_id") == project_id]
+        return [copy.deepcopy(e) for e in self.audit if e.get("project_id") == project_id]
 
     def get_project_sync(self, project_id):
         return (self.sync.get(project_id) or {}).get("drive_change_token")
@@ -853,11 +897,10 @@ class InMemoryRepository:
 
     def approve_sheets(self, sheet_ids, approver_id=None):
         wanted, changed = set(sheet_ids), 0
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         for i, sheet in enumerate(self.sheets):
             if sheet.id in wanted and sheet.approved_at is None:
-                self.sheets[i] = replace(sheet, approved_at=now,
-                                         approved_by=approver_id)
+                self.sheets[i] = replace(sheet, approved_at=now, approved_by=approver_id)
                 changed += 1
         return changed
 
@@ -874,17 +917,21 @@ class InMemoryRepository:
         self.joints[joint_id] = replace(j, serial_number=serial_number)
 
     def merit_uploads_for(self, joint_id):
-        return [copy.deepcopy(u) for u in self.merit_uploads
-                if u.joint_id == joint_id]
+        return [copy.deepcopy(u) for u in self.merit_uploads if u.joint_id == joint_id]
 
     def start_merit_upload(self, joint_id, riser_id, sheets, uploaded_by=None):
         # Mirrors the partial unique index: one pending attempt per joint.
-        if any(u.joint_id == joint_id and u.status == "pending"
-               for u in self.merit_uploads):
+        if any(u.joint_id == joint_id and u.status == "pending" for u in self.merit_uploads):
             raise UploadInProgress(joint_id)
-        u = MeritUpload(self._id("upload"), joint_id, "pending", riser_id,
-                        copy.deepcopy(sheets), uploaded_by=uploaded_by,
-                        started_at=datetime.now(timezone.utc))
+        u = MeritUpload(
+            self._id("upload"),
+            joint_id,
+            "pending",
+            riser_id,
+            copy.deepcopy(sheets),
+            uploaded_by=uploaded_by,
+            started_at=datetime.now(UTC),
+        )
         self.merit_uploads.append(u)
         return copy.deepcopy(u)
 
@@ -900,11 +947,14 @@ class InMemoryRepository:
 
     def finish_merit_upload(self, upload_id, status, payload=None, error=None):
         if status not in self._UPLOAD_STATUSES or status == "pending":
-            raise ValueError(
-                f"invalid input value for enum merit_upload_status: {status!r}")
-        self._replace_upload(upload_id, status=status,
-                             payload=copy.deepcopy(payload), error=error,
-                             finished_at=datetime.now(timezone.utc))
+            raise ValueError(f"invalid input value for enum merit_upload_status: {status!r}")
+        self._replace_upload(
+            upload_id,
+            status=status,
+            payload=copy.deepcopy(payload),
+            error=error,
+            finished_at=datetime.now(UTC),
+        )
 
     def set_project_output_folder(self, project_id, folder_id):
         p = self.projects[project_id]
@@ -914,34 +964,48 @@ class InMemoryRepository:
         self.sync[project_id] = {
             "drive_change_token": drive_change_token,
             "error": error,
-            "at": datetime.now(timezone.utc),
+            "at": datetime.now(UTC),
         }
 
     def pending_extraction(self, project_id):
         joint_ids = {j.id for j in self.joints.values() if j.project_id == project_id}
-        read = {(e.photo_id, e.drive_version) for e in self.extractions
-                if e.source == "vision_model"}
+        read = {
+            (e.photo_id, e.drive_version) for e in self.extractions if e.source == "vision_model"
+        }
         return [
-            p.id for p in self.photos.values()
+            p.id
+            for p in self.photos.values()
             if p.joint_id in joint_ids
             and (p.id, self.photo_versions.get(p.id)) not in read
             and p.id not in self.removed_photos
         ]
 
-    def add_sheet(self, joint_id, sheet_type, content_hash, built_from,
-                  generated_by="system", generator_id=None,
-                  drive_file_id=None):
-        s = SheetRecord(self._id("sheet"), joint_id, sheet_type,
-                        content_hash, list(built_from), generated_by,
-                        drive_file_id)
+    def add_sheet(
+        self,
+        joint_id,
+        sheet_type,
+        content_hash,
+        built_from,
+        generated_by="system",
+        generator_id=None,
+        drive_file_id=None,
+    ):
+        s = SheetRecord(
+            self._id("sheet"),
+            joint_id,
+            sheet_type,
+            content_hash,
+            list(built_from),
+            generated_by,
+            drive_file_id,
+        )
         self.sheets.append(s)
         return s
 
     def extraction_history(self, joint_id):
         photo_ids = {p.id for p in self.photos.values() if p.joint_id == joint_id}
         rows = [e for e in self.extractions if e.photo_id in photo_ids]
-        return [self._detach(e) for e in
-                sorted(rows, key=lambda e: (e.photo_id, e.version))]
+        return [self._detach(e) for e in sorted(rows, key=lambda e: (e.photo_id, e.version))]
 
     def sheets_for(self, joint_id):
         return [copy.deepcopy(s) for s in self.sheets if s.joint_id == joint_id]
@@ -949,14 +1013,17 @@ class InMemoryRepository:
     def audit_for(self, joint_id):
         return [e for e in self.audit if e.get("joint_id") == joint_id]
 
-    def add_audit(self, event, actor, project_id=None, joint_id=None,
-                  operator_id=None, detail=None):
-        self.audit.append({
-            "event": event,
-            "actor": actor,
-            "project_id": project_id,
-            "joint_id": joint_id,
-            "operator_id": operator_id,
-            "detail": detail or {},
-            "occurred_at": datetime.now(timezone.utc),
-        })
+    def add_audit(
+        self, event, actor, project_id=None, joint_id=None, operator_id=None, detail=None
+    ):
+        self.audit.append(
+            {
+                "event": event,
+                "actor": actor,
+                "project_id": project_id,
+                "joint_id": joint_id,
+                "operator_id": operator_id,
+                "detail": detail or {},
+                "occurred_at": datetime.now(UTC),
+            }
+        )

@@ -197,17 +197,13 @@ def _build(canonical_name):
     for side in SIDES:
         cfg = _sheet_configs.get_config(canonical_name, side)
         if cfg is None:
-            missing.append(
-                f"{side} sheet config (lib/sheet_configs/__init__.py: _REGISTRY)"
-            )
+            missing.append(f"{side} sheet config (lib/sheet_configs/__init__.py: _REGISTRY)")
         else:
             configs[side] = cfg
 
     routing_module = _routing._MODULES.get(canonical_name)
     if routing_module is None:
-        missing.append(
-            "routing module (lib/sheet_configs/routing/__init__.py: _MODULES)"
-        )
+        missing.append("routing module (lib/sheet_configs/routing/__init__.py: _MODULES)")
     else:
         for matrix_name in REQUIRED_ROUTING_MATRICES:
             if not hasattr(routing_module, matrix_name):
