@@ -3,7 +3,7 @@
 The membership tests are the important ones. The backend connects as the
 service role and therefore bypasses row-level security, so the database will
 happily serve any project's data to any request. The only thing separating one
-customer's inspection records from another's is the check in the service layer
+customer's inspection records from another's is the role check in the core
 — and omitting it raises nothing, logs nothing, and returns a perfectly
 well-formed 200.
 """
@@ -13,19 +13,14 @@ import json
 import zipfile
 
 import pytest
+from fakes import FakeAuthenticator, FakeDrive, InMemoryRepository
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.api import (
-    app,
-    get_authenticator,
-    get_drive,
-    get_extractor,
-    get_repository,
-)
-from app.auth import FakeAuthenticator, InvalidToken, SupabaseAuthenticator
-from app.drive import FakeDrive
-from app.repository import InMemoryRepository
+from app.access import InvalidToken
+from app.adapters.supabase_auth import SupabaseAuthenticator
+from app.deps import get_authenticator, get_drive, get_extractor, get_repository
+from app.main import app
 
 SHORT = "J17"
 DI, LUKE, STRANGER = "op-di", "op-luke", "op-stranger"

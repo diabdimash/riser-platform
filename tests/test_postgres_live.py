@@ -23,8 +23,8 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(pathlib.Path(__file__).resolve().parent.parent / ".env")
 
-from app import service  # noqa: E402
-from app.postgres import PostgresRepository  # noqa: E402
+from app.adapters.postgres import PostgresRepository  # noqa: E402
+from app.inspection.joint import current_sheets  # noqa: E402
 from app.repository import UploadInProgress  # noqa: E402
 
 
@@ -148,7 +148,7 @@ def test_the_whole_repository_round_trips(repo):
         assert r.approve_sheets([s.id], user) == 0  # already approved
         [stored] = r.sheets_for(j.id)
         assert stored.approved_by == user and stored.approved_at is not None
-        assert service.current_sheets(r, j.id)["BOX"].id == s.id
+        assert current_sheets(r, j.id)["BOX"].id == s.id
         r.set_project_output_folder(p.id, "out-folder")
         assert r.get_project(p.id).output_drive_folder_id == "out-folder"
 
@@ -239,7 +239,7 @@ def test_the_overview_agrees_with_the_per_joint_reads(repo):
     methods were verified first; this checks the aggregate against them,
     field by field, so the two cannot drift apart silently.
     """
-    from app.service import current_sheets
+    from app.inspection.joint import current_sheets  # noqa: E402
 
     projects = repo.list_active_projects()
     if not projects:

@@ -1,4 +1,4 @@
-"""Tests for the service layer — photo in, spreadsheets out.
+"""Photo in, spreadsheets out: reading a photo and building a joint's sheets.
 
 Everything is driven through the two seams: a fake vision extractor returning
 canned model text, and an in-memory repository. No database, no network, no
@@ -9,12 +9,13 @@ seams existing.
 import json
 
 import pytest
-from fakes import FakeVisionExtractor
+from fakes import FakeVisionExtractor, InMemoryRepository
 from PIL import Image
 
-from app.repository import InMemoryRepository
-from app.serialization import extraction_from_dict, extraction_to_dict
-from app.service import ProjectNotFound, extract_photo, generate_sheets
+from app.access import ProjectNotFound
+from app.inspection.readings import extract_photo
+from app.inspection.serialization import extraction_from_dict, extraction_to_dict
+from app.inspection.sheets import generate_sheets
 from lib.domain import DamageClause, Extraction, Finding
 
 SHORT = "J17"
@@ -291,8 +292,9 @@ def test_generated_sheets_are_filed_into_the_project_folder(repo):
     Regenerating produces different bytes (ADR-0011), so a hash is only
     evidence while the file it describes still exists.
     """
-    from app.drive import FakeDrive
-    from app.service import SHEETS_SUBFOLDER
+    from fakes import FakeDrive
+
+    from app.inspection.sheets import SHEETS_SUBFOLDER
 
     drive = FakeDrive()
     root = drive.add_folder("Rig A")
@@ -318,7 +320,7 @@ def test_generated_sheets_are_filed_into_the_project_folder(repo):
 
 def test_regenerating_replaces_the_file_rather_than_adding_another(repo):
     """One spreadsheet per type per joint — not one per run."""
-    from app.drive import FakeDrive
+    from fakes import FakeDrive
 
     drive = FakeDrive()
     root = drive.add_folder("Rig A")

@@ -6,14 +6,14 @@ before it: viewer < editor < reviewer < admin.
 """
 
 import pytest
+from fakes import FakeAuthenticator, FakeDrive, FakeMerit, InMemoryRepository
 from fastapi.testclient import TestClient
 
-from app import service
-from app.api import app, get_authenticator, get_drive, get_extractor, get_merit, get_repository
-from app.auth import FakeAuthenticator
-from app.drive import FakeDrive
-from app.merit import FakeMerit
-from app.repository import InMemoryRepository, JointOverview
+from app.access import role_allows
+from app.deps import get_authenticator, get_drive, get_extractor, get_merit, get_repository
+from app.inspection.joint import joint_status
+from app.main import app
+from app.repository import JointOverview
 
 SHORT = "J17"
 BOX = {
@@ -104,7 +104,7 @@ def test_each_role_can_do_exactly_what_it_should(client, repo, project, who, act
 
     r = getattr(client, method)(url, headers=headers, **kwargs)
 
-    allowed = service.role_allows(who, NEEDS[action])
+    allowed = role_allows(who, NEEDS[action])
     if allowed:
         # Allowed through the gate; the action itself may still refuse for
         # its own reasons (409 for an unapproved upload, and so on).
@@ -198,7 +198,7 @@ ALL = ("BOX", "MAIN_TUBE", "PIN")
     ],
 )
 def test_joint_status(row, expected):
-    assert service.joint_status(row) == expected
+    assert joint_status(row) == expected
 
 
 def test_the_queue_reports_status_and_counts(client, project):

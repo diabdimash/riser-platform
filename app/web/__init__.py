@@ -1,4 +1,4 @@
-"""The web interface: server-rendered pages over the same service layer.
+"""The web interface: server-rendered pages over the same core as the API.
 
 ``install(app)`` adds the pages, the static files and the handlers that turn
 the page guards' refusals into pages — sign-in, "not found", "not allowed".

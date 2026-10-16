@@ -17,25 +17,30 @@ lib/            the domain core, carried over unchanged
   joint.py        process_joint — a joint's extractions to written sheets
   vision.py       the seam to the vision model
   merit/          Merit API client
-app/            the hosted service
-  api.py          HTTP layer — signed-in operators only
-  service.py      what the system does; both entry points call this
-  upload.py       approval and upload to Merit — the gate
-  worker.py       the unattended pass (python -m app.worker)
-  reconcile.py    Drive -> database, by change token
-  repository.py   persistence seam + in-memory fake
-  postgres.py     the real repository (Supabase Postgres)
-  drive.py        Drive seam + fake;  google_drive.py the real one
-  auth.py         operator identity (Supabase Auth)
-  merit.py        Merit seam + fake, signed in as the system
-  deps.py         the seams every request depends on (API and pages)
-  web/            the pages (server-rendered); the API is under /api
-    pages.py        sign-in, sessions, guards, projects, dashboard
-    review.py       the joint review page: photos, corrections, sheets
-  admin.py        python -m app.admin — migrate, projects, roles, checks
+app/            the hosted service, one module or package per area (ADR-0016)
+  inspection/     the core: a joint and its record
+    joint.py        photo types, status, the rules that protect the record
+    readings.py     reading photos with the vision model
+    corrections.py  operators' corrections, type changes, restores
+    findings.py     what findings mean, for showing beside them
+    sheets.py       building a joint's sheets and filing them in Drive
+    review.py       the queue, a joint's page data, history, claims
+  merit.py        approval and upload to Merit: the gate
+  drive_sync.py   Drive -> database: the change stream, one joint on demand
+  access.py       who is asking (operators) and what they may do (roles)
+  worker/         the unattended pass (python -m app.worker), and Process now
+  api.py          the JSON API under /api: a thin front door
+  web/            the pages: a thin front door onto the same functions
+  main.py         the web service: API + pages (uvicorn app.main:app)
+  repository.py   the persistence port and its records
+  drive.py        the Drive port
+  deps.py         which adapter backs each port, per request
+  adapters/       Postgres, Google Drive, Supabase Auth, Merit
+  admin.py        python -m app.admin: migrate, projects, roles, checks
 db/migrations/  database schema
 docs/adr/       architectural decisions
 tests/          no UI, no network, no database, no API key required
+  fakes/          a stand-in for every port
 scripts/        run_local.py — the service on this machine, for testing
 render.yaml     deployment: web service + hourly worker
 CONTEXT.md      domain glossary — read this first

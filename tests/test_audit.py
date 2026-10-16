@@ -13,13 +13,12 @@ import json
 import pathlib
 
 import pytest
+from fakes import FakeAuthenticator, FakeDrive, InMemoryRepository
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.api import app, get_authenticator, get_drive, get_extractor, get_repository
-from app.auth import FakeAuthenticator
-from app.drive import FakeDrive
-from app.repository import InMemoryRepository
+from app.deps import get_authenticator, get_drive, get_extractor, get_repository
+from app.main import app
 
 SHORT, DI = "J17", "op-di"
 
@@ -280,10 +279,17 @@ def test_nested_transactions_do_not_commit_early(repo):
 # ---------------------------------------------------------------------------
 
 APP = pathlib.Path(__file__).resolve().parent.parent / "app"
-# The worker is checked as well as the service: it approves sheets with
-# nobody watching. And upload.py, because what reaches Merit is the third
+# The worker is checked as well as the core: it approves sheets with
+# nobody watching. And merit.py, because what reaches Merit is the third
 # thing ADR-0008 promises the trail can answer.
-CHECKED = ("service.py", "worker.py", "upload.py", "admin.py")
+CHECKED = [
+    *sorted((APP / "inspection").glob("*.py")),
+    APP / "worker" / "run.py",
+    APP / "worker" / "processing.py",
+    APP / "merit.py",
+    APP / "drive_sync.py",
+    APP / "admin.py",
+]
 MUTATORS = (
     "add_extraction",
     "add_sheet",
@@ -301,22 +307,22 @@ MUTATORS = (
 
 
 def _state_changing_functions():
-    for name in CHECKED:
-        tree = ast.parse((APP / name).read_text(encoding="utf-8"))
+    for path in CHECKED:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in tree.body:
             if isinstance(node, ast.FunctionDef):
                 # Private helpers too: a write split out of a public function
                 # must still record itself.
                 body = ast.unparse(node)
                 if any(f".{m}(" in body for m in MUTATORS):
-                    yield f"{name}:{node.name}", body
+                    yield f"{path.name}:{node.name}", body
 
 
 def test_there_are_state_changing_functions_to_check():
     names = [n for n, _ in _state_changing_functions()]
     assert len(names) >= 9
-    assert "worker.py:_autonomous_gate" in names
-    assert "upload.py:upload_joint" in names
+    assert "run.py:_autonomous_gate" in names
+    assert "merit.py:upload_joint" in names
 
 
 def test_every_state_change_is_recorded():

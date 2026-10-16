@@ -9,18 +9,17 @@ import io
 import json
 
 import pytest
+from fakes import FakeAuthenticator, FakeDrive, FakeSessions, InMemoryRepository
 from fastapi.testclient import TestClient
 from PIL import Image
 from test_worker import SHORT, ByWidth, _photograph
 
-from app.api import app, get_authenticator, get_drive, get_repository
-from app.auth import FakeAuthenticator
-from app.drive import FakeDrive
-from app.repository import InMemoryRepository
+from app.deps import get_authenticator, get_drive, get_repository
+from app.main import app
 from app.web import images
 from app.web import session as sess
 from app.web.pages import get_sessions
-from app.worker import run_project
+from app.worker.run import run_project
 
 BASE = "http://localhost:8000"
 SAME_SITE = {"Origin": BASE}
@@ -58,7 +57,7 @@ def client(repo, drive, monkeypatch):
     app.dependency_overrides[get_repository] = lambda: repo
     app.dependency_overrides[get_drive] = lambda: drive
     app.dependency_overrides[get_authenticator] = lambda: FakeAuthenticator()
-    app.dependency_overrides[get_sessions] = lambda: sess.FakeSessions()
+    app.dependency_overrides[get_sessions] = lambda: FakeSessions()
     yield TestClient(app, base_url=BASE, follow_redirects=False)
     app.dependency_overrides.clear()
 
@@ -392,7 +391,7 @@ def test_the_drive_check_records_a_new_photo_at_once(client, repo, drive, projec
     joint = repo.find_joint(project.id, SHORT)
     assert len(repo.photos_for(joint.id)) == 5
     # Recorded exactly as the periodic pass would: the next one adds nothing.
-    from app.reconcile import reconcile_project
+    from app.drive_sync import reconcile_project
 
     assert reconcile_project(repo, drive, project.id).photos_discovered == 0
 
@@ -548,7 +547,7 @@ def extractor():
 
 @pytest.fixture
 def with_extractor(client, extractor):
-    from app.api import get_extractor
+    from app.deps import get_extractor
 
     app.dependency_overrides[get_extractor] = lambda: extractor
     return client
@@ -574,7 +573,6 @@ def test_read_again_is_attributed_to_the_operator(with_extractor, repo, project,
 
 def test_read_again_reads_the_photo_the_way_it_was_turned(repo, drive, project):
     """Rotate then read: the model sees the photo as the operator does."""
-    from app import service
 
     joint = repo.find_joint(project.id, SHORT)
     wide = drive.add_file(
@@ -590,8 +588,10 @@ def test_read_again_reads_the_photo_the_way_it_was_turned(repo, drive, project):
             seen.append(img.size)
             return json.dumps({"photo_type": "BOX", "findings": [], "warnings": []})
 
+    from app.inspection.readings import reread_photo
+
     repo.add_member(project.id, "op-x", "editor")
-    service.reread_photo(repo, drive, Shape(), project.id, SHORT, photo.id, "op-x", rotation=90)
+    reread_photo(repo, drive, Shape(), project.id, SHORT, photo.id, "op-x", rotation=90)
 
     assert seen == [(20, 40)]
 
@@ -699,8 +699,8 @@ def test_needs_attention_lists_joints_whose_sheets_carry_warnings(client, repo, 
 
 
 def test_process_now_runs_one_pass_at_a_time(client, repo, project, monkeypatch):
-    from app import processing
-    from app.api import get_extractor
+    from app.deps import get_extractor
+    from app.worker import processing
 
     processing.reset()
     started = []
@@ -726,7 +726,7 @@ def test_process_now_runs_one_pass_at_a_time(client, repo, project, monkeypatch)
 
 
 def test_a_processing_run_reports_what_it_did(repo, drive, project):
-    from app import processing
+    from app.worker import processing
 
     processing.reset()
     _photograph(drive, project, short="J18")

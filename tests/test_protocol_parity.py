@@ -30,8 +30,8 @@ def _methods(path, cls):
 
 PROTOCOL = _methods("app/repository.py", "Repository")
 IMPLEMENTATIONS = {
-    "InMemoryRepository": _methods("app/repository.py", "InMemoryRepository"),
-    "PostgresRepository": _methods("app/postgres.py", "PostgresRepository"),
+    "InMemoryRepository": _methods("tests/fakes/repository.py", "InMemoryRepository"),
+    "PostgresRepository": _methods("app/adapters/postgres.py", "PostgresRepository"),
 }
 
 
@@ -65,7 +65,11 @@ def test_signatures_agree_with_the_protocol():
 # a full walk and every photo would have looked replaced — re-running the vision
 # model over every photo, every night.
 
-CALLERS = [p for p in (ROOT / "app").glob("*.py") if p.name not in ("repository.py", "postgres.py")]
+CALLERS = [
+    p
+    for p in (ROOT / "app").rglob("*.py")
+    if p.relative_to(ROOT).as_posix() not in ("app/repository.py", "app/adapters/postgres.py")
+]
 
 
 def _repo_uses(path):
@@ -90,7 +94,7 @@ def _repo_uses(path):
 
 def test_application_code_reaches_the_repository_only_through_the_protocol():
     offences = [
-        f"{path.name}:{line} repo.{attr}"
+        f"{path.relative_to(ROOT).as_posix()}:{line} repo.{attr}"
         for path in CALLERS
         for attr, line in _repo_uses(path)
         if attr not in PROTOCOL

@@ -7,7 +7,7 @@ nothing. All three are testable against a stub that mimics the client's fluent
 chain, and all three fail quietly in production if they are wrong.
 """
 
-from app.google_drive import GoogleDrive, _to_file
+from app.adapters.google_drive import GoogleDrive, _to_file
 
 
 class _Call:

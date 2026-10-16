@@ -10,13 +10,12 @@ import json
 import zipfile
 
 import pytest
+from fakes import FakeAuthenticator, FakeDrive, InMemoryRepository
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.api import app, get_authenticator, get_drive, get_extractor, get_repository
-from app.auth import FakeAuthenticator
-from app.drive import FakeDrive
-from app.repository import InMemoryRepository
+from app.deps import get_authenticator, get_drive, get_extractor, get_repository
+from app.main import app
 
 SHORT = "J17"
 OPERATOR = "op-test"

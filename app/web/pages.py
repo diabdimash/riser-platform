@@ -1,8 +1,8 @@
 """The pages (ADR-0015).
 
-Server-rendered: every page is built here from the same service layer the API
+Server-rendered: every page is built here from the same core functions the API
 uses, and the browser receives finished HTML. Nothing here decides what an
-operator may do — that is ``service.require_role``, exactly as for the API —
+operator may do — that is ``require_role``, exactly as for the API —
 it only decides how the answer looks.
 
 Two guards apply to every page and are easy to forget, so they are
@@ -27,10 +27,20 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from .. import service
-from ..auth import InvalidToken, Operator
+from ..access import (
+    InvalidToken,
+    NotAMember,
+    NotPermitted,
+    Operator,
+    ProjectNotFound,
+    require_role,
+    role_allows,
+)
 from ..deps import get_authenticator, get_drive, get_extractor, get_repository
+from ..inspection.joint import JOINT_STATUSES, needs_attention
+from ..inspection.review import review_queue
 from ..repository import Repository
+from ..worker import processing
 from . import session as sess
 
 router = APIRouter(include_in_schema=False)
@@ -147,10 +157,10 @@ def same_origin(request: Request) -> None:
 def require_page_role(repo: Repository, project_id: str, operator: Operator, minimum: str) -> str:
     """Role check for pages: the same rule as the API, shown as pages."""
     try:
-        return service.require_role(repo, project_id, operator.id, minimum)
-    except (service.NotAMember, service.ProjectNotFound):
+        return require_role(repo, project_id, operator.id, minimum)
+    except (NotAMember, ProjectNotFound):
         raise PageNotFound() from None
-    except service.NotPermitted as e:
+    except NotPermitted as e:
         raise PageForbidden(str(e)) from e
 
 
@@ -207,7 +217,7 @@ def same_joint(painted: str, folder: str) -> bool:
 templates.env.globals.update(
     STATUS_LABELS=STATUS_LABELS,
     ROLE_LABELS=ROLE_LABELS,
-    JOINT_STATUSES=service.JOINT_STATUSES,
+    JOINT_STATUSES=JOINT_STATUSES,
     joint_url=joint_url,
     same_joint=same_joint,
 )
@@ -357,7 +367,7 @@ def sign_out(request: Request, sessions=Depends(get_sessions), _=Depends(same_or
 
 
 def _counts(rows) -> dict:
-    counts = {status: 0 for status in service.JOINT_STATUSES}
+    counts = {status: 0 for status in JOINT_STATUSES}
     for row in rows:
         counts[row["status"]] += 1
     return counts
@@ -371,7 +381,7 @@ def projects_page(
 ):
     projects = []
     for project, role in repo.projects_for(operator.id):
-        rows = service.review_queue(repo, project.id, operator.id)
+        rows = review_queue(repo, project.id, operator.id)
         projects.append(
             {"project": project, "role": role, "joints": len(rows), "counts": _counts(rows)}
         )
@@ -389,14 +399,14 @@ ATTENTION = "attention"
 
 
 def _dashboard_rows(repo, project_id, operator, status, q):
-    rows = service.review_queue(repo, project_id, operator.id)
+    rows = review_queue(repo, project_id, operator.id)
     for r in rows:
-        r["attention"] = service.needs_attention(r)
+        r["attention"] = needs_attention(r)
     counts = _counts(rows)
     counts[ATTENTION] = sum(1 for r in rows if r["attention"])
     if status == ATTENTION:
         rows = [r for r in rows if r["attention"]]
-    elif status in service.JOINT_STATUSES:
+    elif status in JOINT_STATUSES:
         rows = [r for r in rows if r["status"] == status]
     if q:
         needle = q.strip().lower()
@@ -410,12 +420,10 @@ def _dashboard_rows(repo, project_id, operator, status, q):
 
 
 def _known_filter(status):
-    return status if status == ATTENTION or status in service.JOINT_STATUSES else None
+    return status if status == ATTENTION or status in JOINT_STATUSES else None
 
 
 def _processing(repo, project_id):
-    from .. import processing
-
     run = processing.status(project_id)
     if run and run.get("by"):
         run["by_email"] = repo.emails_for([run["by"]]).get(run["by"])
@@ -443,10 +451,10 @@ def dashboard_page(
         role=role,
         rows=rows,
         counts=counts,
-        total=sum(counts[s] for s in service.JOINT_STATUSES),
+        total=sum(counts[s] for s in JOINT_STATUSES),
         status=_known_filter(status),
         q=q or "",
-        can_edit=service.role_allows(role, "editor"),
+        can_edit=role_allows(role, "editor"),
         processing=_processing(repo, project_id),
         notice=notice,
         error=error,
@@ -471,7 +479,7 @@ def dashboard_table(
         project_id=project_id,
         rows=rows,
         processing=_processing(repo, project_id),
-        can_edit=service.role_allows(role, "editor"),
+        can_edit=role_allows(role, "editor"),
     )
 
 
@@ -485,8 +493,6 @@ def process_now(
     _=Depends(same_origin),
 ):
     """Run the unattended pass for this project now, in the background."""
-    from .. import processing
-
     require_page_role(repo, project_id, operator, "editor")
     try:
         processing.start(repo, drive, extractor, project_id, operator.id)

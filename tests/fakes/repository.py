@@ -1,0 +1,533 @@
+"""The repository in dictionaries, mirroring what the schema enforces."""
+
+from __future__ import annotations
+
+import copy
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
+from app.repository import (
+    ExtractionRecord,
+    Joint,
+    JointOverview,
+    MeritUpload,
+    Photo,
+    Project,
+    SheetRecord,
+    UploadInProgress,
+)
+
+
+class InMemoryRepository:
+    """Keeps everything in dictionaries. Used by the tests.
+
+    Mirrors the behaviour the schema enforces — version numbering per photo,
+    append-only extractions and audit entries — so a test that passes here is
+    testing the same rules Postgres would apply. Where the two could drift,
+    the schema is right and this is wrong.
+    """
+
+    def __init__(self):
+        self.projects: dict = {}
+        self.joints: dict = {}
+        self.photos: dict = {}
+        self.photo_versions: dict = {}  # photo_id -> drive_version
+        self.removed_photos: set = set()
+        self.extractions: list = []
+        self.sheets: list = []
+        self.audit: list = []
+        self.sync: dict = {}  # project_id -> change token + status
+        self.members: dict = {}  # (project_id, operator_id) -> role
+        self.system_admins: set = set()
+        self.claims: dict = {}  # joint_id -> claim
+        self.merit_uploads: list = []
+        self.operators: dict = {}  # email -> auth user id (test setup)
+        self._in_transaction = False
+        self._n = 0
+
+    @contextmanager
+    def transaction(self):
+        """Snapshot everything, and restore it if the block raises.
+
+        Deep copies rather than references: the point is to behave the way
+        Postgres does, and a fake that says a rollback happened while leaving
+        the change in place would let a test pass against behaviour production
+        does not have. That has happened here before.
+        """
+        if self._in_transaction:
+            yield  # nested — the outer one owns the undo
+            return
+
+        snapshot = {
+            name: copy.deepcopy(getattr(self, name))
+            for name in (
+                "projects",
+                "joints",
+                "photos",
+                "photo_versions",
+                "removed_photos",
+                "extractions",
+                "sheets",
+                "audit",
+                "sync",
+                "members",
+                "claims",
+                "merit_uploads",
+                "system_admins",
+            )
+        }
+        counter = self._n
+        self._in_transaction = True
+        try:
+            yield
+        except Exception:
+            for name, value in snapshot.items():
+                setattr(self, name, value)
+            self._n = counter
+            raise
+        finally:
+            self._in_transaction = False
+
+    def _id(self, prefix: str) -> str:
+        self._n += 1
+        return f"{prefix}-{self._n}"
+
+    def create_project(
+        self,
+        name: str,
+        riser_model: str,
+        autonomy: str = "assisted",
+        drive_folder_id=None,
+        output_drive_folder_id=None,
+        merit_site_id=None,
+    ) -> Project:
+        p = Project(
+            self._id("proj"),
+            name,
+            riser_model,
+            autonomy,
+            drive_folder_id,
+            output_drive_folder_id,
+            merit_site_id,
+        )
+        self.projects[p.id] = p
+        return p
+
+    # -- Repository ---------------------------------------------------------
+
+    def get_project(self, project_id):
+        return self.projects.get(project_id)
+
+    def get_or_create_joint(self, project_id, short_number):
+        for j in self.joints.values():
+            if j.project_id == project_id and j.short_number == short_number:
+                return j
+        j = Joint(self._id("joint"), project_id, short_number)
+        self.joints[j.id] = j
+        return j
+
+    _ROLES = ("viewer", "editor", "reviewer", "admin")
+
+    def member_role(self, project_id, operator_id):
+        return self.members.get((project_id, operator_id))
+
+    def project_access(self, project_id, operator_id):
+        project = self.projects.get(project_id)
+        if project is None:
+            return None
+        return project, self.members.get((project_id, operator_id))
+
+    def add_member(self, project_id, operator_id, role):
+        if role not in self._ROLES:
+            raise ValueError(f"invalid input value for enum project_role: {role!r}")
+        self.members[(project_id, operator_id)] = role
+
+    def is_system_admin(self, operator_id):
+        return operator_id in self.system_admins
+
+    def add_system_admin(self, operator_id):
+        self.system_admins.add(operator_id)
+
+    def projects_for(self, operator_id):
+        out = [
+            (self.projects[pid], role)
+            for (pid, op), role in self.members.items()
+            if op == operator_id and pid in self.projects
+        ]
+        return sorted(out, key=lambda pr: pr[0].name)
+
+    def joint_overview(self, project_id):
+        emails = {op: email for email, op in self.operators.items()}
+        read = {
+            (e.photo_id, e.drive_version) for e in self.extractions if e.source == "vision_model"
+        }
+        rows = []
+        for joint in sorted(self.list_joints(project_id), key=lambda j: j.short_number):
+            photos = [
+                p
+                for p in self.photos.values()
+                if p.joint_id == joint.id and p.id not in self.removed_photos
+            ]
+            latest = self.latest_extractions(joint.id)
+            conditions = [
+                f.get("condition")
+                for rec in latest.values()
+                for f in (rec.findings.get("findings") or [])
+                if isinstance(f.get("condition"), int)
+            ]
+            warnings = sum(
+                len(rec.findings.get("warnings") or [])
+                + sum(len(f.get("warnings") or []) for f in (rec.findings.get("findings") or []))
+                for rec in latest.values()
+            )
+            current = {}
+            for sheet in self.sheets:
+                if sheet.joint_id == joint.id:
+                    current[sheet.type] = sheet
+            uploads = [u for u in self.merit_uploads if u.joint_id == joint.id]
+            claim = self.get_claim(joint.id)
+            rows.append(
+                JointOverview(
+                    joint_id=joint.id,
+                    short_number=joint.short_number,
+                    serial_number=joint.serial_number,
+                    photos=len(photos),
+                    photos_read=sum(
+                        1 for p in photos if (p.id, self.photo_versions.get(p.id)) in read
+                    ),
+                    photo_types=tuple(sorted(latest)),
+                    edited=any(r.source == "operator" for r in latest.values()),
+                    finding_count=sum(
+                        len(r.findings.get("findings") or []) for r in latest.values()
+                    ),
+                    warning_count=warnings,
+                    max_condition=max(conditions) if conditions else None,
+                    sheet_types=tuple(sorted(current)),
+                    all_approved=bool(current)
+                    and all(s.approved_at is not None for s in current.values()),
+                    merit_status=uploads[-1].status if uploads else None,
+                    claimed_by=claim["operator_id"] if claim else None,
+                    claimed_by_email=emails.get(claim["operator_id"]) if claim else None,
+                )
+            )
+        return rows
+
+    def operator_id_for_email(self, email):
+        return self.operators.get((email or "").strip().lower())
+
+    def emails_for(self, operator_ids):
+        wanted = set(operator_ids)
+        return {op: email for email, op in self.operators.items() if op in wanted}
+
+    def list_joints(self, project_id):
+        return [j for j in self.joints.values() if j.project_id == project_id]
+
+    def find_joint(self, project_id, short_number):
+        for j in self.joints.values():
+            if j.project_id == project_id and j.short_number == short_number:
+                return j
+        return None
+
+    def get_joint(self, joint_id):
+        return self.joints.get(joint_id)
+
+    def photos_for(self, joint_id):
+        return [
+            replace(p, drive_version=self.photo_versions.get(p.id))
+            for p in self.photos.values()
+            if p.joint_id == joint_id and p.id not in self.removed_photos
+        ]
+
+    # -- claims -------------------------------------------------------------
+
+    def get_claim(self, joint_id):
+        claim = self.claims.get(joint_id)
+        if claim is None:
+            return None
+        if claim["expires_at"] <= datetime.now(UTC):
+            return None  # expired claims are not claims
+        return claim
+
+    def set_claim(self, joint_id, operator_id, hours=8):
+        live = self.get_claim(joint_id)
+        if live is not None and live["operator_id"] != operator_id:
+            return live  # somebody else holds it
+        claim = {
+            "joint_id": joint_id,
+            "operator_id": operator_id,
+            "claimed_at": datetime.now(UTC),
+            "expires_at": datetime.now(UTC) + timedelta(hours=hours),
+        }
+        self.claims[joint_id] = claim
+        return claim
+
+    def release_claim(self, joint_id, operator_id):
+        live = self.get_claim(joint_id)
+        if live is None or live["operator_id"] != operator_id:
+            return False
+        self.claims.pop(joint_id, None)
+        return True
+
+    def add_photo(self, joint_id, filename=None, drive_file_id=None):
+        if drive_file_id is not None:
+            for existing in self.photos.values():
+                if existing.drive_file_id == drive_file_id:
+                    return existing  # unique(drive_file_id)
+        p = Photo(self._id("photo"), joint_id, filename, drive_file_id)
+        self.photos[p.id] = p
+        return p
+
+    # Mirrors the photo_type enum in the schema. Without this the fake accepted
+    # any string, and a spelling Postgres rejects for every RH photo passed
+    # every test.
+    _PHOTO_TYPES = frozenset({"BOX", "PIN", "RH BOX", "RH PIN"})
+
+    def add_extraction(
+        self,
+        photo_id,
+        source,
+        findings,
+        photo_type=None,
+        raw_response=None,
+        operator_id=None,
+        vision_model=None,
+        drive_version=None,
+    ):
+        if photo_type is not None and photo_type not in self._PHOTO_TYPES:
+            raise ValueError(f"invalid input value for enum photo_type: {photo_type!r}")
+        prior = [e for e in self.extractions if e.photo_id == photo_id]
+        rec = ExtractionRecord(
+            id=self._id("ext"),
+            photo_id=photo_id,
+            version=max((e.version for e in prior), default=0) + 1,
+            source=source,
+            # Deep-copied on the way in, because Postgres serialises JSONB on
+            # write: once a row is stored, a caller mutating the dict it passed
+            # cannot reach it. Storing the caller's object by reference would
+            # let an edit reach back and rewrite history that is supposed to be
+            # append-only — the fake would permit what the database forbids,
+            # and tests would pass against behaviour production doesn't have.
+            findings=copy.deepcopy(findings),
+            photo_type=photo_type,
+            raw_response=raw_response,
+            operator_id=operator_id,
+            vision_model=vision_model,
+            created_at=datetime.now(UTC),
+            drive_version=drive_version,
+        )
+        self.extractions.append(rec)
+        # The photo's type follows its latest reading, whoever made it: an
+        # operator who says "this is the PIN photo" is correcting the record
+        # as surely as one who corrects a condition.
+        photo = self.photos[photo_id]
+        if photo_type:
+            self.photos[photo_id] = Photo(
+                photo.id,
+                photo.joint_id,
+                photo.filename,
+                photo.drive_file_id,
+                photo_type,
+            )
+        return self._detach(rec)
+
+    def latest_extractions(self, joint_id):
+        # Mirrors the SQL: group by the photo's CURRENT type (not the type a
+        # reading once had), skip removed photos, newest reading wins. Keying
+        # on each reading's own type let a retyped photo appear under both
+        # angles here and only one in Postgres.
+        types = {
+            p.id: p.type
+            for p in self.photos.values()
+            if p.joint_id == joint_id and p.type and p.id not in self.removed_photos
+        }
+        latest: dict = {}
+        for order, rec in enumerate(self.extractions):
+            ptype = types.get(rec.photo_id)
+            if ptype is None:
+                continue
+            key = (rec.created_at, rec.version, order)
+            held = latest.get(ptype)
+            if held is None or key > held[0]:
+                latest[ptype] = (key, rec)
+        return {
+            ptype: replace(self._detach(rec), photo_type=ptype)
+            for ptype, (_, rec) in latest.items()
+        }
+
+    @staticmethod
+    def _detach(rec: ExtractionRecord) -> ExtractionRecord:
+        """Hand back a copy, so mutating what you read can't reach storage.
+
+        The other half of the JSONB behaviour above: a real query deserialises
+        into fresh objects, so nothing a caller does to a result touches the
+        row it came from.
+        """
+        return replace(rec, findings=copy.deepcopy(rec.findings))
+
+    # -- reconcile ----------------------------------------------------------
+
+    def get_photo_by_drive_id(self, drive_file_id):
+        for p in self.photos.values():
+            if p.drive_file_id == drive_file_id:
+                return p
+        return None
+
+    def set_photo_drive_state(self, photo_id, drive_version=None, filename=None, removed=False):
+        p = self.photos[photo_id]
+        self.photos[photo_id] = replace(
+            p, filename=filename if filename is not None else p.filename
+        )
+        self.photo_versions[photo_id] = (
+            drive_version if drive_version is not None else self.photo_versions.get(photo_id)
+        )
+        if removed:
+            self.removed_photos.add(photo_id)
+
+    def list_active_projects(self):
+        return list(self.projects.values())
+
+    def audit_for_project(self, project_id):
+        return [copy.deepcopy(e) for e in self.audit if e.get("project_id") == project_id]
+
+    def get_project_sync(self, project_id):
+        return (self.sync.get(project_id) or {}).get("drive_change_token")
+
+    def get_photo(self, photo_id):
+        return self.photos.get(photo_id)
+
+    def get_photo_drive_version(self, photo_id):
+        return self.photo_versions.get(photo_id)
+
+    def approve_sheets(self, sheet_ids, approver_id=None):
+        wanted, changed = set(sheet_ids), 0
+        now = datetime.now(UTC)
+        for i, sheet in enumerate(self.sheets):
+            if sheet.id in wanted and sheet.approved_at is None:
+                self.sheets[i] = replace(sheet, approved_at=now, approved_by=approver_id)
+                changed += 1
+        return changed
+
+    # -- Merit ----------------------------------------------------------------
+
+    _UPLOAD_STATUSES = frozenset({"pending", "saved", "failed", "abandoned"})
+
+    def set_project_merit_site(self, project_id, site_id):
+        p = self.projects[project_id]
+        self.projects[project_id] = replace(p, merit_site_id=site_id)
+
+    def set_joint_serial(self, joint_id, serial_number):
+        j = self.joints[joint_id]
+        self.joints[joint_id] = replace(j, serial_number=serial_number)
+
+    def merit_uploads_for(self, joint_id):
+        return [copy.deepcopy(u) for u in self.merit_uploads if u.joint_id == joint_id]
+
+    def start_merit_upload(self, joint_id, riser_id, sheets, uploaded_by=None):
+        # Mirrors the partial unique index: one pending attempt per joint.
+        if any(u.joint_id == joint_id and u.status == "pending" for u in self.merit_uploads):
+            raise UploadInProgress(joint_id)
+        u = MeritUpload(
+            self._id("upload"),
+            joint_id,
+            "pending",
+            riser_id,
+            copy.deepcopy(sheets),
+            uploaded_by=uploaded_by,
+            started_at=datetime.now(UTC),
+        )
+        self.merit_uploads.append(u)
+        return copy.deepcopy(u)
+
+    def _replace_upload(self, upload_id, **changes):
+        for i, u in enumerate(self.merit_uploads):
+            if u.id == upload_id:
+                self.merit_uploads[i] = replace(u, **changes)
+                return
+        raise KeyError(upload_id)
+
+    def set_merit_inspection(self, upload_id, inspection_id):
+        self._replace_upload(upload_id, inspection_id=inspection_id)
+
+    def finish_merit_upload(self, upload_id, status, payload=None, error=None):
+        if status not in self._UPLOAD_STATUSES or status == "pending":
+            raise ValueError(f"invalid input value for enum merit_upload_status: {status!r}")
+        self._replace_upload(
+            upload_id,
+            status=status,
+            payload=copy.deepcopy(payload),
+            error=error,
+            finished_at=datetime.now(UTC),
+        )
+
+    def set_project_output_folder(self, project_id, folder_id):
+        p = self.projects[project_id]
+        self.projects[project_id] = replace(p, output_drive_folder_id=folder_id)
+
+    def set_project_sync(self, project_id, drive_change_token, error=None):
+        self.sync[project_id] = {
+            "drive_change_token": drive_change_token,
+            "error": error,
+            "at": datetime.now(UTC),
+        }
+
+    def pending_extraction(self, project_id):
+        joint_ids = {j.id for j in self.joints.values() if j.project_id == project_id}
+        read = {
+            (e.photo_id, e.drive_version) for e in self.extractions if e.source == "vision_model"
+        }
+        return [
+            p.id
+            for p in self.photos.values()
+            if p.joint_id in joint_ids
+            and (p.id, self.photo_versions.get(p.id)) not in read
+            and p.id not in self.removed_photos
+        ]
+
+    def add_sheet(
+        self,
+        joint_id,
+        sheet_type,
+        content_hash,
+        built_from,
+        generated_by="system",
+        generator_id=None,
+        drive_file_id=None,
+    ):
+        s = SheetRecord(
+            self._id("sheet"),
+            joint_id,
+            sheet_type,
+            content_hash,
+            list(built_from),
+            generated_by,
+            drive_file_id,
+        )
+        self.sheets.append(s)
+        return s
+
+    def extraction_history(self, joint_id):
+        photo_ids = {p.id for p in self.photos.values() if p.joint_id == joint_id}
+        rows = [e for e in self.extractions if e.photo_id in photo_ids]
+        return [self._detach(e) for e in sorted(rows, key=lambda e: (e.photo_id, e.version))]
+
+    def sheets_for(self, joint_id):
+        return [copy.deepcopy(s) for s in self.sheets if s.joint_id == joint_id]
+
+    def audit_for(self, joint_id):
+        return [e for e in self.audit if e.get("joint_id") == joint_id]
+
+    def add_audit(
+        self, event, actor, project_id=None, joint_id=None, operator_id=None, detail=None
+    ):
+        self.audit.append(
+            {
+                "event": event,
+                "actor": actor,
+                "project_id": project_id,
+                "joint_id": joint_id,
+                "operator_id": operator_id,
+                "detail": detail or {},
+                "occurred_at": datetime.now(UTC),
+            }
+        )

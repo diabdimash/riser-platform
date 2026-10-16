@@ -1,6 +1,6 @@
 """The joint review page: photos, their details and findings, sheets, history.
 
-The main work surface. Every rule is the service layer's; this module only
+The main work surface. Every rule is the core's; this module only
 arranges it and turns each refusal into a sentence the operator can act on.
 Every action is a plain form the server checks in full, so the page works —
 and refuses correctly — even if its script fails to load.
@@ -15,9 +15,21 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from lib.vision import VisionExtractorError
 
-from .. import service
-from ..auth import Operator
+from ..access import Operator, role_allows
 from ..deps import get_drive, get_extractor, get_repository
+from ..drive_sync import check_joint_drive
+from ..inspection.corrections import assign_angle, correct_joint, restore_version
+from ..inspection.findings import preview_lines
+from ..inspection.joint import (
+    JointLocked,
+    JointNotFound,
+    StaleEdit,
+    current_sheets,
+    normalise_photo_type,
+)
+from ..inspection.readings import read_new_photos, reread_photo
+from ..inspection.review import claim_joint, joint_history, joint_review, release_joint
+from ..inspection.sheets import rebuild_sheets
 from ..repository import Repository
 from . import images
 from .pages import (
@@ -79,13 +91,13 @@ def joint_page(
 ):
     role = require_page_role(repo, project_id, operator, "viewer")
     try:
-        data = service.joint_review(repo, project_id, short_number, operator.id)
-    except service.JointNotFound:
+        data = joint_review(repo, project_id, short_number, operator.id)
+    except JointNotFound:
         raise PageNotFound() from None
 
     history = None
     if tab == "history":
-        history = service.joint_history(repo, project_id, short_number, operator.id)
+        history = joint_history(repo, project_id, short_number, operator.id)
         people = {v.get("operator_id") for v in history["findings_versions"]}
         people |= {e.get("operator_id") for e in history["events"]}
         people |= {u.get("uploaded_by") for u in history["merit_uploads"]}
@@ -108,7 +120,7 @@ def joint_page(
     names = [r["short_number"] for r in rail]
     here = names.index(short_number)
     read = [a["type"] for a in data["angles"] if a["extraction"]]
-    selected = service.normalise_photo_type(shown) or (read[0] if read else "BOX")
+    selected = normalise_photo_type(shown) or (read[0] if read else "BOX")
     claim = data["claim"]
     claimed_by = None
     if claim:
@@ -117,7 +129,7 @@ def joint_page(
             if claim["operator_id"] == operator.id
             else repo.emails_for([claim["operator_id"]]).get(claim["operator_id"], "someone else")
         )
-    can_edit = service.role_allows(role, "editor") and not data["locked"]
+    can_edit = role_allows(role, "editor") and not data["locked"]
     return page(
         request,
         "joint.html",
@@ -203,7 +215,7 @@ def photo(
 
 def _current_sheet(repo, project_id, short_number, sheet_type):
     joint = _find_joint(repo, project_id, short_number)
-    sheet = service.current_sheets(repo, joint.id).get(sheet_type)
+    sheet = current_sheets(repo, joint.id).get(sheet_type)
     if sheet is None or not sheet.drive_file_id:
         raise PageNotFound()
     return sheet
@@ -310,15 +322,15 @@ async def save_joint(
 
     try:
         result = await run_in_threadpool(
-            service.correct_joint, repo, project_id, short_number, edits, operator.id, drive=drive
+            correct_joint, repo, project_id, short_number, edits, operator.id, drive=drive
         )
-    except service.JointNotFound:
+    except JointNotFound:
         raise PageNotFound() from None
-    except (service.StaleEdit, service.JointLocked, ValueError) as e:
+    except (StaleEdit, JointLocked, ValueError) as e:
         return _back(project_id, short_number, shown, error=str(e))
 
     # The edit is done: let others see the joint is free again.
-    await run_in_threadpool(service.release_joint, repo, project_id, short_number, operator.id)
+    await run_in_threadpool(release_joint, repo, project_id, short_number, operator.id)
     saved = result["saved"]
     if not saved:
         return _back(
@@ -351,10 +363,10 @@ def preview_findings(
     require_page_role(repo, project_id, operator, "editor")
     project = repo.get_project(project_id)
     joint = _find_joint(repo, project_id, short_number)
-    angle = service.normalise_photo_type(photo_type)
+    angle = normalise_photo_type(photo_type)
     current = repo.latest_extractions(joint.id).get(angle)
     existing = (current.findings.get("findings") or []) if current else []
-    return JSONResponse(service.preview_lines(lines, angle, project.riser_model, existing))
+    return JSONResponse(preview_lines(lines, angle, project.riser_model, existing))
 
 
 @router.post("/projects/{project_id}/joints/{short_number}/photos/{photo_id}/reread")
@@ -372,7 +384,7 @@ def reread(
 ):
     require_page_role(repo, project_id, operator, "editor")
     try:
-        result = service.reread_photo(
+        result = reread_photo(
             repo,
             drive,
             extractor,
@@ -382,9 +394,9 @@ def reread(
             operator.id,
             rotation=rotation,
         )
-    except service.JointNotFound:
+    except JointNotFound:
         raise PageNotFound() from None
-    except (service.JointLocked, ValueError) as e:
+    except (JointLocked, ValueError) as e:
         return _back(project_id, short_number, shown_type, error=str(e))
     except VisionExtractorError as e:
         return _back(
@@ -394,7 +406,7 @@ def reread(
             error=f"The vision model could not read the photo: {e}",
         )
     record = result["record"]
-    landed = service.normalise_photo_type(record.photo_type)
+    landed = normalise_photo_type(record.photo_type)
     where = (
         f"as {landed}" if landed else "but its type could not be told; set it under Other photos"
     )
@@ -420,14 +432,14 @@ def set_type(
 ):
     require_page_role(repo, project_id, operator, "editor")
     try:
-        result = service.assign_angle(
+        result = assign_angle(
             repo, project_id, short_number, photo_id, photo_type, operator.id, drive=drive
         )
-    except service.JointNotFound:
+    except JointNotFound:
         raise PageNotFound() from None
-    except (service.JointLocked, ValueError) as e:
+    except (JointLocked, ValueError) as e:
         return _back(project_id, short_number, error=str(e))
-    landed = service.normalise_photo_type(result["record"].photo_type)
+    landed = normalise_photo_type(result["record"].photo_type)
     notice = f"Photo set as {landed}. {_rebuilt(result['generation'])}"
     if result["displaced"]:
         notice += f" The photo that was {landed} is now under Other photos."
@@ -446,12 +458,10 @@ def rebuild(
 ):
     require_page_role(repo, project_id, operator, "editor")
     try:
-        generation = service.rebuild_sheets(
-            repo, project_id, short_number, operator.id, drive=drive
-        )
-    except service.JointNotFound:
+        generation = rebuild_sheets(repo, project_id, short_number, operator.id, drive=drive)
+    except JointNotFound:
         raise PageNotFound() from None
-    except (service.JointLocked, ValueError) as e:
+    except (JointLocked, ValueError) as e:
         return _back(project_id, short_number, shown_type, error=str(e))
     return _back(project_id, short_number, shown_type, notice=_rebuilt(generation))
 
@@ -468,12 +478,12 @@ def restore(
 ):
     require_page_role(repo, project_id, operator, "editor")
     try:
-        result = service.restore_version(
+        result = restore_version(
             repo, project_id, short_number, extraction_id, operator.id, drive=drive
         )
-    except service.JointNotFound:
+    except JointNotFound:
         raise PageNotFound() from None
-    except (service.JointLocked, ValueError) as e:
+    except (JointLocked, ValueError) as e:
         return _back(project_id, short_number, tab="history", error=str(e))
     if result["record"] is None:
         return _back(
@@ -507,8 +517,8 @@ def drive_check(
     """Asked by the page as soon as it opens. Records what Drive holds now."""
     require_page_role(repo, project_id, operator, "viewer")
     try:
-        found = service.check_joint_drive(repo, drive, project_id, short_number, operator.id)
-    except service.JointNotFound:
+        found = check_joint_drive(repo, drive, project_id, short_number, operator.id)
+    except JointNotFound:
         raise PageNotFound() from None
     except Exception as e:
         return JSONResponse({"ok": False, "error": f"Drive could not be checked: {e}"})
@@ -538,12 +548,10 @@ def read_new(
 ):
     require_page_role(repo, project_id, operator, "editor")
     try:
-        result = service.read_new_photos(
-            repo, drive, extractor, project_id, short_number, operator.id
-        )
-    except service.JointNotFound:
+        result = read_new_photos(repo, drive, extractor, project_id, short_number, operator.id)
+    except JointNotFound:
         raise PageNotFound() from None
-    except (service.JointLocked, ValueError) as e:
+    except (JointLocked, ValueError) as e:
         return _back(project_id, short_number, shown_type, error=str(e))
     if not result["read"] and not result["failed"]:
         return _back(project_id, short_number, shown_type, notice="Every photo was already read.")
@@ -582,8 +590,8 @@ def claim(
     require_page_role(repo, project_id, operator, "editor")
     _find_joint(repo, project_id, short_number)
     try:
-        result = service.claim_joint(repo, project_id, short_number, operator.id)
-    except service.JointLocked as e:
+        result = claim_joint(repo, project_id, short_number, operator.id)
+    except JointLocked as e:
         return JSONResponse({"granted": False, "error": str(e)})
     holder = result["claim"]["operator_id"]
     if _from_script(request):
@@ -614,7 +622,7 @@ def release(
 ):
     require_page_role(repo, project_id, operator, "editor")
     _find_joint(repo, project_id, short_number)
-    service.release_joint(repo, project_id, short_number, operator.id)
+    release_joint(repo, project_id, short_number, operator.id)
     if _from_script(request):
         return Response(status_code=204)
     return _back(project_id, short_number, notice="Released.")

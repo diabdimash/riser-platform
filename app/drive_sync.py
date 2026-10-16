@@ -24,7 +24,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .access import checked_access
 from .drive import Drive, DriveFile
+from .inspection.joint import JointNotFound
 from .repository import Repository
 
 
@@ -290,3 +292,19 @@ def sync_joint(repo: Repository, drive: Drive, project, joint) -> JointSync:
     joint_photos = {p.id for p in repo.photos_for(joint.id)}
     result.unread = sum(1 for pid in repo.pending_extraction(project.id) if pid in joint_photos)
     return result
+
+
+def check_joint_drive(
+    repo: Repository, drive, project_id: str, short_number: str, operator_id: str
+):
+    """Look at the joint's Drive folder now and record what changed.
+
+    Anyone who can see the joint may cause this: it reads Drive and records
+    what is there, which is what the periodic pass would do anyway, and costs
+    nothing. Reading new photos costs money and is :func:`read_new_photos`.
+    """
+    project, _ = checked_access(repo, project_id, operator_id, "viewer")
+    joint = repo.find_joint(project_id, short_number)
+    if joint is None:
+        raise JointNotFound(short_number)
+    return sync_joint(repo, drive, project, joint)

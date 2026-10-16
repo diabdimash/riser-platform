@@ -1,9 +1,9 @@
 """Tests for the admin commands, against the in-memory repository."""
 
 import pytest
+from fakes import InMemoryRepository
 
 from app import admin
-from app.repository import InMemoryRepository
 
 
 @pytest.fixture(autouse=True)
@@ -93,7 +93,7 @@ def test_a_person_supabase_does_not_know_is_not_added(repo, capsys):
 
 
 def test_configuring_both_drive_identities_is_refused(monkeypatch):
-    from app.google_drive import credentials_from_env
+    from app.adapters.google_drive import credentials_from_env
 
     monkeypatch.setenv("GOOGLE_SERVICE_ACCOUNT_FILE", "a.json")
     monkeypatch.setenv("GOOGLE_USER_TOKEN_FILE", "b.json")
@@ -103,7 +103,7 @@ def test_configuring_both_drive_identities_is_refused(monkeypatch):
 
 
 def test_configuring_no_drive_identity_says_what_to_set(monkeypatch):
-    from app.google_drive import credentials_from_env
+    from app.adapters.google_drive import credentials_from_env
 
     monkeypatch.delenv("GOOGLE_SERVICE_ACCOUNT_FILE", raising=False)
     monkeypatch.delenv("GOOGLE_USER_TOKEN_FILE", raising=False)

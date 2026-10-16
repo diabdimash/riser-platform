@@ -12,9 +12,8 @@ intended and is the only way unattended work reaches every project (ADR-0006);
 it is also why every write goes through this layer rather than through a
 browser.
 
-UNVERIFIED: there was no Postgres available when this was written. The
-statements match the schema by inspection only. Expect to fix something the
-first time it runs.
+Checked against the real database by ``tests/test_postgres_live.py``
+(``RISER_LIVE_DB=1``); the rest of the suite runs on the in-memory fake.
 """
 
 from __future__ import annotations
@@ -28,7 +27,7 @@ from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .repository import (
+from ..repository import (
     ExtractionRecord,
     Joint,
     JointOverview,

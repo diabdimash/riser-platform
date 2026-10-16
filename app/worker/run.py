@@ -1,6 +1,6 @@
 """The unattended pass — what runs when nobody is watching.
 
-Started on a schedule (see ``render.yaml``). It calls the service layer in
+Started on a schedule (see ``render.yaml``). It calls the core in
 process rather than going over HTTP, which is why it needs no credentials of
 its own: the HTTP layer is what demands a signed-in operator, and there is no
 operator here. Work it does is attributed to the system, which is a different
@@ -33,8 +33,11 @@ import json
 import logging
 from dataclasses import dataclass, field
 
-from . import service, upload
-from .reconcile import reconcile_project
+from ..drive_sync import reconcile_project
+from ..inspection.joint import PHOTO_TYPES, current_sheets
+from ..inspection.readings import read_photo
+from ..inspection.sheets import generate_sheets
+from ..merit import UploadRefused, ready_for_upload, upload_joint
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +45,7 @@ logger = logging.getLogger(__name__)
 # from a partial set produces a spreadsheet that is wrong rather than merely
 # incomplete: a component nobody photographed is written as "not inspected" at
 # condition 5, which reads as a finding, not a blank.
-EXPECTED_TYPES = service.PHOTO_TYPES
+EXPECTED_TYPES = PHOTO_TYPES
 
 # Where the audit copy lives. The leading underscore keeps reconcile from
 # mistaking it for a joint folder.
@@ -134,7 +137,7 @@ def _build_and_gate(repo, drive, project, joint, run) -> None:
     if not EXPECTED_TYPES.issubset(latest) or not _out_of_date(repo, joint, latest):
         return  # not every type read yet, or the sheets already match the findings
     try:
-        outcome = service.generate_sheets(repo, project.id, joint.short_number, drive=drive)
+        outcome = generate_sheets(repo, project.id, joint.short_number, drive=drive)
     except Exception as e:
         run.errors.append(f"generate {joint.short_number}: {e}")
         logger.exception("generation failed for %s", joint.short_number)
@@ -161,7 +164,7 @@ def _autonomous_gate(repo, project, joint, latest, run) -> None:
             detail={"warnings": warnings},
         )
         return
-    approving = list(service.current_sheets(repo, joint.id).values())
+    approving = list(current_sheets(repo, joint.id).values())
     with repo.transaction():
         count = repo.approve_sheets([s.id for s in approving], approver_id=None)
         repo.add_audit(
@@ -211,7 +214,7 @@ def _extract_one(repo, drive, extractor, project, joints_by_id, photo_id) -> Non
     joint = joints_by_id.get(photo.joint_id)
     if joint is None:
         raise ValueError(f"photo belongs to unknown joint {photo.joint_id}")
-    service.read_photo(repo, drive, extractor, project.id, joint.short_number, photo)
+    read_photo(repo, drive, extractor, project.id, joint.short_number, photo)
 
 
 def _upload_approved(repo, drive, merit, project, run: ProjectRun) -> None:
@@ -223,17 +226,15 @@ def _upload_approved(repo, drive, merit, project, run: ProjectRun) -> None:
     """
     lookup = None
     for joint in repo.list_joints(project.id):
-        if not upload.ready_for_upload(repo, joint):
+        if not ready_for_upload(repo, joint):
             continue
         try:
             if lookup is None:
                 # Once per project per pass, and only if something is ready.
                 lookup = merit.riser_lookup(project.merit_site_id)
-            upload.upload_joint(
-                repo, drive, merit, project.id, joint.short_number, riser_lookup=lookup
-            )
+            upload_joint(repo, drive, merit, project.id, joint.short_number, riser_lookup=lookup)
             run.uploaded += 1
-        except upload.UploadRefused as e:
+        except UploadRefused as e:
             # Nothing was sent. Usually a missing serial number; it will be
             # tried again next pass, once someone has fixed what it names.
             run.errors.append(f"upload {joint.short_number}: {e}")
@@ -296,61 +297,3 @@ def export_audit(repo, drive, project) -> str | None:
     return drive.upload(
         folder, "audit.jsonl", ("\n".join(lines) + "\n").encode("utf-8"), "application/x-ndjson"
     )
-
-
-# ---------------------------------------------------------------------------
-
-
-def main() -> int:
-    """Entry point for the scheduled job: ``python -m app.worker``."""
-    import os
-
-    from lib.vision import ApiVisionExtractor
-
-    from .admin import load_local_env
-    from .google_drive import GoogleDrive
-    from .merit import LiveMerit, MeritUnavailable
-    from .postgres import PostgresRepository
-
-    load_local_env()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-
-    cap = os.environ.get("WORKER_MAX_EXTRACTIONS_PER_PROJECT")
-    try:
-        merit = LiveMerit.from_env()
-    except MeritUnavailable as e:
-        logger.warning("Merit uploads disabled: %s", e)
-        merit = None
-
-    runs = run_all(
-        PostgresRepository.from_env(),
-        GoogleDrive.from_env(),
-        ApiVisionExtractor(os.environ["ANTHROPIC_API_KEY"]),
-        max_extractions_per_project=int(cap) if cap else None,
-        merit=merit,
-    )
-
-    for r in runs:
-        logger.info(
-            "%s: extracted=%d failed=%d generated=%d approved=%d "
-            "flagged=%d uploaded=%d upload_failed=%d errors=%d",
-            r.name or r.project_id,
-            r.extracted,
-            r.extraction_failures,
-            r.generated,
-            r.approved,
-            r.flagged,
-            r.uploaded,
-            r.upload_failures,
-            len(r.errors),
-        )
-        for e in r.errors:
-            logger.warning("%s: %s", r.name or r.project_id, e)
-
-    # Non-zero only when nothing could run at all, so the scheduler surfaces a
-    # broken deployment without paging on one stubborn photograph.
-    return 1 if runs and all(not r.reconciled for r in runs) else 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

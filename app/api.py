@@ -1,9 +1,8 @@
-"""HTTP layer.
+"""The JSON API, under /api: a thin front door, like the pages (ADR-0015).
 
-Thin by design: parse the request, call the service, shape the response. Any
-logic that appears here is in the wrong place — the service layer is what gets
-tested, scheduled, and eventually driven by the reconcile pass, and none of
-those go through HTTP.
+Parse the request, call the same function the pages call, shape the
+response. Any rule that appears here is in the wrong place: the unattended
+pass and the pages never come through HTTP.
 
 Every dependency — the repository, the vision extractor, Drive, Merit and the
 authenticator — arrives through FastAPI's override mechanism, so the tests
@@ -29,32 +28,18 @@ from __future__ import annotations
 import io
 import zipfile
 
-from fastapi import APIRouter, Body, Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Header, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 
+from lib.merit.client import MeritAPIError
 from lib.vision import VisionExtractorError
 
-from . import service, upload
-from .auth import Operator
-
-# Re-exported: tests override these by identity through app.dependency_overrides.
-from .deps import (  # noqa: F401
-    current_operator,
-    get_authenticator,
-    get_drive,
-    get_extractor,
-    get_merit,
-    get_repository,
-)
-from .reconcile import reconcile_project
+from . import access, merit
+from .access import Operator
+from .deps import current_operator, get_drive, get_extractor, get_merit, get_repository
+from .drive_sync import reconcile_project
+from .inspection import corrections, joint, readings, review, sheets
 from .repository import Repository
-
-app = FastAPI(
-    title="Riser inspection platform",
-    version="0.1.0",
-    description="Reads inspector shorthand off riser-joint photographs and "
-    "produces the inspection spreadsheets.",
-)
 
 # The machine interface lives under /api; the readable addresses belong to
 # the pages (ADR-0015). Separate from the start, so a page's form and an API
@@ -69,11 +54,11 @@ def _guard(exc: Exception):
     information they have no claim to, and a distinct 403 would let anyone
     enumerate projects by watching which ids answer differently.
     """
-    if isinstance(exc, service.NotPermitted):
+    if isinstance(exc, access.NotPermitted):
         return HTTPException(403, str(exc))
-    if isinstance(exc, service.NotAMember):
+    if isinstance(exc, access.NotAMember):
         return HTTPException(404, "No such project.")
-    if isinstance(exc, service.ProjectNotFound):
+    if isinstance(exc, access.ProjectNotFound):
         return HTTPException(404, "No such project.")
     return HTTPException(500, "Unexpected error.")
 
@@ -81,11 +66,6 @@ def _guard(exc: Exception):
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
-
-
-@app.get("/health")
-def health():
-    return {"status": "ok"}
 
 
 @api.post("/projects/{project_id}/joints/{short_number}/photos", status_code=201)
@@ -103,18 +83,18 @@ async def upload_photo(
     from the extraction, not from the filename.
     """
     try:
-        service.require_role(repo, project_id, operator.id, "editor")
-    except (service.AccessDenied, service.ProjectNotFound) as e:
+        access.require_role(repo, project_id, operator.id, "editor")
+    except (access.AccessDenied, access.ProjectNotFound) as e:
         raise _guard(e) from e
 
     raw = await file.read()
     try:
-        image = service.open_upright(raw)
+        image = readings.open_upright(raw)
     except Exception:
         raise HTTPException(400, "Could not read that file as an image.") from None
 
     try:
-        record = service.extract_photo(
+        record = readings.extract_photo(
             repo,
             extractor,
             project_id,
@@ -122,7 +102,7 @@ async def upload_photo(
             image,
             filename=file.filename,
         )
-    except service.ProjectNotFound:
+    except access.ProjectNotFound:
         raise HTTPException(404, f"No project {project_id!r}.") from None
     except VisionExtractorError as e:
         # The model answered with something unreadable. A 502 rather than a
@@ -154,8 +134,8 @@ def reconcile(
     on a schedule without committing to spend.
     """
     try:
-        service.require_role(repo, project_id, operator.id, "editor")
-    except (service.AccessDenied, service.ProjectNotFound) as e:
+        access.require_role(repo, project_id, operator.id, "editor")
+    except (access.AccessDenied, access.ProjectNotFound) as e:
         raise _guard(e) from e
 
     result = reconcile_project(repo, drive, project_id)
@@ -196,11 +176,11 @@ def generate_sheets(
     body because the body is the archive.
     """
     try:
-        service.require_role(repo, project_id, operator.id, "editor")
-        result = service.generate_sheets(
+        access.require_role(repo, project_id, operator.id, "editor")
+        result = sheets.generate_sheets(
             repo, project_id, short_number, operator_id=operator.id, drive=drive
         )
-    except (service.AccessDenied, service.ProjectNotFound) as e:
+    except (access.AccessDenied, access.ProjectNotFound) as e:
         raise _guard(e) from e
 
     if not result.written:
@@ -252,8 +232,8 @@ def review_queue(
     runs unattended.
     """
     try:
-        return {"joints": service.review_queue(repo, project_id, operator.id)}
-    except (service.AccessDenied, service.ProjectNotFound) as e:
+        return {"joints": review.review_queue(repo, project_id, operator.id)}
+    except (access.AccessDenied, access.ProjectNotFound) as e:
         raise _guard(e) from e
 
 
@@ -271,8 +251,8 @@ def claim(
     first. That is information, not an error.
     """
     try:
-        result = service.claim_joint(repo, project_id, short_number, operator.id)
-    except (service.AccessDenied, service.ProjectNotFound) as e:
+        result = review.claim_joint(repo, project_id, short_number, operator.id)
+    except (access.AccessDenied, access.ProjectNotFound) as e:
         raise _guard(e) from e
 
     claim = result["claim"]
@@ -291,8 +271,8 @@ def release(
     operator: Operator = Depends(current_operator),
 ):
     try:
-        released = service.release_joint(repo, project_id, short_number, operator.id)
-    except (service.AccessDenied, service.ProjectNotFound) as e:
+        released = review.release_joint(repo, project_id, short_number, operator.id)
+    except (access.AccessDenied, access.ProjectNotFound) as e:
         raise _guard(e) from e
     return {"released": released}
 
@@ -322,13 +302,13 @@ def save_findings(
     try:
         # Access first: a stranger learns nothing, not even that the request
         # was incomplete.
-        service.require_role(repo, project_id, operator.id, "editor")
-    except (service.AccessDenied, service.ProjectNotFound) as e:
+        access.require_role(repo, project_id, operator.id, "editor")
+    except (access.AccessDenied, access.ProjectNotFound) as e:
         raise _guard(e) from e
     if not if_match:
         raise HTTPException(428, "If-Match is required: the extraction_id being corrected.")
     try:
-        revised = service.save_findings(
+        revised = corrections.save_findings(
             repo,
             project_id,
             short_number,
@@ -338,13 +318,13 @@ def save_findings(
             if_match.strip('"'),
             drive=drive,
         )
-    except (service.AccessDenied, service.ProjectNotFound) as e:
+    except (access.AccessDenied, access.ProjectNotFound) as e:
         raise _guard(e) from e
-    except service.JointNotFound as e:
+    except joint.JointNotFound as e:
         raise HTTPException(404, "No such joint.") from e
-    except service.StaleEdit as e:
+    except joint.StaleEdit as e:
         raise HTTPException(412, str(e)) from e
-    except service.JointLocked as e:
+    except joint.JointLocked as e:
         raise HTTPException(409, str(e)) from e
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
@@ -374,8 +354,8 @@ def joint_history(
     (ADR-0008).
     """
     try:
-        return service.joint_history(repo, project_id, short_number, operator.id)
-    except (service.AccessDenied, service.ProjectNotFound) as e:
+        return review.joint_history(repo, project_id, short_number, operator.id)
+    except (access.AccessDenied, access.ProjectNotFound) as e:
         raise _guard(e) from e
 
 
@@ -392,8 +372,8 @@ def set_merit_site(
     operator: Operator = Depends(current_operator),
 ):
     try:
-        upload.set_merit_site(repo, project_id, site_id, operator.id)
-    except (service.AccessDenied, service.ProjectNotFound) as e:
+        merit.set_merit_site(repo, project_id, site_id, operator.id)
+    except (access.AccessDenied, access.ProjectNotFound) as e:
         raise _guard(e) from e
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
@@ -409,8 +389,8 @@ def set_serials(
 ):
     """Import the joint dictionary: ``{short number: serial number}``."""
     try:
-        count = upload.set_serials(repo, project_id, serials, operator.id)
-    except (service.AccessDenied, service.ProjectNotFound) as e:
+        count = merit.set_serials(repo, project_id, serials, operator.id)
+    except (access.AccessDenied, access.ProjectNotFound) as e:
         raise _guard(e) from e
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
@@ -431,10 +411,10 @@ def approve(
     looking at. 409 if any has changed since — the operator reviews again.
     """
     try:
-        count = upload.approve_joint(repo, project_id, short_number, operator.id, reviewed)
-    except (service.AccessDenied, service.ProjectNotFound) as e:
+        count = merit.approve_joint(repo, project_id, short_number, operator.id, reviewed)
+    except (access.AccessDenied, access.ProjectNotFound) as e:
         raise _guard(e) from e
-    except upload.ApprovalRefused as e:
+    except merit.ApprovalRefused as e:
         raise HTTPException(409, str(e)) from e
     return {"approved": count}
 
@@ -447,7 +427,7 @@ def upload_to_merit(
     repo: Repository = Depends(get_repository),
     drive=Depends(get_drive),
     operator: Operator = Depends(current_operator),
-    merit=Depends(get_merit),
+    merit_client=Depends(get_merit),
 ):
     """Send an approved joint to Merit now, rather than on the next pass.
 
@@ -455,23 +435,25 @@ def upload_to_merit(
     written to and the upload did not complete; the response names any
     inspection left behind, which the joint's history also records.
     """
-    from lib.merit.client import MeritAPIError
-
-    from .merit import MeritUnavailable
-
     try:
-        record = upload.upload_joint(
-            repo, drive, merit, project_id, short_number, operator_id=operator.id, force=force
+        record = merit.upload_joint(
+            repo,
+            drive,
+            merit_client,
+            project_id,
+            short_number,
+            operator_id=operator.id,
+            force=force,
         )
-    except (service.AccessDenied, service.ProjectNotFound) as e:
+    except (access.AccessDenied, access.ProjectNotFound) as e:
         raise _guard(e) from e
-    except upload.UploadRefused as e:
+    except merit.UploadRefused as e:
         raise HTTPException(409, str(e)) from e
-    except upload.UploadFailed as e:
+    except merit.UploadFailed as e:
         raise HTTPException(
             502, {"error": str(e), "upload_id": e.upload_id, "inspection_id": e.inspection_id}
         ) from e
-    except (MeritAPIError, MeritUnavailable) as e:
+    except (MeritAPIError, merit.MeritUnavailable) as e:
         # Before anything was recorded: the riser lookup could not be made.
         raise HTTPException(503, f"Merit is unavailable: {e}") from e
 
@@ -482,13 +464,3 @@ def upload_to_merit(
         "riser_id": record.riser_id,
         "sheets": record.sheets,
     }
-
-
-# ---------------------------------------------------------------------------
-# The pages (ADR-0015) — same service layer, rendered on the server
-# ---------------------------------------------------------------------------
-
-from .web import install as _install_pages  # noqa: E402
-
-app.include_router(api)
-_install_pages(app)

@@ -15,12 +15,11 @@ import io
 import json
 
 import pytest
+from fakes import FakeDrive, InMemoryRepository
 from PIL import Image
 
-from app import service
-from app.drive import FakeDrive
-from app.repository import InMemoryRepository
-from app.worker import AUDIT_FOLDER, run_all, run_project
+from app.inspection.corrections import save_findings
+from app.worker.run import AUDIT_FOLDER, run_all, run_project
 from lib.riser_model import get_riser_model
 
 SHORT = "J17"
@@ -289,7 +288,7 @@ def test_an_operators_correction_leaves_the_next_pass_nothing_to_do(repo, drive)
     joint = repo.find_joint(project.id, SHORT)
     sheets_before = len(repo.sheets_for(joint.id))
 
-    service.save_findings(
+    save_findings(
         repo,
         project.id,
         SHORT,
@@ -325,7 +324,7 @@ def test_operator_photo_types_are_normalised_too(repo, drive):
     run_project(repo, drive, ByWidth(), project.id)
     repo.add_member(project.id, "op-di", "editor")
 
-    revised = service.save_findings(
+    revised = save_findings(
         repo,
         project.id,
         SHORT,
@@ -448,14 +447,14 @@ def test_the_copy_is_rewritten_in_place_not_duplicated(repo, drive):
 
 def _current_id(repo, project, photo_type):
     """The version a correction is made against: the current one."""
-    from app.service import normalise_photo_type
+    from app.inspection.joint import normalise_photo_type
 
     joint = repo.find_joint(project.id, SHORT)
     return repo.latest_extractions(joint.id)[normalise_photo_type(photo_type)].id
 
 
 def test_the_unattended_pass_reads_photos_the_right_way_up(repo, drive):
-    """Every path reads through service.read_photo. The worker once skipped
+    """Every path reads through read_photo. The worker once skipped
     the camera's orientation tag, so the model saw sideways what an operator
     re-reading the same photo saw upright."""
     import io as _io

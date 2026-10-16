@@ -1,6 +1,6 @@
 """Process now: the unattended pass, started by a person, for one project.
 
-The same pass the hourly worker runs (app/worker.py): find new photos, read
+The same pass the hourly worker runs (``run.py``): find new photos, read
 them, build sheets. Started from the dashboard when someone does not want to
 wait for the hour. It runs in a background thread so the page answers at
 once, and the dashboard shows how it is going.
@@ -23,6 +23,8 @@ from __future__ import annotations
 import logging
 import threading
 from datetime import UTC, datetime
+
+from .run import run_project
 
 logger = logging.getLogger(__name__)
 
@@ -48,9 +50,7 @@ def start(
     repo, drive, extractor, project_id: str, operator_id: str, runner=None, background: bool = True
 ) -> dict:
     """Begin a pass for the project. Raises AlreadyRunning if one is going."""
-    from . import worker
-
-    runner = runner or worker.run_project
+    runner = runner or run_project
     with _LOCK:
         current = _RUNS.get(project_id)
         if current and current["state"] == "running":

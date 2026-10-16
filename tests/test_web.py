@@ -2,17 +2,18 @@
 
 Supabase is replaced by FakeSessions and token checking by an authenticator
 that also knows what an expired token is; everything else — routing, cookies,
-templates, the service layer — is real.
+templates, the core — is real.
 """
 
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from fakes import FakeAuthenticator, FakeSessions, InMemoryRepository
 from fastapi.testclient import TestClient
 
-from app.api import app, get_authenticator, get_repository
-from app.auth import FakeAuthenticator, InvalidToken
-from app.repository import InMemoryRepository
+from app.access import InvalidToken
+from app.deps import get_authenticator, get_repository
+from app.main import app
 from app.web import session as sess
 from app.web.pages import get_sessions
 
@@ -48,7 +49,7 @@ def rig(repo):
 
 @pytest.fixture
 def sessions():
-    return sess.FakeSessions(passwords={"di@example.com": ("pw", "op-di")})
+    return FakeSessions(passwords={"di@example.com": ("pw", "op-di")})
 
 
 @pytest.fixture

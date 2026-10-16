@@ -61,20 +61,27 @@ def test_every_project_route_checks_membership():
 # ---------------------------------------------------------------------------
 
 APP = API.parent
+# Every module that acts for a named operator.
+CORE = [
+    *sorted((APP / "inspection").glob("*.py")),
+    APP / "merit.py",
+    APP / "drive_sync.py",
+    APP / "access.py",
+]
 ROLE_NAMES = ("viewer", "editor", "reviewer", "admin")
 
 
 def _operator_facing_functions():
     """Public service functions that act for a named operator."""
-    for name in ("service.py", "upload.py"):
-        tree = ast.parse((APP / name).read_text(encoding="utf-8"))
+    for path in CORE:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in tree.body:
             if (
                 isinstance(node, ast.FunctionDef)
                 and not node.name.startswith("_")
                 and "operator_id" in [a.arg for a in node.args.args]
             ):
-                yield f"{name}:{node.name}", node
+                yield f"{path.name}:{node.name}", node
 
 
 def _literal_role_calls(node):
@@ -83,7 +90,7 @@ def _literal_role_calls(node):
         for c in ast.walk(node)
         if isinstance(c, ast.Call)
         and getattr(c.func, "attr", getattr(c.func, "id", None))
-        in ("require_role", "_checked_access")
+        in ("require_role", "checked_access")
         and len(c.args) >= 4
         and isinstance(c.args[3], ast.Constant)
     ]
@@ -93,11 +100,11 @@ def _role_helpers():
     """Every function that checks a literal role, directly or through others.
 
     Followed to a fixed point, so a function that hands off to one that
-    checks (correct_findings -> correct_joint -> _joint_for_editing) counts.
+    checks (save_findings -> correct_joint -> joint_for_editing) counts.
     """
     bodies = {}
-    for name in ("service.py", "upload.py"):
-        tree = ast.parse((APP / name).read_text(encoding="utf-8"))
+    for path in CORE:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in tree.body:
             if isinstance(node, ast.FunctionDef):
                 bodies[node.name] = node
@@ -137,12 +144,15 @@ def test_every_operator_facing_function_names_its_minimum_role():
         for n, node in _operator_facing_functions()
         if n.split(":")[1]
         not in (
+            # The guards themselves.
             "require_role",
+            "checked_access",
             "role_allows",
+            # Called only after the caller has checked; also unattended.
+            "rebuild_if_complete",
             "extract_photo",
             "read_photo",
             "generate_sheets",
-            "_joint_for_editing",
         )
         and not _required_roles(node)
     ]

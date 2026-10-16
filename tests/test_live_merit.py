@@ -9,7 +9,8 @@ import os
 
 import pytest
 
-from app.merit import LiveMerit, MeritUnavailable
+from app.adapters.merit import LiveMerit
+from app.merit import MeritUnavailable
 from lib.merit.client import MeritAPIError, MeritClient
 
 

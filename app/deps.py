@@ -15,13 +15,13 @@ from fastapi import Depends, Header, HTTPException
 
 from lib.vision import ApiVisionExtractor
 
-from .auth import InvalidToken, Operator
+from .access import InvalidToken, Operator
 from .repository import Repository
 
 
 def get_repository() -> Repository:
     """Overridden in tests; in production this yields the Postgres adapter."""
-    from .postgres import PostgresRepository
+    from .adapters.postgres import PostgresRepository
 
     return PostgresRepository.from_env()
 
@@ -40,14 +40,14 @@ def get_extractor():
 
 def get_drive():
     """The Drive seam. Overridden in tests with an in-memory Drive."""
-    from .google_drive import GoogleDrive
+    from .adapters.google_drive import GoogleDrive
 
     return GoogleDrive.from_env()
 
 
 def get_authenticator():
     """The identity seam. Overridden in tests with a fake."""
-    from .auth import SupabaseAuthenticator
+    from .adapters.supabase_auth import SupabaseAuthenticator
 
     return SupabaseAuthenticator.from_env()
 
@@ -59,7 +59,7 @@ def current_operator(
     """The signed-in person, from the bearer token.
 
     Establishes *who* — never *what they may do*. Membership is checked per
-    project inside the service layer, because the backend bypasses row-level
+    project by the core (``access.require_role``), because the backend bypasses row-level
     security and a valid token says nothing about which projects its holder
     may see (ADR-0006).
     """
@@ -78,7 +78,8 @@ def get_merit():
     The system's own Merit account, read from the environment here and held
     nowhere else — operators never see or supply it.
     """
-    from .merit import LiveMerit, MeritUnavailable
+    from .adapters.merit import LiveMerit
+    from .merit import MeritUnavailable
 
     try:
         return LiveMerit.from_env()

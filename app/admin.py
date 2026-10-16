@@ -42,7 +42,7 @@ def load_local_env() -> None:
 
 
 def _repo():
-    from .postgres import PostgresRepository
+    from .adapters.postgres import PostgresRepository
 
     return PostgresRepository.from_env()
 
@@ -51,7 +51,7 @@ def _repo():
 
 
 def cmd_migrate(args) -> int:
-    from .postgres import migrate
+    from .adapters.postgres import migrate
 
     dsn = os.environ.get("DATABASE_URL")
     if not dsn:
@@ -175,7 +175,8 @@ def cmd_check_login(args) -> int:
 
     Prints who the server would take you to be — never the token.
     """
-    from .auth import InvalidToken, SupabaseAuthenticator
+    from .access import InvalidToken
+    from .adapters.supabase_auth import SupabaseAuthenticator
 
     token = _sign_in(args.email)
     if token is None:
@@ -199,7 +200,7 @@ def cmd_google_login(args) -> int:
     """
     from google_auth_oauthlib.flow import InstalledAppFlow
 
-    from .google_drive import SCOPES
+    from .adapters.google_drive import SCOPES
 
     client_file = args.client_file or os.environ.get("GOOGLE_OAUTH_CLIENT_FILE")
     out = args.out or os.environ.get("GOOGLE_USER_TOKEN_FILE")
@@ -241,7 +242,7 @@ def cmd_check_drive(args) -> int:
     from "the folder is invisible to the configured identity", which Drive
     reports as an empty folder rather than an error.
     """
-    from .google_drive import GoogleDrive
+    from .adapters.google_drive import GoogleDrive
 
     drive = GoogleDrive.from_env()
     children = drive.list_children(args.folder)

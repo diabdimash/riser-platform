@@ -15,7 +15,7 @@ from __future__ import annotations
 import io
 import os
 
-from .drive import ChangePage, DriveChange, DriveFile
+from ..drive import ChangePage, DriveChange, DriveFile
 
 # Read and write: the service account discovers photos and files generated
 # spreadsheets back into the project folder.
