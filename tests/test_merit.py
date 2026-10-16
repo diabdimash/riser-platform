@@ -214,7 +214,8 @@ def test_approval_names_the_sheets_the_operator_reviewed(repo, drive, merit):
     seen = _reviewed(repo, project)
 
     service.save_findings(repo, project.id, SHORT, "BOX",
-                          json.loads(_reading("BOX", condition=5)), DI)
+                          json.loads(_reading("BOX", condition=5)), DI,
+                          _current_id(repo, project, "BOX"))
     run_project(repo, drive, ByWidth(), project.id)        # regenerates
 
     # Every sheet is rebuilt, and xlsx bytes are not reproducible (ADR-0011),
@@ -230,7 +231,8 @@ def test_a_regenerated_joint_needs_approving_again(repo, drive, merit):
     _approve(repo, project)
 
     service.save_findings(repo, project.id, SHORT, "BOX",
-                          json.loads(_reading("BOX", condition=5)), DI)
+                          json.loads(_reading("BOX", condition=5)), DI,
+                          _current_id(repo, project, "BOX"))
     run_project(repo, drive, ByWidth(), project.id)
 
     with pytest.raises(upload.UploadRefused, match="not approved"):
@@ -530,3 +532,10 @@ def test_site_and_serials_over_http(client, repo, drive):
     [row] = client.get(f"/api/projects/{project.id}/queue").json()["joints"]
     assert row["serial_number"] == SERIAL
     assert row["approved"] is False and row["merit_status"] is None
+
+
+def _current_id(repo, project, photo_type):
+    """The version a correction is made against: the current one."""
+    from app.service import normalise_photo_type
+    joint = repo.find_joint(project.id, SHORT)
+    return repo.latest_extractions(joint.id)[normalise_photo_type(photo_type)].id

@@ -127,7 +127,7 @@ def test_every_operator_facing_function_names_its_minimum_role():
     """No default to forget: each says which role it needs, as a literal."""
     missing = [n for n, node in _operator_facing_functions()
                if n.split(":")[1] not in ("require_role", "role_allows",
-                                          "extract_photo", "generate_sheets",
+                                          "extract_photo", "read_photo", "generate_sheets",
                                           "_joint_for_editing")
                and not _required_roles(node)]
     assert not missing, f"no role check in: {missing}"
@@ -182,7 +182,7 @@ def test_every_page_but_sign_in_needs_a_signed_in_operator():
 
 def test_every_project_page_checks_the_role():
     unchecked = [path for _, path, node in _page_routes()
-                 if "{project_id}" in path and "_member(" not in ast.unparse(node)]
+                 if "{project_id}" in path and "require_page_role(" not in ast.unparse(node)]
     assert not unchecked, f"project pages without a role check: {unchecked}"
 
 

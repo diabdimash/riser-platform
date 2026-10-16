@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import re
 from typing import Optional
-from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -22,8 +21,8 @@ from ..auth import Operator
 from ..deps import get_drive, get_extractor, get_repository
 from ..repository import Repository
 from . import images
-from .pages import (PageNotFound, _member, natural_key, page, same_origin,
-                    templates, web_operator)
+from .pages import (PageNotFound, joint_url, natural_key, page, require_page_role,
+                    same_origin, web_operator)
 from .xlsx_grid import xlsx_grid_html
 
 router = APIRouter(include_in_schema=False)
@@ -32,34 +31,6 @@ ANGLES = ("BOX", "PIN", "RH BOX", "RH PIN")
 SHEETS = ("BOX", "PIN", "MAIN_TUBE")
 XLSX_MIME = ("application/vnd.openxmlformats-officedocument"
              ".spreadsheetml.sheet")
-
-
-def joint_url(project_id: str, short_number: str, **query) -> str:
-    url = f"/projects/{project_id}/joints/{quote(short_number, safe='')}"
-    query = {k: v for k, v in query.items() if v}
-    return f"{url}?{urlencode(query)}" if query else url
-
-
-def same_joint(painted: str, folder: str) -> bool:
-    """Whether the number painted on the steel names the folder's joint.
-
-    Spaces, dashes and case are how people write, not what they mean:
-    "PAR 117" on the photo is joint PAR-117. A letter suffix is a different
-    joint (PAR-101 is not PAR-101B), and a bare number matches the folder's
-    number ("117" for PAR-117), which is how inspectors often paint it.
-    """
-    def norm(text):
-        return re.sub(r"[^A-Z0-9]", "", (text or "").upper())
-    a, b = norm(painted), norm(folder)
-    if a == b:
-        return True
-    digits = re.sub(r"^[A-Z]+", "", b)
-    return a.isdigit() and a == digits
-
-
-# Pages link to joints from several templates.
-templates.env.globals["joint_url"] = joint_url
-templates.env.globals["same_joint"] = same_joint
 
 
 def _find_joint(repo, project_id, short_number):
@@ -92,7 +63,7 @@ def joint_page(request: Request, project_id: str, short_number: str,
                notice: Optional[str] = None, error: Optional[str] = None,
                operator: Operator = Depends(web_operator),
                repo: Repository = Depends(get_repository)):
-    role = _member(repo, project_id, operator, "viewer")
+    role = require_page_role(repo, project_id, operator, "viewer")
     try:
         data = service.joint_review(repo, project_id, short_number, operator.id)
     except service.JointNotFound:
@@ -148,7 +119,7 @@ def joint_page(request: Request, project_id: str, short_number: str,
 def photo(request: Request, project_id: str, photo_id: str, size: str = "thumb",
           operator: Operator = Depends(web_operator),
           repo: Repository = Depends(get_repository), drive=Depends(get_drive)):
-    _member(repo, project_id, operator, "viewer")
+    require_page_role(repo, project_id, operator, "viewer")
     found = repo.get_photo(photo_id)
     joint = repo.get_joint(found.joint_id) if found else None
     # A photo is only ever shown inside its own project: an id from another
@@ -186,7 +157,7 @@ def sheet_preview(request: Request, project_id: str, short_number: str,
                   sheet_type: str, operator: Operator = Depends(web_operator),
                   repo: Repository = Depends(get_repository),
                   drive=Depends(get_drive)):
-    _member(repo, project_id, operator, "viewer")
+    require_page_role(repo, project_id, operator, "viewer")
     sheet = _current_sheet(repo, project_id, short_number, sheet_type)
     try:
         grid, intact = images.sheet_grid(drive, sheet, xlsx_grid_html)
@@ -203,7 +174,7 @@ def sheet_download(project_id: str, short_number: str, sheet_type: str,
                    operator: Operator = Depends(web_operator),
                    repo: Repository = Depends(get_repository),
                    drive=Depends(get_drive)):
-    _member(repo, project_id, operator, "viewer")
+    require_page_role(repo, project_id, operator, "viewer")
     sheet = _current_sheet(repo, project_id, short_number, sheet_type)
     content, _ = images.sheet_bytes(drive, sheet)
     filename = re.sub(r"[^A-Za-z0-9._-]", "_", f"{sheet_type}_{short_number}.xlsx")
@@ -228,7 +199,7 @@ async def save_joint(request: Request, project_id: str, short_number: str,
                      repo: Repository = Depends(get_repository),
                      drive=Depends(get_drive), _=Depends(same_origin)):
     """One save for the whole joint: every photo that changed, or none."""
-    _member(repo, project_id, operator, "editor")
+    require_page_role(repo, project_id, operator, "editor")
     form = await request.form()
     edits = {}
     for ptype in ANGLES:
@@ -282,7 +253,7 @@ def preview_findings(project_id: str, short_number: str, photo_type: str,
                      repo: Repository = Depends(get_repository),
                      _=Depends(same_origin)):
     """What the lines being typed would mean. Changes nothing."""
-    _member(repo, project_id, operator, "editor")
+    require_page_role(repo, project_id, operator, "editor")
     project = repo.get_project(project_id)
     joint = _find_joint(repo, project_id, short_number)
     angle = service.normalise_photo_type(photo_type)
@@ -299,7 +270,7 @@ def reread(project_id: str, short_number: str, photo_id: str,
            repo: Repository = Depends(get_repository),
            drive=Depends(get_drive), extractor=Depends(get_extractor),
            _=Depends(same_origin)):
-    _member(repo, project_id, operator, "editor")
+    require_page_role(repo, project_id, operator, "editor")
     try:
         result = service.reread_photo(repo, drive, extractor, project_id,
                                       short_number, photo_id, operator.id,
@@ -325,7 +296,7 @@ def set_type(project_id: str, short_number: str, photo_id: str,
               operator: Operator = Depends(web_operator),
               repo: Repository = Depends(get_repository),
               drive=Depends(get_drive), _=Depends(same_origin)):
-    _member(repo, project_id, operator, "editor")
+    require_page_role(repo, project_id, operator, "editor")
     try:
         result = service.assign_angle(repo, project_id, short_number, photo_id,
                                       photo_type, operator.id, drive=drive)
@@ -345,7 +316,7 @@ def rebuild(project_id: str, short_number: str, shown_type: Optional[str] = Form
             operator: Operator = Depends(web_operator),
             repo: Repository = Depends(get_repository),
             drive=Depends(get_drive), _=Depends(same_origin)):
-    _member(repo, project_id, operator, "editor")
+    require_page_role(repo, project_id, operator, "editor")
     try:
         generation = service.rebuild_sheets(repo, project_id, short_number,
                                             operator.id, drive=drive)
@@ -361,7 +332,7 @@ def restore(project_id: str, short_number: str, extraction_id: str,
             operator: Operator = Depends(web_operator),
             repo: Repository = Depends(get_repository),
             drive=Depends(get_drive), _=Depends(same_origin)):
-    _member(repo, project_id, operator, "editor")
+    require_page_role(repo, project_id, operator, "editor")
     try:
         result = service.restore_version(repo, project_id, short_number,
                                          extraction_id, operator.id, drive=drive)
@@ -387,7 +358,7 @@ def drive_check(project_id: str, short_number: str,
                 repo: Repository = Depends(get_repository),
                 drive=Depends(get_drive), _=Depends(same_origin)):
     """Asked by the page as soon as it opens. Records what Drive holds now."""
-    _member(repo, project_id, operator, "viewer")
+    require_page_role(repo, project_id, operator, "viewer")
     try:
         found = service.check_joint_drive(repo, drive, project_id, short_number,
                                           operator.id)
@@ -410,7 +381,7 @@ def read_new(project_id: str, short_number: str,
              repo: Repository = Depends(get_repository),
              drive=Depends(get_drive), extractor=Depends(get_extractor),
              _=Depends(same_origin)):
-    _member(repo, project_id, operator, "editor")
+    require_page_role(repo, project_id, operator, "editor")
     try:
         result = service.read_new_photos(repo, drive, extractor, project_id,
                                          short_number, operator.id)
@@ -442,7 +413,7 @@ def _from_script(request: Request) -> bool:
 def claim(request: Request, project_id: str, short_number: str,
           operator: Operator = Depends(web_operator),
           repo: Repository = Depends(get_repository), _=Depends(same_origin)):
-    _member(repo, project_id, operator, "editor")
+    require_page_role(repo, project_id, operator, "editor")
     _find_joint(repo, project_id, short_number)
     try:
         result = service.claim_joint(repo, project_id, short_number, operator.id)
@@ -463,7 +434,7 @@ def claim(request: Request, project_id: str, short_number: str,
 def release(request: Request, project_id: str, short_number: str,
             operator: Operator = Depends(web_operator),
             repo: Repository = Depends(get_repository), _=Depends(same_origin)):
-    _member(repo, project_id, operator, "editor")
+    require_page_role(repo, project_id, operator, "editor")
     _find_joint(repo, project_id, short_number)
     service.release_joint(repo, project_id, short_number, operator.id)
     if _from_script(request):

@@ -28,10 +28,10 @@ from __future__ import annotations
 
 import io
 import zipfile
+from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
-from PIL import Image
 
 from lib.vision import VisionExtractorError
 
@@ -102,8 +102,7 @@ async def upload_photo(
 
     raw = await file.read()
     try:
-        image = Image.open(io.BytesIO(raw))
-        image.load()
+        image = service.open_upright(raw)
     except Exception:
         raise HTTPException(400, "Could not read that file as an image.")
 
@@ -296,26 +295,49 @@ def save_findings(
     short_number: str,
     photo_type: str,
     findings: dict = Body(...),
+    if_match: Optional[str] = Header(None),
     repo: Repository = Depends(get_repository),
+    drive=Depends(get_drive),
     operator: Operator = Depends(current_operator),
 ):
-    """Record an operator's corrections.
+    """Record an operator's corrections to one photo.
 
-    PUT, but it never overwrites: a new version is appended and the previous
-    one — including whatever the vision model originally said — stays exactly
-    as it was (ADR-0008).
+    The same rules as the pages, through the same function. ``If-Match``
+    names the version being corrected (its ``extraction_id``, as the history
+    lists it): HTTP's standard guard against overwriting a change you have
+    not seen. 428 without it, 412 if the photo has moved on, 409 if the
+    joint is uploaded and locked.
+
+    PUT, but it never overwrites: a new version is appended and every
+    earlier one stays exactly as it was (ADR-0008).
     """
     try:
-        revised = service.save_findings(
-            repo, project_id, short_number, photo_type.upper(),
-            findings, operator.id,
-        )
+        # Access first: a stranger learns nothing, not even that the request
+        # was incomplete.
+        service.require_role(repo, project_id, operator.id, "editor")
     except (service.AccessDenied, service.ProjectNotFound) as e:
-        raise _guard(e)
+        raise _guard(e) from e
+    if not if_match:
+        raise HTTPException(428, "If-Match is required: the extraction_id being corrected.")
+    try:
+        revised = service.save_findings(repo, project_id, short_number, photo_type,
+                                        findings, operator.id, if_match.strip('"'),
+                                        drive=drive)
+    except (service.AccessDenied, service.ProjectNotFound) as e:
+        raise _guard(e) from e
+    except service.JointNotFound as e:
+        raise HTTPException(404, "No such joint.") from e
+    except service.StaleEdit as e:
+        raise HTTPException(412, str(e)) from e
+    except service.JointLocked as e:
+        raise HTTPException(409, str(e)) from e
     except ValueError as e:
-        raise HTTPException(422, str(e))
+        raise HTTPException(422, str(e)) from e
 
+    if revised is None:
+        return {"changed": False}
     return {
+        "changed": True,
         "extraction_id": revised.id,
         "version": revised.version,
         "source": revised.source,

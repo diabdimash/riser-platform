@@ -266,18 +266,23 @@ def test_an_autonomous_project_still_sends_a_doubtful_joint_to_a_person(repo, dr
 # Changes after the first pass
 # ---------------------------------------------------------------------------
 
-def test_an_operators_correction_is_picked_up_on_the_next_pass(repo, drive):
+def test_an_operators_correction_leaves_the_next_pass_nothing_to_do(repo, drive):
+    """A correction rebuilds the sheets itself, so the unattended pass that
+    follows finds them current: nothing to read, nothing to rebuild."""
     project = _project(repo, drive)
     _photograph(drive, project)
     run_project(repo, drive, ByWidth(), project.id)
     repo.add_member(project.id, "op-di", "editor")
+    joint = repo.find_joint(project.id, SHORT)
+    sheets_before = len(repo.sheets_for(joint.id))
 
     service.save_findings(repo, project.id, SHORT, "BOX",
-                          json.loads(_reading("BOX", condition=5)), "op-di")
+                          json.loads(_reading("BOX", condition=5)), "op-di",
+                          _current_id(repo, project, "BOX"))
+    assert len(repo.sheets_for(joint.id)) == sheets_before + 3   # rebuilt at once
     run = run_project(repo, drive, ByWidth(), project.id)
 
-    assert run.extracted == 0            # nothing to re-read
-    assert run.generated == 1            # but the sheets were stale
+    assert run.extracted == 0 and run.generated == 0
 
 
 def test_a_replaced_photo_is_read_again_and_its_sheets_rebuilt(repo, drive):
@@ -302,7 +307,8 @@ def test_operator_photo_types_are_normalised_too(repo, drive):
     repo.add_member(project.id, "op-di", "editor")
 
     revised = service.save_findings(repo, project.id, SHORT, "rh_box",
-                                    json.loads(_reading("RH BOX", 5)), "op-di")
+                                    json.loads(_reading("RH BOX", 5)), "op-di",
+                                    _current_id(repo, project, "rh_box"))
 
     assert revised.photo_type == "RH BOX"
 
@@ -409,3 +415,40 @@ def test_the_copy_is_rewritten_in_place_not_duplicated(repo, drive):
     [folder] = [f for f in drive.list_children(project.drive_folder_id)
                 if f.name == AUDIT_FOLDER]
     assert len(drive.list_children(folder.id)) == 1
+
+
+def _current_id(repo, project, photo_type):
+    """The version a correction is made against: the current one."""
+    from app.service import normalise_photo_type
+    joint = repo.find_joint(project.id, SHORT)
+    return repo.latest_extractions(joint.id)[normalise_photo_type(photo_type)].id
+
+
+def test_the_unattended_pass_reads_photos_the_right_way_up(repo, drive):
+    """Every path reads through service.read_photo. The worker once skipped
+    the camera's orientation tag, so the model saw sideways what an operator
+    re-reading the same photo saw upright."""
+    import io as _io
+
+    from PIL import Image as _Image
+
+    project = _project(repo, drive)
+    folder = drive.create_folder(project.drive_folder_id, SHORT)
+    img = _Image.new("RGB", (40, 20))
+    exif = img.getexif()
+    exif[0x0112] = 6                        # the camera was turned
+    buf = _io.BytesIO()
+    img.save(buf, format="JPEG", exif=exif.tobytes())
+    drive.add_file("box.jpg", folder, content=buf.getvalue())
+    seen = []
+
+    class Shape:
+        model_id = "shape"
+
+        def extract(self, image, prompt):
+            seen.append(image.size)
+            return json.dumps({"photo_type": "BOX", "findings": [], "warnings": []})
+
+    run_project(repo, drive, Shape(), project.id)
+
+    assert seen == [(20, 40)]

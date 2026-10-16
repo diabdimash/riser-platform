@@ -29,7 +29,6 @@ permission; the upload is mechanical.
 
 from __future__ import annotations
 
-import io
 import json
 import logging
 from dataclasses import dataclass, field
@@ -197,27 +196,13 @@ def run_all(repo, drive, extractor,
 # ---------------------------------------------------------------------------
 
 def _extract_one(repo, drive, extractor, project, joints_by_id, photo_id) -> None:
-    from PIL import Image
-
     photo = repo.get_photo(photo_id)
     if photo is None or not photo.drive_file_id:
         raise ValueError("photo is not backed by a Drive file")
     joint = joints_by_id.get(photo.joint_id)
     if joint is None:
         raise ValueError(f"photo belongs to unknown joint {photo.joint_id}")
-
-    # The version is read *before* the download, never after. If the file is
-    # replaced in between, the bytes are newer than the version recorded, and
-    # the next reconcile bumps the version and the photo is read again. The
-    # other order would label old bytes with the new version, and the stale
-    # reading would then look current for good.
-    version = repo.get_photo_drive_version(photo.id)
-    image = Image.open(io.BytesIO(drive.download(photo.drive_file_id)))
-    image.load()
-    service.extract_photo(repo, extractor, project.id, joint.short_number,
-                          image, filename=photo.filename,
-                          drive_file_id=photo.drive_file_id,
-                          drive_version=version)
+    service.read_photo(repo, drive, extractor, project.id, joint.short_number, photo)
 
 
 def _upload_approved(repo, drive, merit, project, run: ProjectRun) -> None:

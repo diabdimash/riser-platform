@@ -37,6 +37,15 @@ def _png():
     return buf.getvalue()
 
 
+def _if_match(client, project, who, angle="BOX"):
+    """The current version of a photo, as an API client learns it: from the
+    history, which lists every version's extraction_id."""
+    history = client.get(f"/api/projects/{project.id}/joints/{SHORT}/history",
+                         headers=_as(who)).json()
+    latest = [v for v in history["findings_versions"] if v["photo_type"] == angle][-1]
+    return {"If-Match": latest["extraction_id"]}
+
+
 def _canned(photo_type, condition=3):
     return json.dumps({
         "joint_number": SHORT, "photo_type": photo_type, "signature": "DA",
@@ -210,7 +219,8 @@ def test_a_claim_does_not_prevent_the_other_operator_working(client, project):
     client.post(f"/api/projects/{project.id}/joints/{SHORT}/claim", headers=_as(DI))
 
     r = client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
-                   json={"findings": []}, headers=_as(LUKE))
+                   json={"findings": []},
+                   headers={**_as(LUKE), **_if_match(client, project, LUKE)})
 
     assert r.status_code == 200
     assert r.json()["edited_by"] == LUKE
@@ -255,7 +265,7 @@ def test_saving_findings_appends_a_version_attributed_to_the_operator(client, pr
     ], "warnings": []}
 
     r = client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
-                   json=edited, headers=_as(DI))
+                   json=edited, headers={**_as(DI), **_if_match(client, project, DI)})
 
     assert r.status_code == 200
     assert r.json()["version"] == 2
@@ -269,13 +279,14 @@ def test_saving_findings_appends_a_version_attributed_to_the_operator(client, pr
     entry = repo.audit[-1]
     assert entry["event"] == "findings.edited"
     assert entry["operator_id"] == DI
-    assert entry["detail"] == {"photo_type": "BOX", "from_version": 1,
-                               "to_version": 2}
+    assert {"photo_type": "BOX", "from_version": 1,
+                               "to_version": 2}.items() <= entry["detail"].items()
 
 
 def test_editing_a_photo_type_with_no_findings_is_rejected(client, project):
+    _seed(client, project)              # a joint with a BOX reading, no PIN
     r = client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/PIN",
-                   json={"findings": []}, headers=_as(DI))
+                   json={"findings": []}, headers={**_as(DI), "If-Match": "any"})
     assert r.status_code == 422
 
 
@@ -287,7 +298,7 @@ def test_generated_sheets_use_the_edited_findings(client, project):
          "clauses": [{"damage": "Pit", "zones": ["A"], "condition": 5}]}
     ], "warnings": []}
     client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
-               json=edited, headers=_as(DI))
+               json=edited, headers={**_as(DI), **_if_match(client, project, DI)})
 
     r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets",
                     headers=_as(DI))
@@ -320,7 +331,7 @@ def test_the_queue_marks_a_joint_an_operator_has_edited(client, project):
     _seed(client, project)
     client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
                json={"photo_type": "BOX", "findings": [], "warnings": []},
-               headers=_as(DI))
+               headers={**_as(DI), **_if_match(client, project, DI)})
 
     rows = client.get(f"/api/projects/{project.id}/queue",
                       headers=_as(DI)).json()["joints"]
@@ -453,3 +464,27 @@ def test_a_token_signed_with_the_wrong_secret_is_refused():
 
     with pytest.raises(InvalidToken):
         _auth(legacy_secret="shh").authenticate(token)
+
+
+
+# ---------------------------------------------------------------------------
+# The API corrects by the same rules as the pages
+# ---------------------------------------------------------------------------
+
+def test_an_api_correction_must_name_the_version_it_corrects(client, project):
+    _seed(client, project)
+    r = client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
+                   json={"findings": []}, headers=_as(DI))
+    assert r.status_code == 428
+
+
+def test_an_api_correction_to_a_version_that_moved_on_is_refused(client, project):
+    _seed(client, project)
+    stale = _if_match(client, project, DI)
+    client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
+               json={"findings": []}, headers={**_as(DI), **stale})
+
+    r = client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
+                   json={"findings": []}, headers={**_as(LUKE), **stale})
+
+    assert r.status_code == 412

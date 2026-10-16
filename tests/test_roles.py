@@ -86,11 +86,15 @@ NEEDS = {
 
 @pytest.mark.parametrize("who", ["viewer", "editor", "reviewer", "admin"])
 @pytest.mark.parametrize("action", list(NEEDS))
-def test_each_role_can_do_exactly_what_it_should(client, project, who, action):
+def test_each_role_can_do_exactly_what_it_should(client, repo, project, who, action):
     method, url, body = _calls(project.id)[action]
     kwargs = {"json": body} if body is not None else {}
+    headers = _as(who)
+    if action == "correct findings":
+        joint = repo.find_joint(project.id, SHORT)
+        headers["If-Match"] = repo.latest_extractions(joint.id)["BOX"].id
 
-    r = getattr(client, method)(url, headers=_as(who), **kwargs)
+    r = getattr(client, method)(url, headers=headers, **kwargs)
 
     allowed = service.role_allows(who, NEEDS[action])
     if allowed:

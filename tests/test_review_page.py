@@ -663,7 +663,7 @@ def test_a_processing_run_reports_what_it_did(repo, drive, project):
 
 
 def test_a_number_written_differently_is_the_same_joint():
-    from app.web.review import same_joint
+    from app.web.pages import same_joint
     assert same_joint("PAR 117", "PAR-117") and same_joint("117", "PAR-117")
     assert not same_joint("PAR-101", "PAR-101B")
 

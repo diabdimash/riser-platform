@@ -22,7 +22,7 @@ import os
 import re
 from pathlib import Path
 from typing import Optional
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -141,7 +141,7 @@ def same_origin(request: Request) -> None:
         raise PageForbidden("This request did not come from this site.")
 
 
-def _member(repo: Repository, project_id: str, operator: Operator,
+def require_page_role(repo: Repository, project_id: str, operator: Operator,
             minimum: str) -> str:
     """Role check for pages: the same rule as the API, shown as pages."""
     try:
@@ -164,8 +164,34 @@ STATUS_LABELS = {
 }
 ROLE_LABELS = {"viewer": "Viewer", "editor": "Editor", "reviewer": "Reviewer",
                "admin": "Project admin"}
+def joint_url(project_id: str, short_number: str, **query) -> str:
+    url = f"/projects/{project_id}/joints/{quote(short_number, safe='')}"
+    query = {k: v for k, v in query.items() if v}
+    return f"{url}?{urlencode(query)}" if query else url
+
+
+def same_joint(painted: str, folder: str) -> bool:
+    """Whether the number painted on the steel names the folder's joint.
+
+    Spaces, dashes and case are how people write, not what they mean:
+    "PAR 117" on the photo is joint PAR-117. A letter suffix is a different
+    joint (PAR-101 is not PAR-101B), and a bare number matches the folder's
+    number ("117" for PAR-117), which is how inspectors often paint it.
+    """
+    def norm(text):
+        return re.sub(r"[^A-Z0-9]", "", (text or "").upper())
+    a, b = norm(painted), norm(folder)
+    if a == b:
+        return True
+    digits = re.sub(r"^[A-Z]+", "", b)
+    return a.isdigit() and a == digits
+
+
+# Every helper templates use, registered here beside the templates — never
+# from whichever module happens to be imported first.
 templates.env.globals.update(STATUS_LABELS=STATUS_LABELS, ROLE_LABELS=ROLE_LABELS,
-                             JOINT_STATUSES=service.JOINT_STATUSES)
+                             JOINT_STATUSES=service.JOINT_STATUSES,
+                             joint_url=joint_url, same_joint=same_joint)
 
 
 def _asset_version() -> str:
@@ -344,7 +370,7 @@ def dashboard_page(request: Request, project_id: str,
                    notice: Optional[str] = None, error: Optional[str] = None,
                    operator: Operator = Depends(web_operator),
                    repo: Repository = Depends(get_repository)):
-    role = _member(repo, project_id, operator, "viewer")
+    role = require_page_role(repo, project_id, operator, "viewer")
     rows, counts = _dashboard_rows(repo, project_id, operator, status, q)
     return page(request, "dashboard.html", operator=operator,
                 project=repo.get_project(project_id), role=role, rows=rows,
@@ -362,7 +388,7 @@ def dashboard_table(request: Request, project_id: str,
                     operator: Operator = Depends(web_operator),
                     repo: Repository = Depends(get_repository)):
     """The table alone, for the dashboard's 30-second refresh."""
-    role = _member(repo, project_id, operator, "viewer")
+    role = require_page_role(repo, project_id, operator, "viewer")
     rows, _ = _dashboard_rows(repo, project_id, operator, status, q)
     return page(request, "_joints_table.html", project_id=project_id, rows=rows,
                 processing=_processing(repo, project_id),
@@ -377,7 +403,7 @@ def process_now(project_id: str, operator: Operator = Depends(web_operator),
     """Run the unattended pass for this project now, in the background."""
     from .. import processing
 
-    _member(repo, project_id, operator, "editor")
+    require_page_role(repo, project_id, operator, "editor")
     try:
         processing.start(repo, drive, extractor, project_id, operator.id)
     except processing.AlreadyRunning:

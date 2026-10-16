@@ -97,7 +97,10 @@ def _seed(client, project, condition=3):
 def test_the_history_answers_all_three_audit_questions(client, project):
     _seed(client, project, condition=3)
 
+    current = [v for v in client.get(f"/api/projects/{project.id}/joints/{SHORT}/history").json()[
+        "findings_versions"] if v["photo_type"] == "BOX"][-1]["extraction_id"]
     client.put(f"/api/projects/{project.id}/joints/{SHORT}/findings/BOX",
+               headers={"If-Match": current},
                json={"photo_type": "BOX", "warnings": [], "findings": [
                    {"component": "K", "condition": 5, "raw_text": "K-5#",
                     "clauses": [{"damage": "Pit", "zones": ["A"], "condition": 5}]}]})
