@@ -404,6 +404,7 @@ table.findings { width: 100%; border-collapse: collapse; background: var(--surfa
 .bad { color: var(--bad); }
 .uploads-group { margin-bottom: 28px; }
 .uploads-group h2 { display: flex; align-items: center; gap: 8px; }
+.uploads-group .none { padding: 10px 0; border-top: 1px solid var(--line); }
 .uploads-group .count {
   font-size: 12px; font-weight: 600; color: var(--muted); background: var(--grey-soft);
   border-radius: 999px; padding: 1px 8px;

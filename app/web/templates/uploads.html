@@ -45,7 +45,7 @@
       {% endfor %}
     </tbody>
   </table>
-  {% else %}<div class="empty"><p>Nothing needs a decision.</p></div>{% endif %}
+  {% else %}<p class="muted small none">Nothing needs a decision.</p>{% endif %}
 </section>
 
 <section class="uploads-group">
@@ -57,7 +57,7 @@
       {% for i in groups.waiting %}
       <tr>
         <td>{{ joint_link(i.row) }}</td>
-        <td class="mono">{{ i.row.serial_number or "—" }}{% if not i.row.serial_number %} <span class="warn small">needs a serial to upload</span>{% endif %}</td>
+        <td>{% if i.row.serial_number %}<span class="mono">{{ i.row.serial_number }}</span>{% else %}<span class="warn small">No serial yet: needed to upload</span>{% endif %}</td>
         <td class="num">{{ i.row.warning_count }}</td>
         <td>{% if i.row.max_condition %}<span class="cond cond-{{ i.row.max_condition }}">{{ i.row.max_condition }}</span>{% else %}—{% endif %}</td>
         <td class="row-end">{% if can_upload and i.row.serial_number and project.merit_site_id %}{{ upload_button(i.row, false) }}{% endif %}</td>
@@ -65,7 +65,7 @@
       {% endfor %}
     </tbody>
   </table>
-  {% else %}<div class="empty"><p>No approved joints are waiting.</p></div>{% endif %}
+  {% else %}<p class="muted small none">No approved joints are waiting.</p>{% endif %}
 </section>
 
 <section class="uploads-group">
@@ -84,6 +84,6 @@
       {% endfor %}
     </tbody>
   </table>
-  {% else %}<div class="empty"><p>Nothing has been uploaded yet.</p></div>{% endif %}
+  {% else %}<p class="muted small none">Nothing has been uploaded yet.</p>{% endif %}
 </section>
 {% endblock %}
