@@ -14,6 +14,7 @@ import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lib.riser_model import UnknownRiserModel, get_riser_model
 
@@ -172,6 +173,27 @@ def set_autonomy(repo: Repository, project_id: str, autonomy: str, operator_id: 
         )
 
 
+def set_timezone(repo: Repository, project_id: str, timezone: str, operator_id: str) -> None:
+    """The project's own day, for daily reports: an IANA zone name."""
+    project, _ = checked_access(repo, project_id, operator_id, "admin")
+    timezone = (timezone or "").strip()
+    try:
+        ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError(f"{timezone!r} is not a time zone.") from None
+    if timezone == project.report_timezone:
+        return
+    with repo.transaction():
+        repo.set_project_timezone(project_id, timezone)
+        repo.add_audit(
+            event="project.timezone_set",
+            actor="operator",
+            project_id=project_id,
+            operator_id=operator_id,
+            detail={"timezone": timezone, "previous": project.report_timezone},
+        )
+
+
 def set_serials(repo: Repository, project_id: str, serials: dict, operator_id: str) -> int:
     """Import the project's joint dictionary: short number -> serial number.
 
@@ -207,11 +229,18 @@ def set_serials(repo: Repository, project_id: str, serials: dict, operator_id: s
 # The project config file (the desktop app's _config.xlsx)
 # ---------------------------------------------------------------------------
 
-_HEADER = {
-    "project code": "project_code",
+_SETTINGS = {
     "riser model": "riser_model",
     "merit site id": "merit_site_id",
     "site id": "merit_site_id",
+}
+# The rest of the header: what heads the daily report.
+_HEADER = {
+    "project code": "project_code",
+    "client": "client",
+    "rig": "rig",
+    "inspectors": "inspectors",
+    "inspector": "inspectors",
 }
 
 
@@ -219,9 +248,9 @@ _HEADER = {
 class ConfigFile:
     """What a project config file says. Short numbers as written in it."""
 
-    project_code: str | None = None
     riser_model: str | None = None
     merit_site_id: str | None = None
+    header: dict = field(default_factory=dict)
     serials: dict = field(default_factory=dict)
 
 
@@ -245,9 +274,12 @@ def read_config_file(content: bytes) -> ConfigFile:
         if label.lower() in ("short#", "short #", "short") and "serial" in value.lower():
             table = i + 1
             break
-        key = _HEADER.get(label.lower())
-        if key and value:
-            setattr(config, key, value)
+        if not value:
+            continue
+        if label.lower() in _SETTINGS:
+            setattr(config, _SETTINGS[label.lower()], value)
+        elif label.lower() in _HEADER:
+            config.header[_HEADER[label.lower()]] = value
     if table is None:
         raise ValueError('No joint dictionary in that file: expected a table headed "Short#".')
     for row in rows[table:]:
@@ -416,6 +448,7 @@ def _read(drive, project, found, stored, now) -> ProjectConfig:
         riser_model=config.riser_model,
         merit_site_id=config.merit_site_id,
         serials=config.serials,
+        header=config.header,
         **where,
     )
 

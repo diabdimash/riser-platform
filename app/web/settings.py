@@ -73,6 +73,7 @@ def save_settings(
     project_id: str,
     autonomy: str = Form(...),
     merit_site_id: str = Form(""),
+    report_timezone: str = Form(""),
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
     _=Depends(same_origin),
@@ -81,6 +82,8 @@ def save_settings(
     try:
         with repo.transaction():
             projects.set_autonomy(repo, project_id, autonomy, operator.id)
+            if report_timezone:
+                projects.set_timezone(repo, project_id, report_timezone, operator.id)
             if merit_site_id.strip():
                 projects.set_merit_site(repo, project_id, merit_site_id, operator.id)
     except ValueError as e:

@@ -68,6 +68,7 @@ CORE = [
     APP / "drive_sync.py",
     APP / "access.py",
     APP / "projects.py",
+    *sorted((APP / "reports").glob("*.py")),
 ]
 ROLE_NAMES = ("viewer", "editor", "reviewer", "admin")
 
@@ -162,6 +163,7 @@ def test_every_operator_facing_function_names_its_minimum_role():
             # The writes behind a checked change; also used by the CLI.
             "record_project",
             "record_role",
+            "file_report",
         )
         and not _required_roles(node)
         and not _checks_system_admin(node)

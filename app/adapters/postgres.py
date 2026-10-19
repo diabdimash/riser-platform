@@ -29,6 +29,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from ..repository import (
+    DailyReport,
     ExtractionRecord,
     Joint,
     JointOverview,
@@ -126,17 +127,25 @@ class PostgresRepository:
 
     # -- projects and joints ------------------------------------------------
 
+    # Every query that reads a project selects these, in this order, and
+    # builds it with _project: one place to add a column.
+    _PROJECT_COLUMNS = (
+        "p.id, p.name, p.riser_model, p.autonomy::text, p.drive_folder_id, "
+        "p.output_drive_folder_id, p.merit_site_id, p.report_timezone"
+    )
+
+    @staticmethod
+    def _project(r) -> Project:
+        return Project(str(r[0]), r[1], r[2], r[3], r[4], r[5], r[6], r[7])
+
     def get_project(self, project_id: str) -> Project | None:
         with self._conn() as con:
             row = con.execute(
-                "select id, name, riser_model, autonomy, "
-                "       drive_folder_id, output_drive_folder_id, merit_site_id "
-                "from project where id = %s and archived_at is null",
+                f"select {self._PROJECT_COLUMNS} from project p "
+                "where p.id = %s and p.archived_at is null",
                 (project_id,),
             ).fetchone()
-        if row is None:
-            return None
-        return Project(str(row[0]), row[1], row[2], row[3], row[4], row[5], row[6])
+        return self._project(row) if row else None
 
     def get_or_create_joint(self, project_id: str, short_number: str) -> Joint:
         # Upsert rather than select-then-insert: two photos of the same joint
@@ -159,10 +168,8 @@ class PostgresRepository:
     def project_access(self, project_id, operator_id):
         with self._conn() as con:
             row = con.execute(
-                """
-                select p.id, p.name, p.riser_model, p.autonomy::text,
-                       p.drive_folder_id, p.output_drive_folder_id,
-                       p.merit_site_id, m.role::text
+                f"""
+                select {self._PROJECT_COLUMNS}, m.role::text
                 from project p
                 left join project_member m
                        on m.project_id = p.id and m.operator_id = %s
@@ -172,7 +179,7 @@ class PostgresRepository:
             ).fetchone()
         if row is None:
             return None
-        return (Project(str(row[0]), row[1], row[2], row[3], row[4], row[5], row[6]), row[7])
+        return (self._project(row), row[8])
 
     def member_role(self, project_id: str, operator_id: str) -> str | None:
         with self._conn() as con:
@@ -215,6 +222,99 @@ class PostgresRepository:
             ).fetchone()
         return self.get_project(str(row[0])) if row else None
 
+    def set_project_timezone(self, project_id: str, timezone: str) -> None:
+        with self._conn() as con:
+            con.execute(
+                "update project set report_timezone = %s where id = %s", (timezone, project_id)
+            )
+
+    def project_latest_extractions(self, project_id: str) -> dict:
+        with self._conn() as con:
+            rows = con.execute(
+                """
+                select distinct on (p.joint_id, p.type)
+                       e.id, e.photo_id, e.version, e.source, e.findings,
+                       p.type::text, e.raw_response, e.operator_id,
+                       e.vision_model, e.created_at, p.joint_id
+                from extraction e
+                join photo p on p.id = e.photo_id
+                join joint j on j.id = p.joint_id
+                where j.project_id = %s
+                  and p.type is not null
+                  and p.removed_at is null
+                order by p.joint_id, p.type, e.created_at desc, e.version desc
+                """,
+                (project_id,),
+            ).fetchall()
+        out: dict = {}
+        for r in rows:
+            out.setdefault(str(r[10]), {})[r[5]] = ExtractionRecord(
+                id=str(r[0]),
+                photo_id=str(r[1]),
+                version=r[2],
+                source=r[3],
+                findings=r[4],
+                photo_type=r[5],
+                raw_response=r[6],
+                operator_id=str(r[7]) if r[7] else None,
+                vision_model=r[8],
+                created_at=r[9],
+            )
+        return out
+
+    def recent_audit(self, project_id: str, limit: int, skip: tuple = ()) -> list:
+        with self._conn() as con:
+            rows = con.execute(
+                "select id, joint_id, event, actor::text, operator_id, detail, occurred_at "
+                "from audit_entry where project_id = %s and not (event = any(%s)) "
+                "order by id desc limit %s",
+                (project_id, list(skip), limit),
+            ).fetchall()
+        return [
+            {
+                "id": r[0],
+                "joint_id": str(r[1]) if r[1] else None,
+                "event": r[2],
+                "actor": r[3],
+                "operator_id": str(r[4]) if r[4] else None,
+                "detail": r[5],
+                "occurred_at": r[6],
+            }
+            for r in rows
+        ]
+
+    _REPORT_COLUMNS = (
+        "id, project_id, report_date, drive_file_id, file_name, content_hash, "
+        "generated_at, generated_by"
+    )
+
+    @staticmethod
+    def _report(r) -> DailyReport:
+        return DailyReport(
+            str(r[0]), str(r[1]), r[2], r[3], r[4], r[5], r[6], str(r[7]) if r[7] else None
+        )
+
+    def add_daily_report(
+        self, project_id, report_date, drive_file_id, file_name, content_hash, generated_by=None
+    ) -> DailyReport:
+        with self._conn() as con:
+            row = con.execute(
+                f"insert into daily_report (project_id, report_date, drive_file_id, file_name, "
+                f"content_hash, generated_by) values (%s, %s, %s, %s, %s, %s) "
+                f"returning {self._REPORT_COLUMNS}",
+                (project_id, report_date, drive_file_id, file_name, content_hash, generated_by),
+            ).fetchone()
+        return self._report(row)
+
+    def daily_reports(self, project_id: str, limit: int = 60) -> list:
+        with self._conn() as con:
+            rows = con.execute(
+                f"select {self._REPORT_COLUMNS} from daily_report where project_id = %s "
+                "order by generated_at desc, file_name desc limit %s",
+                (project_id, limit),
+            ).fetchall()
+        return [self._report(r) for r in rows]
+
     def set_project_autonomy(self, project_id: str, autonomy: str) -> None:
         with self._conn() as con:
             con.execute(
@@ -225,7 +325,7 @@ class PostgresRepository:
         with self._conn() as con:
             row = con.execute(
                 "select project_id, drive_file_id, file_name, drive_version, read_at, error, "
-                "riser_model, merit_site_id, serials, checked_at from project_config "
+                "riser_model, merit_site_id, serials, checked_at, header from project_config "
                 "where project_id = %s",
                 (project_id,),
             ).fetchone()
@@ -242,6 +342,7 @@ class PostgresRepository:
             merit_site_id=row[7],
             serials=row[8] or {},
             checked_at=row[9],
+            header=row[10] or {},
         )
 
     def save_project_config(self, config: ProjectConfig) -> None:
@@ -250,8 +351,8 @@ class PostgresRepository:
                 """
                 insert into project_config (project_id, drive_file_id, file_name,
                     drive_version, read_at, error, riser_model, merit_site_id, serials,
-                    checked_at)
-                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    checked_at, header)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 on conflict (project_id) do update set
                     drive_file_id = excluded.drive_file_id,
                     file_name     = excluded.file_name,
@@ -261,7 +362,8 @@ class PostgresRepository:
                     riser_model   = excluded.riser_model,
                     merit_site_id = excluded.merit_site_id,
                     serials       = excluded.serials,
-                    checked_at    = excluded.checked_at
+                    checked_at    = excluded.checked_at,
+                    header        = excluded.header
                 """,
                 (
                     config.project_id,
@@ -274,6 +376,7 @@ class PostgresRepository:
                     config.merit_site_id,
                     Jsonb(config.serials),
                     config.checked_at,
+                    Jsonb(config.header),
                 ),
             )
 
@@ -294,10 +397,8 @@ class PostgresRepository:
     def projects_for(self, operator_id: str) -> list:
         with self._conn() as con:
             rows = con.execute(
-                """
-                select p.id, p.name, p.riser_model, p.autonomy::text,
-                       p.drive_folder_id, p.output_drive_folder_id,
-                       p.merit_site_id, m.role::text
+                f"""
+                select {self._PROJECT_COLUMNS}, m.role::text
                 from project p
                 join project_member m on m.project_id = p.id
                 where m.operator_id = %s and p.archived_at is null
@@ -305,7 +406,7 @@ class PostgresRepository:
                 """,
                 (operator_id,),
             ).fetchall()
-        return [(Project(str(r[0]), r[1], r[2], r[3], r[4], r[5], r[6]), r[7]) for r in rows]
+        return [(self._project(r), r[8]) for r in rows]
 
     def joint_overview(self, project_id: str) -> list:
         # One statement for the whole project, mirroring the per-joint reads
@@ -455,15 +556,9 @@ class PostgresRepository:
                     merit_site_id,
                 ),
             ).fetchone()
-        return Project(
-            str(row[0]),
-            name,
-            riser_model,
-            autonomy,
-            drive_folder_id,
-            output_drive_folder_id,
-            merit_site_id,
-        )
+        project = self.get_project(str(row[0]))
+        assert project is not None  # just inserted
+        return project
 
     def emails_for(self, operator_ids) -> dict:
         ids = [i for i in set(operator_ids) if i]
@@ -787,11 +882,10 @@ class PostgresRepository:
     def list_active_projects(self) -> list:
         with self._conn() as con:
             rows = con.execute(
-                "select id, name, riser_model, autonomy, "
-                "       drive_folder_id, output_drive_folder_id, merit_site_id "
-                "from project where archived_at is null order by name",
+                f"select {self._PROJECT_COLUMNS} from project p "
+                "where p.archived_at is null order by p.name",
             ).fetchall()
-        return [Project(str(r[0]), r[1], r[2], r[3], r[4], r[5], r[6]) for r in rows]
+        return [self._project(r) for r in rows]
 
     def audit_for_project(self, project_id) -> list:
         with self._conn() as con:

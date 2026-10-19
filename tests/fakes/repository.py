@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from app.repository import (
+    DailyReport,
     ExtractionRecord,
     Joint,
     JointOverview,
@@ -40,6 +41,7 @@ class InMemoryRepository:
         self.sync: dict = {}  # project_id -> change token + status
         self.members: dict = {}  # (project_id, operator_id) -> role
         self.configs: dict = {}  # project_id -> ProjectConfig
+        self.reports: list = []  # DailyReport, oldest first
         self.system_admins: set = set()
         self.claims: dict = {}  # joint_id -> claim
         self.merit_uploads: list = []
@@ -159,6 +161,42 @@ class InMemoryRepository:
         return next(
             (p for p in self.projects.values() if p.drive_folder_id == drive_folder_id), None
         )
+
+    def set_project_timezone(self, project_id, timezone):
+        self.projects[project_id] = replace(self.projects[project_id], report_timezone=timezone)
+
+    def project_latest_extractions(self, project_id):
+        return {
+            j.id: latest
+            for j in self.list_joints(project_id)
+            if (latest := self.latest_extractions(j.id))
+        }
+
+    def recent_audit(self, project_id, limit, skip=()):
+        entries = [
+            e for e in self.audit if e.get("project_id") == project_id and e["event"] not in skip
+        ]
+        return list(reversed(entries))[:limit]
+
+    def add_daily_report(
+        self, project_id, report_date, drive_file_id, file_name, content_hash, generated_by=None
+    ):
+        report = DailyReport(
+            self._id("report"),
+            project_id,
+            report_date,
+            drive_file_id,
+            file_name,
+            content_hash,
+            datetime.now(UTC),
+            generated_by,
+        )
+        self.reports.append(report)
+        return report
+
+    def daily_reports(self, project_id, limit=60):
+        mine = [r for r in self.reports if r.project_id == project_id]
+        return list(reversed(mine))[:limit]
 
     def set_project_autonomy(self, project_id, autonomy):
         if autonomy not in ("assisted", "autonomous"):

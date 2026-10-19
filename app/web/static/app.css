@@ -403,6 +403,8 @@ table.findings { width: 100%; border-collapse: collapse; background: var(--surfa
 .gate form { margin: 0; }
 .bad { color: var(--bad); }
 .uploads-group { margin-bottom: 28px; }
+.alert-thumb { width: 56px; height: 42px; object-fit: cover; border-radius: 4px; display: block; }
+.alerts td { vertical-align: middle; }
 
 /* Settings and New project */
 .settings-section {

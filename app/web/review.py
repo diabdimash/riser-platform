@@ -29,6 +29,7 @@ from ..inspection.joint import (
     JointNotFound,
     JointRecord,
     StaleEdit,
+    natural_key,
     normalise_photo_type,
 )
 from ..inspection.review import claim_joint, joint_history, joint_review, release_joint
@@ -38,7 +39,6 @@ from . import images
 from .pages import (
     PageNotFound,
     joint_url,
-    natural_key,
     page,
     require_page_role,
     same_origin,

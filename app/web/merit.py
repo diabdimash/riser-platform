@@ -17,12 +17,11 @@ from lib.merit.client import MeritAPIError
 from .. import merit
 from ..access import Operator, role_allows
 from ..deps import get_drive, get_merit, get_repository
-from ..inspection.joint import INSPECTION_SHEETS
+from ..inspection.joint import INSPECTION_SHEETS, natural_key
 from ..repository import Repository
 from .pages import (
     PageNotFound,
     joint_url,
-    natural_key,
     page,
     require_page_role,
     same_origin,

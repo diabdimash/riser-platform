@@ -9,6 +9,7 @@ inspection/   the core: a joint, its photos, readings, corrections, sheets
 merit.py      the gate: approval, then upload to Merit
 drive_sync.py keeping the record in step with Drive
 projects.py   projects: creating them, settings, members
+reports/      alerts and the daily report
 access.py     operators and their roles
 worker/       the unattended pass
 api.py, web/  two thin front doors onto the same functions

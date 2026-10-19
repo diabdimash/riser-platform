@@ -19,7 +19,6 @@ structural rather than per-route:
 from __future__ import annotations
 
 import os
-import re
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
@@ -37,7 +36,13 @@ from ..access import (
     role_allows,
 )
 from ..deps import get_authenticator, get_drive, get_extractor, get_repository
-from ..inspection.joint import JOINT_STATUSES, PHOTO_TYPES, needs_attention, same_joint
+from ..inspection.joint import (
+    JOINT_STATUSES,
+    PHOTO_TYPES,
+    natural_key,
+    needs_attention,
+    same_joint,
+)
 from ..inspection.review import review_queue
 from ..repository import Repository
 from ..worker import processing
@@ -201,6 +206,26 @@ def when(value) -> str:
     return text[:16].replace("T", " ")
 
 
+# The day a daily report covers. Any IANA zone works; these are the usual ones.
+TIMEZONES = (
+    ("Etc/GMT+5", "UTC−5 all year (Merit's dates)"),
+    ("America/Chicago", "US Central (Houston)"),
+    ("America/New_York", "US Eastern"),
+    ("America/Sao_Paulo", "Brazil"),
+    ("Europe/London", "UK"),
+    ("Africa/Lagos", "West Africa"),
+    ("Asia/Dubai", "Gulf"),
+    ("Asia/Singapore", "Singapore"),
+    ("Australia/Perth", "Western Australia"),
+    ("UTC", "UTC"),
+)
+
+
+def zone_name(zone: str) -> str:
+    """A time zone as people say it: "UTC−5", not "Etc/GMT+5"."""
+    return dict(TIMEZONES).get(zone, zone)
+
+
 # Every helper templates use, registered here beside the templates — never
 # from whichever module happens to be imported first.
 templates.env.globals.update(
@@ -211,6 +236,8 @@ templates.env.globals.update(
     joint_url=joint_url,
     same_joint=same_joint,
     when=when,
+    TIMEZONES=TIMEZONES,
+    zone_name=zone_name,
 )
 
 
@@ -238,13 +265,6 @@ def page(request: Request, name: str, status_code: int = 200, **context):
     if new is not None:
         _set_session(response, new)
     return response
-
-
-def natural_key(text: str):
-    """J2 before J10, PAR-33 before PAR-101."""
-    return [
-        int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", text or "")
-    ]
 
 
 # ---------------------------------------------------------------------------

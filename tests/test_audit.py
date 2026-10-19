@@ -290,6 +290,7 @@ CHECKED = [
     APP / "merit.py",
     APP / "drive_sync.py",
     APP / "projects.py",
+    *sorted((APP / "reports").glob("*.py")),
     APP / "admin.py",
 ]
 MUTATORS = (
@@ -307,6 +308,8 @@ MUTATORS = (
     "add_member",
     "remove_member",
     "set_project_autonomy",
+    "set_project_timezone",
+    "add_daily_report",
 )
 
 

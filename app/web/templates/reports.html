@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Reports · {{ project.name }}{% endblock %}
+{% block crumbs %}<a href="/projects">Projects</a><span class="sep">/</span><a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>Reports</span>{% endblock %}
+{% block content %}
+{%- macro joint_link(short) %}{% if short %}<a href="{{ joint_url(project.id, short) }}" data-prerender>{{ short }}</a>{% else %}<span class="muted">—</span>{% endif %}{% endmacro -%}
+<div class="page-head">
+  <div>
+    <h1>Reports</h1>
+    <p class="muted">{{ project.name }} · Daily report filed at {{ filing_hour }}:00, {{ zone_name(project.report_timezone) }}</p>
+  </div>
+  {% if can_generate %}
+  <form method="post" action="/projects/{{ project.id }}/reports/generate"
+        data-confirm="File a report of the project as it is now in its Drive folder?">
+    <button class="button button-primary" type="submit" data-busy="Filing…">Generate now</button>
+  </form>
+  {% endif %}
+</div>
+
+{% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+<section class="uploads-group">
+  <h2>Condition 4 and 5 <span class="count">{{ alerts | length }}</span></h2>
+  <p class="muted small">Every finding marked for re-inspection (4) or replacement (5) in the current findings, worst first.</p>
+  {% if alerts %}
+  <table class="plain alerts">
+    <thead><tr><th></th><th>Joint</th><th>Type</th><th>Component</th><th>Cond</th><th>What the inspector marked</th></tr></thead>
+    <tbody>
+      {% for a in alerts %}
+      <tr>
+        <td><a href="{{ joint_url(project.id, a.joint, type=a.photo_type) }}" data-prerender>
+          <img class="alert-thumb" src="/projects/{{ project.id }}/photos/{{ a.photo_id }}?size=thumb" alt="{{ a.photo_type }} photo of {{ a.joint }}" loading="lazy"></a></td>
+        <td class="nowrap">{{ joint_link(a.joint) }}</td>
+        <td class="nowrap">{{ a.photo_type }}</td>
+        <td>{{ a.component }}</td>
+        <td><span class="cond cond-{{ a.condition }}">{{ a.condition }}</span></td>
+        <td><span class="mono small">{{ a.raw_text }}</span><div class="small muted">{{ a.note }}</div></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted small none">Nothing at condition 4 or 5.</p>{% endif %}
+</section>
+
+<section class="uploads-group">
+  <h2>Daily reports <span class="count">{{ reports | length }}</span></h2>
+  {% if reports %}
+  <table class="plain">
+    <thead><tr><th>Day</th><th>File</th><th>Filed</th><th></th></tr></thead>
+    <tbody>
+      {% for r in reports %}
+      <tr>
+        <td>{{ r.report_date }}</td>
+        <td class="mono small">{{ r.file_name }}</td>
+        <td><span class="muted small">{{ when(r.generated_at) }} · {% if r.generated_by %}{{ emails.get(r.generated_by, "an operator") }}{% else %}automatic{% endif %}</span></td>
+        <td class="row-end"><a class="button button-small" href="/projects/{{ project.id }}/reports/{{ r.id }}/download">Download</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted small none">No reports yet. The first is filed at {{ filing_hour }}:00 project time.</p>{% endif %}
+</section>
+
+<section class="uploads-group">
+  <h2>Activity</h2>
+  <p class="muted small">The latest {{ activity | length }} things that happened, newest first. Joint pages have each joint's full history.</p>
+  {% if activity %}
+  <table class="plain">
+    <thead><tr><th>When</th><th>Who</th><th>Joint</th><th>What</th></tr></thead>
+    <tbody>
+      {% for a in activity %}
+      <tr>
+        <td class="nowrap"><span class="muted small">{{ when(a.when) }}</span></td>
+        <td class="small">{{ a.who }}</td>
+        <td>{{ joint_link(a.joint) }}</td>
+        <td class="small">{{ a.what }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted small none">Nothing has happened yet.</p>{% endif %}
+</section>
+{% endblock %}

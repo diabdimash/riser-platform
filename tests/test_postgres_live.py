@@ -343,3 +343,31 @@ def test_the_config_file_record_round_trips(repo):
         return True
 
     assert repo.run_and_roll_back(body)
+
+
+def test_report_queries_round_trip(repo):
+    from datetime import date
+
+    def body(r):
+        p = r.create_project("live-reports", "FTH", drive_folder_id="live-reports-folder")
+        assert r.get_project(p.id).report_timezone == "Etc/GMT+5"
+        r.set_project_timezone(p.id, "America/Chicago")
+        assert r.get_project(p.id).report_timezone == "America/Chicago"
+        j = r.get_or_create_joint(p.id, "LIVE-1")
+        photo = r.add_photo(j.id, filename="b.png", drive_file_id="live-photo-1")
+        rec = r.add_extraction(
+            photo_id=photo.id, source="vision_model", findings={"findings": []}, photo_type="BOX"
+        )
+        assert r.project_latest_extractions(p.id)[j.id]["BOX"].id == rec.id
+        r.add_audit(event="project.reconciled", actor="system", project_id=p.id, detail={})
+        r.add_audit(event="report.generated", actor="system", project_id=p.id, detail={})
+        assert [e["event"] for e in r.recent_audit(p.id, 10, skip=("project.reconciled",))] == [
+            "report.generated"
+        ]
+        first = r.add_daily_report(p.id, date(2026, 10, 19), "f1", "daily_a.xlsx", "h1")
+        second = r.add_daily_report(p.id, date(2026, 10, 20), "f2", "daily_b.xlsx", "h2")
+        assert [x.id for x in r.daily_reports(p.id)] == [second.id, first.id]
+        assert first.generated_by is None and first.report_date == date(2026, 10, 19)
+        return True
+
+    assert repo.run_and_roll_back(body)

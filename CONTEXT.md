@@ -189,6 +189,17 @@ _Avoid_: cell map, output data
 One generated spreadsheet for a joint. A joint yields up to three.
 _Avoid_: report, workbook, file
 
+**Alert**:
+A finding at condition 4 (re-inspect) or 5 (replace) in a joint's current
+findings: what a person must hear about.
+
+**Daily report**:
+The project's state as an Excel workbook (a summary with the alerts, and a
+row per joint), filed in its Drive folder at 18:00 project time and on
+request. Project time is the project's report time zone, by default UTC−5,
+the convention Merit dates inspections by.
+_Avoid_: export, summary
+
 ## Areas of the system
 
 The code is organised by these (ADR-0016). Each term above belongs to one.
@@ -203,6 +214,10 @@ vocabulary stays in its adapter (ADR-0002).
 
 **Drive sync**:
 Keeping the inspection record in step with the photos in Drive (ADR-0007).
+
+**Reports**:
+What the inspection has found, for people outside the platform: the
+condition 4 and 5 alerts, and the daily report.
 
 **Projects and access**:
 Projects, their settings and their members; who is asking, and what their

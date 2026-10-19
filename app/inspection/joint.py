@@ -58,6 +58,13 @@ def same_joint(painted: str, folder: str) -> bool:
     return a.isdigit() and a == digits
 
 
+def natural_key(text: str):
+    """J2 before J10, PAR-33 before PAR-101."""
+    return [
+        int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", text or "")
+    ]
+
+
 class JointNotFound(Exception):
     """No joint by that short number in the project."""
 

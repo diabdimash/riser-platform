@@ -31,6 +31,15 @@
       <input type="text" name="merit_site_id" value="{{ project.merit_site_id or '' }}" class="mono"
              placeholder="From Merit: Sites, open the site, copy the id from its address">
     </label>
+    <label class="field">
+      <span>Report time zone</span>
+      <select name="report_timezone">
+        {% set known = TIMEZONES | map(attribute=0) | list %}
+        {% if project.report_timezone not in known %}<option value="{{ project.report_timezone }}" selected>{{ project.report_timezone }}</option>{% endif %}
+        {% for zone, label in TIMEZONES %}<option value="{{ zone }}"{% if zone == project.report_timezone %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <span class="muted small">The day a daily report covers, and when it is filed (18:00).</span>
+    </label>
     <button class="button button-primary" type="submit" data-busy="Saving…">Save</button>
   </form>
 </section>

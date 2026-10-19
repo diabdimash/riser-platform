@@ -18,7 +18,8 @@ Per project:
   3. generate sheets for joints that are complete and out of date
   4. Autonomous projects only: approve the clean joints, flag the rest
   5. upload approved joints to Merit that have never been attempted
-  6. copy the audit trail into the project's Drive folder
+  6. file the daily report, once it is 18:00 in the project's time zone
+  7. copy the audit trail into the project's Drive folder
 
 Step 4 is the only place the autonomy setting changes anything, which is what
 ADR-0009 says it should be: everything before the gate happens either way, and
@@ -32,6 +33,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from ..drive_sync import reconcile_project
 from ..inspection.extraction import read_photo
@@ -39,6 +41,7 @@ from ..inspection.joint import JointRecord
 from ..inspection.sheets import generate_sheets
 from ..merit import UploadRefused, ready_for_upload, upload_joint
 from ..projects import sync_config
+from ..reports import daily
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +63,7 @@ class ProjectRun:
     uploaded: int = 0
     upload_failures: int = 0
     audit_exported: bool = False
+    report_filed: bool = False
     errors: list = field(default_factory=list)
 
 
@@ -100,6 +104,12 @@ def run_project(
         _build_and_gate(repo, drive, project, joint, run)
     if merit is not None and project.merit_site_id:
         _upload_approved(repo, drive, merit, project, run)
+    try:
+        # After everything else, so the evening report shows the pass's work.
+        run.report_filed = daily.file_if_due(repo, drive, project, datetime.now(UTC)) is not None
+    except Exception as e:
+        run.errors.append(f"daily report: {e}")
+        logger.exception("daily report failed for %s", project_id)
     try:
         export_audit(repo, drive, project)
         run.audit_exported = True

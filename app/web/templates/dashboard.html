@@ -6,6 +6,7 @@
   <div>
     <h1>{{ project.name }}</h1>
     <p class="muted">{{ project.riser_model }} · {{ project.autonomy | capitalize }} · You are {{ ROLE_LABELS[role] }}
+      · <a href="/projects/{{ project.id }}/reports">Reports</a>
       · <a href="/projects/{{ project.id }}/uploads">Merit uploads</a>
       {% if role == "admin" %}· <a href="/projects/{{ project.id }}/settings">Settings</a>{% endif %}</p>
   </div>

@@ -19,7 +19,7 @@ schema's business.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 
 # ---------------------------------------------------------------------------
@@ -44,6 +44,9 @@ class Project:
     # The Merit site this project's joints are uploaded to. Nothing is
     # uploaded until it is set.
     merit_site_id: str | None = None
+
+    # The project's own day: what a daily report covers, and when it is filed.
+    report_timezone: str = "Etc/GMT+5"
 
 
 @dataclass(frozen=True)
@@ -181,6 +184,25 @@ class ProjectConfig:
     merit_site_id: str | None = None
     serials: dict = field(default_factory=dict)
     checked_at: datetime | None = None
+    # The header block: project code, client, rig, inspectors.
+    header: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class DailyReport:
+    """A daily report filed in the project's Drive folder.
+
+    ``generated_by`` None: the automatic report at 18:00 project time.
+    """
+
+    id: str
+    project_id: str
+    report_date: date
+    drive_file_id: str
+    file_name: str
+    content_hash: str
+    generated_at: datetime | None = None
+    generated_by: str | None = None
 
 
 class UploadInProgress(Exception):
@@ -247,6 +269,31 @@ class Repository(Protocol):
         ...
 
     def set_project_autonomy(self, project_id: str, autonomy: str) -> None: ...
+
+    def set_project_timezone(self, project_id: str, timezone: str) -> None: ...
+
+    def project_latest_extractions(self, project_id: str) -> dict:
+        """``{joint_id: {photo_type: ExtractionRecord}}`` for the whole project,
+        in one read: what :meth:`latest_extractions` gives one joint."""
+        ...
+
+    def recent_audit(self, project_id: str, limit: int, skip: tuple = ()) -> list:
+        """The project's newest audit entries first, leaving out ``skip`` events."""
+        ...
+
+    def add_daily_report(
+        self,
+        project_id: str,
+        report_date: date,
+        drive_file_id: str,
+        file_name: str,
+        content_hash: str,
+        generated_by: str | None = None,
+    ) -> DailyReport: ...
+
+    def daily_reports(self, project_id: str, limit: int = 60) -> list:
+        """The project's daily reports, newest first."""
+        ...
 
     def get_project_config(self, project_id: str) -> ProjectConfig | None:
         """What was last read from the project's config file, if anything."""

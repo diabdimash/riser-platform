@@ -15,6 +15,8 @@ def config_file(serials, model="FTH", site="site-from-file"):
         ["Project Code", "033-26-COR"],
         ["Riser Model", model],
         ["Client", "Transocean", "Client company name."],
+        ["Rig", "Corcovado"],
+        ["Inspectors", "D. Abdimash, J. Smith"],
         ["Merit Site ID", site, "UUID from Merit for this vessel."],
         [],
         ["JOINT DICTIONARY"],
