@@ -187,6 +187,83 @@ def _autonomous_gate(repo, project, record, run) -> None:
     run.approved += 1
 
 
+def run_joints(
+    repo,
+    drive,
+    extractor,
+    project_id: str,
+    shorts: list,
+    operator_id: str,
+    read: bool = True,
+    max_extractions: int | None = None,
+) -> ProjectRun:
+    """The dashboard's bulk actions, for the joints a person ticked.
+
+    ``read``: look in Drive for new photos (cheap), read each ticked joint's
+    photos owed a reading, then build the sheets of those now out of date. Otherwise: build every complete joint's sheets
+    again from its current findings. Joints in Merit are left alone. The
+    work is the person's, and recorded as theirs.
+    """
+    project = repo.get_project(project_id)
+    if project is None:
+        return ProjectRun(project_id, errors=[f"No project {project_id!r}."])
+    run = ProjectRun(project_id, name=project.name)
+    if read:
+        result = reconcile_project(repo, drive, project_id)
+        if result.error:
+            run.errors.append(f"reconcile: {result.error}")
+            return run
+        run.reconciled = True
+    wanted = set(shorts)
+    joints = [j for j in repo.list_joints(project_id) if j.short_number in wanted]
+    if read:
+        _read_joints(repo, drive, extractor, project, joints, operator_id, run, max_extractions)
+    for joint in joints:
+        record = JointRecord(repo, joint)
+        if record.locked or not record.complete or (read and not record.needs_sheets()):
+            continue
+        try:
+            outcome = generate_sheets(
+                repo, project_id, joint.short_number, operator_id=operator_id, drive=drive
+            )
+        except Exception as e:
+            run.errors.append(f"sheets {joint.short_number}: {e}")
+            logger.exception("generation failed for %s", joint.short_number)
+            continue
+        run.errors.extend(f"{joint.short_number}: {e}" for e in outcome.errors)
+        if outcome.written:
+            run.generated += 1
+    return run
+
+
+def _read_joints(repo, drive, extractor, project, joints, operator_id, run, max_extractions):
+    """Read every photo of these joints owed a reading, up to the limit."""
+    pending = set(repo.pending_extraction(project.id))
+    for joint in joints:
+        if JointRecord(repo, joint).locked:
+            continue
+        for photo in repo.photos_for(joint.id):
+            if photo.id not in pending:
+                continue
+            if (
+                max_extractions is not None
+                and run.extracted + run.extraction_failures >= max_extractions
+            ):
+                run.errors.append(
+                    f"Stopped at {max_extractions} photos; run it again for the rest."
+                )
+                return
+            try:
+                read_photo(
+                    repo, drive, extractor, project.id, joint.short_number, photo, operator_id
+                )
+                run.extracted += 1
+            except Exception as e:
+                run.extraction_failures += 1
+                run.errors.append(f"read {joint.short_number} {photo.filename}: {e}")
+                logger.exception("extraction failed for photo %s", photo.id)
+
+
 def run_all(
     repo, drive, extractor, max_extractions_per_project: int | None = None, merit=None
 ) -> list:

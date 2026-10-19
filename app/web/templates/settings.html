@@ -84,6 +84,21 @@
   </form>
 </section>
 
+<section class="settings-section" id="lifecycle">
+  <h2>{% if project.completed_at %}Completed{% else %}Completing the project{% endif %}</h2>
+  {% if project.completed_at %}
+  <p class="muted small">Completed {{ when(project.completed_at) }}. Everything stays here to read; the automatic pass, the config file checks and the daily report have stopped.</p>
+  <form method="post" action="{{ base }}/reopen" data-confirm="Reopen {{ project.name }}? The automatic pass starts working on it again.">
+    <button class="button" type="submit" data-busy="Reopening…">Reopen project</button>
+  </form>
+  {% else %}
+  <p class="muted small">When the work on this rig is done: the project moves to Completed on the projects page and stays readable in full, and the automatic pass stops working on it. It can be reopened.</p>
+  <form method="post" action="{{ base }}/complete" data-confirm="Mark {{ project.name }} completed? The automatic pass stops working on it; you can reopen it later.">
+    <button class="button" type="submit" data-busy="Completing…">Mark project completed</button>
+  </form>
+  {% endif %}
+</section>
+
 <section class="settings-section" id="members">
   <h2>Members</h2>
   <p class="muted small">Viewers see everything and change nothing. Editors correct findings. Reviewers also approve and upload to Merit. Project admins also change these settings.</p>

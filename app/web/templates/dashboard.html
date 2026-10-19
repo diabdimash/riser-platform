@@ -3,7 +3,7 @@
 {% block title %}{{ project.name }}{% endblock %}
 {% block crumbs %}<span>{{ project.name }}</span><span class="sep">/</span><span>Joints</span>{% endblock %}
 {% block actions %}
-  {% if can_edit %}
+  {% if can_edit and not project.completed_at %}
   <form method="post" action="/projects/{{ project.id }}/process"
         data-confirm="Read new photos and build sheets for {{ project.name }} now? Each photo read is one vision-model request.">
     <button class="button button-primary" type="submit" data-busy="Starting…"
@@ -37,13 +37,47 @@
   {% endif %}{% endfor %}
 </nav>
 
-<form class="toolbar" method="get">
-  {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
-  <input type="search" name="q" value="{{ q }}" placeholder="Search joint or serial" aria-label="Search joint or serial">
-  <button class="button" type="submit">Search</button>
-  {% if q or status %}<a class="link" href="?">Clear</a>{% endif %}
-  <span class="muted refresh-note">Updates every 30 seconds</span>
+<div class="toolbar">
+  <form class="toolbar-search" method="get">
+    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    <input type="search" name="q" value="{{ q }}" placeholder="Search joint or serial" aria-label="Search joint or serial">
+    <button class="button" type="submit">Search</button>
+    {% if q or status %}<a class="link" href="?">Clear</a>{% endif %}
+  </form>
+  <div class="side-legend" aria-label="What the side badges mean">
+    <span><span class="side-badge side-none">B</span> box side</span>
+    <span><span class="side-badge side-none">P</span> pin side</span>
+    <span class="legend-sep" aria-hidden="true"></span>
+    <span><i class="swatch side-none"></i>no photos</span>
+    <span><i class="swatch side-photos"></i>photos in</span>
+    <span><i class="swatch side-read"></i>read</span>
+    <span><i class="swatch side-sheets"></i>sheet ready</span>
+    <span><i class="swatch side-uploaded"></i>uploaded</span>
+  </div>
+</div>
+
+{% if can_edit %}
+{# Appears with the first joint ticked. Each action says what it does to how
+   many before it runs; joints it cannot apply to are skipped and named. #}
+<form id="bulk" method="post" action="/projects/{{ project.id }}/bulk/rebuild" class="bulk-bar" data-bulk-bar hidden>
+  <span class="bulk-count"><strong data-bulk-count>0</strong> selected</span>
+  {% if not project.completed_at %}
+  <button class="button button-small" formaction="/projects/{{ project.id }}/bulk/read" type="submit" data-busy="Starting…"
+          data-confirm="Read the new photos of the selected joints with the vision model, then build their sheets? Each photo read is one request.">Read new photos</button>
+  {% endif %}
+  <button class="button button-small" formaction="/projects/{{ project.id }}/bulk/rebuild" type="submit" data-busy="Starting…"
+          data-confirm="Build the sheets of the selected joints again from their current findings?">Rebuild sheets</button>
+  {% if can_review %}
+  <button class="button button-small" formaction="/projects/{{ project.id }}/bulk/approve" type="submit" data-busy="Approving…"
+          data-confirm="Approve the sheets of the selected joints as they are now? Joints without complete, up-to-date sheets are skipped. Joints with warnings are approved too: check them first.">Approve</button>
+  {% if merit_configured %}
+  <button class="button button-small" formaction="/projects/{{ project.id }}/bulk/upload" type="submit" data-busy="Uploading…"
+          data-confirm="Upload the selected joints to Merit? Each creates an inspection the client can see. Joints not approved, or already uploaded, are skipped.">Upload to Merit</button>
+  {% endif %}
+  {% endif %}
+  <button class="button button-ghost button-small" type="button" data-bulk-clear>Clear selection</button>
 </form>
+{% endif %}
 
 {% set project_id = project.id %}
 {% include "_joints_table.html" %}

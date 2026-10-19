@@ -13,7 +13,9 @@
     if (form.getAttribute("data-guarded")) return;
     form.setAttribute("data-guarded", "1");
     form.addEventListener("submit", function (e) {
-      var question = form.getAttribute("data-confirm");
+      // The button pressed may ask its own question; else the form's.
+      var asker = e.submitter && e.submitter.hasAttribute("data-confirm") ? e.submitter : form;
+      var question = asker.getAttribute("data-confirm");
       if (question && !window.confirm(question)) { e.preventDefault(); return; }
       if (form.getAttribute("data-submitting")) { e.preventDefault(); return; }
       form.setAttribute("data-submitting", "1");
@@ -43,6 +45,45 @@
       unlock(form, form.querySelector("button[type=submit]"), "");
     });
   });
+
+  // ---- ticking joints for a bulk action ------------------------------------
+  // The bar appears with the first tick and counts them. The boxes live in
+  // the table, which refreshes itself; it waits while anything is ticked
+  // (see watch), so a selection is never wiped under the pointer.
+  function ticked() { return document.querySelectorAll("[data-bulk-item]:checked"); }
+  function updateBulk() {
+    var bar = document.querySelector("[data-bulk-bar]");
+    if (!bar) return;
+    var n = ticked().length;
+    bar.hidden = n === 0;
+    var count = bar.querySelector("[data-bulk-count]");
+    if (count) count.textContent = String(n);
+    var items = document.querySelectorAll("[data-bulk-item]");
+    document.querySelectorAll("[data-bulk-all]").forEach(function (all) {
+      all.checked = n > 0 && n === items.length;
+      all.indeterminate = n > 0 && n < items.length;
+    });
+    // Each question names how many it is about.
+    bar.querySelectorAll("button[data-confirm]").forEach(function (b) {
+      if (!b.hasAttribute("data-question")) b.setAttribute("data-question", b.getAttribute("data-confirm"));
+      b.setAttribute("data-confirm", b.getAttribute("data-question").replace("the selected joints", n === 1 ? "the 1 selected joint" : "the " + n + " selected joints"));
+    });
+  }
+  document.addEventListener("change", function (e) {
+    if (!e.target.matches) return;
+    if (e.target.matches("[data-bulk-all]")) {
+      document.querySelectorAll("[data-bulk-item]").forEach(function (box) { box.checked = e.target.checked; });
+    }
+    if (e.target.matches("[data-bulk-all], [data-bulk-item]")) updateBulk();
+  });
+  document.addEventListener("click", function (e) {
+    if (!e.target.closest || !e.target.closest("[data-bulk-clear]")) return;
+    document.querySelectorAll("[data-bulk-item]:checked").forEach(function (box) { box.checked = false; });
+    updateBulk();
+  });
+  // Back to a page whose boxes the browser kept ticked: show the bar for them.
+  window.addEventListener("pageshow", updateBulk);
+  document.addEventListener("DOMContentLoaded", updateBulk);
 
   // ---- the sidebar: collapsed to icons or open, as it was left -------------
   document.querySelectorAll("[data-sidebar-toggle]").forEach(function (button) {
@@ -108,6 +149,7 @@
     var seconds = parseInt(el.getAttribute("data-refresh-seconds") || "30", 10);
     var timer = setInterval(function () {
       if (document.hidden) return;
+      if (el.querySelector("[data-bulk-item]:checked")) return;
       fetch(url, { credentials: "same-origin", headers: { "X-Requested-With": "refresh" } })
         .then(function (res) {
           if (res.redirected && res.url.indexOf("/login") !== -1) {

@@ -7,7 +7,7 @@ from lib import inspectors
 from ..access import checked_access, require_role
 from ..repository import Repository
 from .findings import finding_rows
-from .joint import PHOTO_TYPES, JointRecord, joint_status
+from .joint import PHOTO_TYPES, JointRecord, joint_status, side_stages
 
 
 def claim_joint(repo: Repository, project_id: str, short_number: str, operator_id: str) -> dict:
@@ -68,7 +68,7 @@ def _queue(repo: Repository, project_id: str) -> list:
     """The queue rows, for callers that have already checked access."""
     # One query for the whole project (JointOverview): the dashboard polls
     # this, and per-joint reads would be thousands of round trips a minute.
-    return [
+    rows = [
         {
             "joint_id": o.joint_id,
             "short_number": o.short_number,
@@ -91,6 +91,9 @@ def _queue(repo: Repository, project_id: str) -> list:
         }
         for o in repo.joint_overview(project_id)
     ]
+    for row in rows:
+        row["sides"] = side_stages(row)
+    return rows
 
 
 def _iso(value):

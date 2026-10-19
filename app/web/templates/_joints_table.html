@@ -1,3 +1,4 @@
+{%- set SIDE_WORDS = {"none": "no photos yet", "photos": "photos in, not read", "read": "read, sheet pending", "sheets": "sheet ready", "uploaded": "uploaded"} -%}
 <div class="table-wrap" id="joints"
      data-refresh-url="/projects/{{ project_id }}/joints-table{% if request.url.query %}?{{ request.url.query }}{% endif %}"
      data-refresh-seconds="30">
@@ -5,11 +6,11 @@
   <div class="processing processing-{{ processing.state }}" role="status">
     {% if processing.state == "running" %}
       <span class="spinner" aria-hidden="true"></span>
-      Processing, started {{ processing.started_at.strftime("%H:%M") }} UTC by {{ processing.by_email or "an operator" }}. Rows update as photos are read.
+      {{ processing.label or "Processing" }}, started {{ processing.started_at.strftime("%H:%M") }} UTC by {{ processing.by_email or "an operator" }}. Rows update as it goes.
     {% elif processing.state == "failed" %}
-      The last Process now run failed: {{ (processing.summary.errors or ["unknown error"])[0] }}
+      The last run failed: {{ (processing.summary.errors or ["unknown error"])[0] }}
     {% else %}
-      Last Process now run, finished {{ processing.finished_at.strftime("%H:%M") }} UTC:
+      {{ processing.label or "Last Process now run" }}, finished {{ processing.finished_at.strftime("%H:%M") }} UTC:
       {{ processing.summary.extracted }} photo(s) read, sheets built for {{ processing.summary.generated }} joint(s){% if processing.summary.extraction_failures %}, {{ processing.summary.extraction_failures }} photo(s) could not be read{% endif %}.
       {% if processing.summary.errors %}<details><summary>{{ processing.summary.errors | length }} problem(s)</summary><ul>{% for e in processing.summary.errors %}<li>{{ e }}</li>{% endfor %}</ul></details>{% endif %}
     {% endif %}
@@ -19,26 +20,33 @@
   <div class="empty"><p>No joints match.</p></div>
   {% else %}
   <table class="joints">
+    <colgroup>
+      {% if can_edit %}<col class="col-check">{% endif %}
+      <col class="col-joint"><col class="col-serial"><col class="col-status"><col class="col-sides">
+      <col class="col-num"><col class="col-num"><col class="col-num"><col class="col-num"><col>
+    </colgroup>
     <thead>
       <tr>
+        {% if can_edit %}<th class="check"><input type="checkbox" data-bulk-all aria-label="Select every joint shown"></th>{% endif %}
         <th>Joint</th><th>Serial</th><th>Status</th>
-        <th class="num">Photos</th><th>Types read</th>
-        <th class="num">Findings</th><th class="num">Warnings</th>
+        <th title="B = box side, P = pin side">Sides</th>
+        <th class="num">Photos</th><th class="num">Findings</th><th class="num">Warnings</th>
         <th class="num">Worst</th><th>Claimed by</th>
       </tr>
     </thead>
     <tbody>
       {% for r in rows %}
       <tr>
+        {% if can_edit %}<td class="check"><input type="checkbox" name="joints" value="{{ r.short_number }}" form="bulk" data-bulk-item aria-label="Select {{ r.short_number }}"></td>{% endif %}
         <td class="joint"><a href="{{ joint_url(project_id, r.short_number) }}" data-prerender>{{ r.short_number }}</a>{% if r.edited %} <span class="tag" title="Corrected by an operator">edited</span>{% endif %}{% if r.attention %} <span class="tag tag-attention" title="Needs attention">!</span>{% endif %}</td>
         <td class="mono nowrap">{{ r.serial_number or "—" }}</td>
         <td><span class="pill pill-{{ r.status }}">{{ STATUS_LABELS[r.status] }}</span></td>
+        <td class="sides">{% for side, letter in (("box", "B"), ("pin", "P")) %}{% set stage = r.sides[side] %}<span class="side-badge side-{{ stage }}" title="{{ side | capitalize }} side: {{ SIDE_WORDS[stage] }}">{{ letter }}</span>{% endfor %}</td>
         <td class="num">{{ r.photos_read }}/{{ r.photos }}</td>
-        <td class="type-chips">{% for t in PHOTO_TYPES %}<span class="type-chip{% if t in r.photo_types %} is-read{% endif %}" title="{{ t }}">{{ t }}</span>{% endfor %}</td>
         <td class="num">{{ r.finding_count }}</td>
         <td class="num">{% if r.warning_count %}<span class="warn">{{ r.warning_count }}</span>{% else %}0{% endif %}</td>
         <td class="num">{% if r.max_condition is not none %}<span class="cond cond-{{ r.max_condition }}">{{ r.max_condition }}</span>{% else %}—{% endif %}</td>
-        <td>{{ r.claimed_by_email or ("someone" if r.claimed_by else "—") }}</td>
+        <td class="claimed">{{ r.claimed_by_email or ("someone" if r.claimed_by else "—") }}</td>
       </tr>
       {% endfor %}
     </tbody>

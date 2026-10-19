@@ -4,29 +4,61 @@
 {% block crumbs %}<span>All projects</span>{% endblock %}
 {% block actions %}{% if system_admin %}<a class="button button-primary" href="/projects/new">New project</a>{% endif %}{% endblock %}
 {% block content %}
+<div class="view-bar">
+  <nav class="segmented" aria-label="Which projects">
+    <a href="?show=active" class="{% if show == 'active' %}is-active{% endif %}">Active <span class="count">{{ active_count }}</span></a>
+    <a href="?show=completed" class="{% if show == 'completed' %}is-active{% endif %}">Completed <span class="count">{{ completed_count }}</span></a>
+  </nav>
+  <form method="get" class="view-search">
+    <input type="hidden" name="show" value="{{ show }}">
+    <input type="search" name="q" value="{{ q }}" placeholder="Search projects" aria-label="Search projects">
+  </form>
+</div>
 
-{% if not projects %}
+{% if not summaries %}
 <div class="empty">
-  <p>You are not a member of any project yet.</p>
-  <p class="muted">Ask a project admin to add you.</p>
+  {% if q %}<p>No {{ show }} project matches “{{ q }}”.</p>
+  {% elif show == "completed" %}<p>No completed projects yet.</p>
+    <p class="small">A project admin marks a project completed in its Settings once the work is done.</p>
+  {% elif completed_count %}<p>No active projects.</p>
+  {% else %}<p>You are not in any project yet.</p><p class="small">Ask a project admin to add you.</p>{% endif %}
 </div>
 {% else %}
-<div class="cards">
-  {% for p in projects %}
-  <a class="card" href="/projects/{{ p.project.id }}">
-    <div class="card-head">
-      <h2>{{ p.project.name }}</h2>
-      <span class="badge">{{ ROLE_LABELS[p.role] }}</span>
-    </div>
-    <p class="muted">{{ p.project.riser_model }} · {{ p.project.autonomy | capitalize }}</p>
-    <dl class="mini-stats">
-      <div><dt>Joints</dt><dd>{{ p.joints }}</dd></div>
-      <div><dt>Sheets ready</dt><dd>{{ p.counts.sheets_ready }}</dd></div>
-      <div><dt>Approved</dt><dd>{{ p.counts.approved }}</dd></div>
-      <div><dt>Uploaded</dt><dd>{{ p.counts.uploaded }}</dd></div>
-    </dl>
-  </a>
-  {% endfor %}
-</div>
+<table class="plain projects">
+  <thead>
+    <tr>
+      <th>Project</th>
+      <th class="progress-col">Progress</th>
+      <th class="num">Joints</th>
+      <th class="num">Need attention</th>
+      <th>Your role</th>
+      <th>Last activity</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for s in summaries %}{% set p = s.project %}{% set total = s.joints or 1 %}
+    <tr>
+      <td>
+        <a class="project-name" href="/projects/{{ p.id }}">{{ p.name }}</a>
+        <div class="muted small">{{ p.riser_model }} · {{ p.autonomy | capitalize }} approval{% if p.completed_at %} · completed {{ when(p.completed_at)[:10] }}{% endif %}</div>
+      </td>
+      <td class="progress-col">
+        <div class="progress" role="img"
+             aria-label="{% for key, label, n in s.progress %}{{ label }}: {{ n }}{% if not loop.last %}, {% endif %}{% endfor %}">
+          {% for key, label, n in s.progress %}{% if n %}
+          <span class="progress-{{ key }}" style="width: {{ (100 * n / total) | round(2) }}%" title="{{ label }}: {{ n }}"></span>
+          {% endif %}{% endfor %}
+        </div>
+        <div class="muted small">{{ s.counts.uploaded }} of {{ s.joints }} in Merit · {{ s.counts.approved }} approved · {{ s.counts.sheets_ready }} to review</div>
+      </td>
+      <td class="num">{{ s.joints }}</td>
+      <td class="num">{% if s.attention %}<span class="warn">{{ s.attention }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
+      <td>{{ ROLE_LABELS[s.role] }}</td>
+      <td class="nowrap"><span class="muted small">{{ when(s.last_activity) or "—" }}</span></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="muted small table-note">Progress, left to right: in Merit, approved, sheets ready to review, being read, waiting for photos or reading.</p>
 {% endif %}
 {% endblock %}

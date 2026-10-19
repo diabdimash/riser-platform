@@ -26,6 +26,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from .. import projects
 from ..access import (
     InvalidToken,
     NotAMember,
@@ -35,7 +36,7 @@ from ..access import (
     require_role,
     role_allows,
 )
-from ..deps import get_authenticator, get_drive, get_extractor, get_repository
+from ..deps import get_authenticator, get_drive, get_extractor, get_merit, get_repository
 from ..inspection.joint import (
     JOINT_STATUSES,
     PHOTO_TYPES,
@@ -387,23 +388,47 @@ def _counts(rows) -> dict:
     return counts
 
 
+# A project's joints as one bar, furthest along first.
+PROGRESS = (
+    ("uploaded", ("uploaded",), "In Merit"),
+    ("approved", ("approved", "upload_pending", "upload_failed"), "Approved"),
+    ("ready", ("sheets_ready",), "Sheets ready"),
+    ("read", ("read", "reading"), "Being read"),
+    ("waiting", ("found", "no_photos"), "Waiting for photos or reading"),
+)
+
+
 @router.get("/projects", response_class=HTMLResponse)
 def projects_page(
     request: Request,
+    show: str = "active",
+    q: str | None = None,
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
 ):
-    projects = []
-    for project, role in repo.projects_for(operator.id):
-        rows = review_queue(repo, project.id, operator.id)
-        projects.append(
-            {"project": project, "role": role, "joints": len(rows), "counts": _counts(rows)}
-        )
+    """Every project you are in: the active ones, or the completed ones."""
+    summaries = projects.project_summaries(repo, operator.id)
+    for summary in summaries:
+        summary["progress"] = [
+            (key, label, sum(summary["counts"][status] for status in statuses))
+            for key, statuses, label in PROGRESS
+        ]
+    active = [s for s in summaries if s["project"].completed_at is None]
+    completed = [s for s in summaries if s["project"].completed_at is not None]
+    show = "completed" if show == "completed" else "active"
+    shown = completed if show == "completed" else active
+    if q:
+        needle = q.strip().lower()
+        shown = [s for s in shown if needle in s["project"].name.lower()]
     return page(
         request,
         "projects.html",
         operator=operator,
-        projects=projects,
+        summaries=shown,
+        active_count=len(active),
+        completed_count=len(completed),
+        show=show,
+        q=q or "",
         system_admin=repo.is_system_admin(operator.id),
     )
 
@@ -454,12 +479,15 @@ def dashboard_page(
     error: str | None = None,
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
+    merit_client=Depends(get_merit),
 ):
     role = require_page_role(repo, project_id, operator, "viewer")
     rows, counts = _dashboard_rows(repo, project_id, operator, status, q)
     return page(
         request,
         "dashboard.html",
+        can_review=role_allows(role, "reviewer"),
+        merit_configured=merit_client is not None,
         operator=operator,
         project=repo.get_project(project_id),
         role=role,
@@ -508,6 +536,13 @@ def process_now(
 ):
     """Run the unattended pass for this project now, in the background."""
     require_page_role(repo, project_id, operator, "editor")
+    project = repo.get_project(project_id)
+    if project is not None and project.completed_at is not None:
+        return RedirectResponse(
+            f"/projects/{project_id}?error="
+            + quote("This project is completed. Reopen it in Settings to process photos."),
+            status_code=303,
+        )
     try:
         processing.start(repo, drive, extractor, project_id, operator.id)
     except processing.AlreadyRunning:

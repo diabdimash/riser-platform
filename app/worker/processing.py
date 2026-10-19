@@ -47,9 +47,21 @@ def status(project_id: str) -> dict | None:
 
 
 def start(
-    repo, drive, extractor, project_id: str, operator_id: str, runner=None, background: bool = True
+    repo,
+    drive,
+    extractor,
+    project_id: str,
+    operator_id: str,
+    runner=None,
+    background: bool = True,
+    label: str = "Process now",
+    detail: dict | None = None,
 ) -> dict:
-    """Begin a pass for the project. Raises AlreadyRunning if one is going."""
+    """Begin a pass for the project. Raises AlreadyRunning if one is going.
+
+    ``runner`` is the work (the whole pass by default; the dashboard's bulk
+    actions pass their own), ``label`` what the dashboard calls it.
+    """
     runner = runner or run_project
     with _LOCK:
         current = _RUNS.get(project_id)
@@ -61,6 +73,7 @@ def start(
             "started_at": datetime.now(UTC),
             "finished_at": None,
             "summary": None,
+            "label": label,
         }
         _RUNS[project_id] = run
 
@@ -70,7 +83,7 @@ def start(
             actor="operator",
             project_id=project_id,
             operator_id=operator_id,
-            detail={"max_extractions": MAX_EXTRACTIONS},
+            detail={"what": label, "max_extractions": MAX_EXTRACTIONS, **(detail or {})},
         )
 
     def work():

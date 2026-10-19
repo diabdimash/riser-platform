@@ -48,6 +48,10 @@ class Project:
     # The project's own day: what a daily report covers, and when it is filed.
     report_timezone: str = "Etc/GMT+5"
 
+    # Set when the work is done. A completed project stays readable; the
+    # unattended pass leaves it alone.
+    completed_at: datetime | None = None
+
 
 @dataclass(frozen=True)
 class Joint:
@@ -265,12 +269,16 @@ class Repository(Protocol):
     def remove_member(self, project_id: str, operator_id: str) -> None: ...
 
     def project_for_folder(self, drive_folder_id: str) -> Project | None:
-        """The project whose Drive folder this is, archived or not."""
+        """The project whose Drive folder this is, completed or not."""
         ...
 
     def set_project_autonomy(self, project_id: str, autonomy: str) -> None: ...
 
     def set_project_timezone(self, project_id: str, timezone: str) -> None: ...
+
+    def set_project_completed(self, project_id: str, completed_at: datetime | None) -> None:
+        """Mark the project completed at that moment, or reopen it with None."""
+        ...
 
     def project_latest_extractions(self, project_id: str) -> dict:
         """``{joint_id: {photo_type: ExtractionRecord}}`` for the whole project,
@@ -447,7 +455,7 @@ class Repository(Protocol):
     ) -> None: ...
 
     def list_active_projects(self) -> list:
-        """Every project not archived. What the unattended pass iterates."""
+        """Every project not completed. What the unattended pass iterates."""
         ...
 
     def audit_for_project(self, project_id: str) -> list:

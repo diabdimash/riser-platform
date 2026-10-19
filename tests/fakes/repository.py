@@ -163,6 +163,9 @@ class InMemoryRepository:
             (p for p in self.projects.values() if p.drive_folder_id == drive_folder_id), None
         )
 
+    def set_project_completed(self, project_id, completed_at):
+        self.projects[project_id] = replace(self.projects[project_id], completed_at=completed_at)
+
     def set_project_timezone(self, project_id, timezone):
         self.projects[project_id] = replace(self.projects[project_id], report_timezone=timezone)
 
@@ -466,7 +469,7 @@ class InMemoryRepository:
             self.removed_photos.add(photo_id)
 
     def list_active_projects(self):
-        return list(self.projects.values())
+        return [p for p in self.projects.values() if p.completed_at is None]
 
     def audit_for_project(self, project_id):
         return [copy.deepcopy(e) for e in self.audit if e.get("project_id") == project_id]

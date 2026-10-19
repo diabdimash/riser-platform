@@ -19,7 +19,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from lib.riser_model import UnknownRiserModel, get_riser_model
 
 from .access import ROLES, NotPermitted, checked_access, require_role
-from .inspection.joint import same_joint
+from .inspection.joint import JOINT_STATUSES, needs_attention, same_joint
+from .inspection.review import review_queue
 from .repository import ProjectConfig, Repository
 
 AUTONOMY = ("assisted", "autonomous")
@@ -171,6 +172,64 @@ def set_autonomy(repo: Repository, project_id: str, autonomy: str, operator_id: 
             operator_id=operator_id,
             detail={"autonomy": autonomy, "previous": project.autonomy},
         )
+
+
+def complete_project(repo: Repository, project_id: str, operator_id: str) -> None:
+    """The work is done: the project stays readable, and nothing runs on it."""
+    project, _ = checked_access(repo, project_id, operator_id, "admin")
+    if project.completed_at is not None:
+        return
+    with repo.transaction():
+        repo.set_project_completed(project_id, datetime.now(UTC))
+        repo.add_audit(
+            event="project.completed",
+            actor="operator",
+            project_id=project_id,
+            operator_id=operator_id,
+            detail={},
+        )
+
+
+def reopen_project(repo: Repository, project_id: str, operator_id: str) -> None:
+    """Back to work: the unattended pass picks the project up again."""
+    project, _ = checked_access(repo, project_id, operator_id, "admin")
+    if project.completed_at is None:
+        return
+    with repo.transaction():
+        repo.set_project_completed(project_id, None)
+        repo.add_audit(
+            event="project.reopened",
+            actor="operator",
+            project_id=project_id,
+            operator_id=operator_id,
+            detail={"completed_at": project.completed_at.isoformat()},
+        )
+
+
+def project_summaries(repo: Repository, operator_id: str) -> list:
+    """Every project the operator belongs to, with where its joints stand.
+
+    For the projects page: active and completed alike, each with its counts
+    by status and when anything last happened in it.
+    """
+    out = []
+    for project, role in repo.projects_for(operator_id):
+        rows = review_queue(repo, project.id, operator_id)
+        counts = {status: 0 for status in JOINT_STATUSES}
+        for row in rows:
+            counts[row["status"]] += 1
+        latest = repo.recent_audit(project.id, 1, skip=("project.reconciled",))
+        out.append(
+            {
+                "project": project,
+                "role": role,
+                "joints": len(rows),
+                "counts": counts,
+                "attention": sum(1 for row in rows if needs_attention(row)),
+                "last_activity": latest[0]["occurred_at"] if latest else None,
+            }
+        )
+    return out
 
 
 def set_timezone(repo: Repository, project_id: str, timezone: str, operator_id: str) -> None:

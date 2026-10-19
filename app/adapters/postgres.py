@@ -131,18 +131,17 @@ class PostgresRepository:
     # builds it with _project: one place to add a column.
     _PROJECT_COLUMNS = (
         "p.id, p.name, p.riser_model, p.autonomy::text, p.drive_folder_id, "
-        "p.output_drive_folder_id, p.merit_site_id, p.report_timezone"
+        "p.output_drive_folder_id, p.merit_site_id, p.report_timezone, p.completed_at"
     )
 
     @staticmethod
     def _project(r) -> Project:
-        return Project(str(r[0]), r[1], r[2], r[3], r[4], r[5], r[6], r[7])
+        return Project(str(r[0]), r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8])
 
     def get_project(self, project_id: str) -> Project | None:
         with self._conn() as con:
             row = con.execute(
-                f"select {self._PROJECT_COLUMNS} from project p "
-                "where p.id = %s and p.archived_at is null",
+                f"select {self._PROJECT_COLUMNS} from project p where p.id = %s",
                 (project_id,),
             ).fetchone()
         return self._project(row) if row else None
@@ -173,13 +172,13 @@ class PostgresRepository:
                 from project p
                 left join project_member m
                        on m.project_id = p.id and m.operator_id = %s
-                where p.id = %s and p.archived_at is null
+                where p.id = %s
                 """,
                 (operator_id, project_id),
             ).fetchone()
         if row is None:
             return None
-        return (self._project(row), row[8])
+        return (self._project(row), row[9])
 
     def member_role(self, project_id: str, operator_id: str) -> str | None:
         with self._conn() as con:
@@ -221,6 +220,12 @@ class PostgresRepository:
                 "select id from project where drive_folder_id = %s", (drive_folder_id,)
             ).fetchone()
         return self.get_project(str(row[0])) if row else None
+
+    def set_project_completed(self, project_id: str, completed_at) -> None:
+        with self._conn() as con:
+            con.execute(
+                "update project set completed_at = %s where id = %s", (completed_at, project_id)
+            )
 
     def set_project_timezone(self, project_id: str, timezone: str) -> None:
         with self._conn() as con:
@@ -411,12 +416,12 @@ class PostgresRepository:
                 select {self._PROJECT_COLUMNS}, m.role::text
                 from project p
                 join project_member m on m.project_id = p.id
-                where m.operator_id = %s and p.archived_at is null
+                where m.operator_id = %s
                 order by p.name
                 """,
                 (operator_id,),
             ).fetchall()
-        return [(self._project(r), r[8]) for r in rows]
+        return [(self._project(r), r[9]) for r in rows]
 
     def joint_overview(self, project_id: str) -> list:
         # One statement for the whole project, mirroring the per-joint reads
@@ -893,7 +898,7 @@ class PostgresRepository:
         with self._conn() as con:
             rows = con.execute(
                 f"select {self._PROJECT_COLUMNS} from project p "
-                "where p.archived_at is null order by p.name",
+                "where p.completed_at is null order by p.name",
             ).fetchall()
         return [self._project(r) for r in rows]
 

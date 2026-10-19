@@ -13,6 +13,7 @@ from fastapi import Request
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from .bulk import router as bulk_router
 from .merit import router as merit_router
 from .pages import LoginRequired, PageForbidden, PageNotFound, page, public_base_url, router
 from .reports import router as reports_router
@@ -31,6 +32,7 @@ def install(app) -> None:
     app.include_router(merit_router)
     app.include_router(reports_router)
     app.include_router(scratch_router)
+    app.include_router(bulk_router)
     app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
     @app.middleware("http")

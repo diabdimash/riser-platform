@@ -34,11 +34,12 @@ import tempfile
 from pathlib import Path
 from typing import Protocol
 
+from lib.merit.client import MeritAPIError
 from lib.merit.payload import RISER_TYPE_FOR_MODEL, build_merit_payload
 from lib.riser_model import get_riser_model
 from lib.writer import read_filled_sheet
 
-from .access import ProjectNotFound, require_role
+from .access import ProjectNotFound, checked_access, require_role
 from .inspection.joint import INSPECTION_SHEETS, JointRecord
 from .inspection.review import review_queue
 from .projects import sync_config
@@ -138,6 +139,76 @@ def approve_joint(
             detail={"sheets": _describe(sheets)},
         )
     return count
+
+
+def approve_joints(repo: Repository, project_id: str, shorts: list, operator_id: str) -> dict:
+    """Approve several joints' sheets as they are now (the dashboard's bulk action).
+
+    Each joint goes through :func:`approve_joint` with its current sheets, so
+    the same rules hold: all three sheets, built from the current findings.
+    Joints those rules refuse are skipped with the reason, not forced.
+    """
+    require_role(repo, project_id, operator_id, "reviewer")
+    approved, skipped = [], []
+    for short in shorts:
+        joint = repo.find_joint(project_id, short)
+        if joint is None:
+            skipped.append((short, "no such joint"))
+            continue
+        record = JointRecord(repo, joint)
+        if record.locked:
+            skipped.append((short, "already in Merit"))
+            continue
+        if record.approved:
+            skipped.append((short, "already approved"))
+            continue
+        current = {t: sheet.content_hash for t, sheet in record.sheets.items()}
+        try:
+            approve_joint(repo, project_id, short, operator_id, current)
+        except ApprovalRefused as e:
+            skipped.append((short, str(e)))
+            continue
+        approved.append(short)
+    return {"approved": approved, "skipped": skipped}
+
+
+def upload_joints(
+    repo: Repository, drive, merit, project_id: str, shorts: list, operator_id: str
+) -> dict:
+    """Upload several approved joints to Merit (the dashboard's bulk action).
+
+    The site's risers are looked up once. A joint that is not ready is
+    skipped with the reason; if Merit cannot be reached, the rest wait.
+    """
+    project, _ = checked_access(repo, project_id, operator_id, "reviewer")
+    uploaded, skipped, failed = [], [], []
+    lookup = None
+    for short in shorts:
+        joint = repo.find_joint(project_id, short)
+        if joint is None or not ready_for_upload(repo, joint):
+            skipped.append((short, "not approved, or already sent"))
+            continue
+        blockers = upload_blockers(project, joint)
+        if blockers:
+            skipped.append((short, blockers[0]))
+            continue
+        try:
+            if lookup is None:
+                lookup = merit.riser_lookup(project.merit_site_id)
+            record = upload_joint(
+                repo, drive, merit, project_id, short, operator_id, riser_lookup=lookup
+            )
+        except UploadRefused as e:
+            skipped.append((short, str(e)))
+            continue
+        except UploadFailed as e:
+            failed.append((short, str(e)))
+            continue
+        except (MeritAPIError, MeritUnavailable) as e:
+            failed.append((short, f"Merit could not be reached: {e}"))
+            break
+        uploaded.append((short, record.inspection_id))
+    return {"uploaded": uploaded, "skipped": skipped, "failed": failed}
 
 
 def gate_status(record: JointRecord, project) -> dict:

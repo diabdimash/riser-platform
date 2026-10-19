@@ -314,6 +314,37 @@ def joint_status(o) -> str:
     return "no_photos"
 
 
+# A joint's two sides: what each is made of, and the sheet it ends on.
+SIDES = (("box", ("BOX", "RH BOX"), "BOX"), ("pin", ("PIN", "RH PIN"), "PIN"))
+
+# Where one side has got to, furthest last. Keys are stable; labels are the
+# page's.
+SIDE_STAGES = ("none", "photos", "read", "sheets", "uploaded")
+
+
+def side_stages(row: dict) -> dict:
+    """``{"box": stage, "pin": stage}`` from a queue row.
+
+    A side is read once either of its photo types is; its sheet is the BOX
+    or PIN sheet. Before reading, a photo's type is not known, so both sides
+    show photos as soon as the joint has any.
+    """
+    out = {}
+    for side, types, sheet in SIDES:
+        if row["status"] == "uploaded":
+            stage = "uploaded"
+        elif sheet in row["sheet_types"]:
+            stage = "sheets"
+        elif any(t in row["photo_types"] for t in types):
+            stage = "read"
+        elif row["photos"]:
+            stage = "photos"
+        else:
+            stage = "none"
+        out[side] = stage
+    return out
+
+
 def needs_attention(row: dict) -> bool:
     """Whether a person should look at this joint before anything moves on.
 

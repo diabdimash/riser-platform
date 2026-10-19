@@ -170,6 +170,34 @@ def use_config_site(
     return _back(project_id, notice=f"Merit site set to {site}, as the config file says.")
 
 
+@router.post("/projects/{project_id}/settings/complete")
+def complete(
+    project_id: str,
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+    _=Depends(same_origin),
+):
+    require_page_role(repo, project_id, operator, "admin")
+    projects.complete_project(repo, project_id, operator.id)
+    return _back(
+        project_id,
+        notice="Project completed. It stays here to read; the automatic pass no longer runs on it.",
+        section="lifecycle",
+    )
+
+
+@router.post("/projects/{project_id}/settings/reopen")
+def reopen(
+    project_id: str,
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+    _=Depends(same_origin),
+):
+    require_page_role(repo, project_id, operator, "admin")
+    projects.reopen_project(repo, project_id, operator.id)
+    return _back(project_id, notice="Project reopened. The automatic pass picks it up again.")
+
+
 # ---------------------------------------------------------------------------
 # Members and roles
 # ---------------------------------------------------------------------------

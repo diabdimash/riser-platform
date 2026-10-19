@@ -5,7 +5,7 @@ that the dictionary import shows its changes before saving any."""
 import pytest
 from fastapi.testclient import TestClient
 
-from app.deps import get_authenticator, get_drive, get_repository
+from app.deps import get_authenticator, get_drive, get_extractor, get_repository
 from app.main import app
 from app.web import session as sess
 from app.web.pages import get_sessions
@@ -216,3 +216,24 @@ def test_a_refused_project_keeps_what_was_typed(client, drive):
     )
     assert r.status_code == 422
     assert "Nothing is visible" in r.text and 'value="Rig C"' in r.text
+
+
+def test_completed_projects_have_their_own_tab_and_process_nothing(client, repo, project):
+    admin = _as(client, "op-admin")
+    admin.post(_settings(project, "/complete"), headers=SAME_SITE)
+
+    active = admin.get("/projects").text
+    completed = admin.get("/projects?show=completed").text
+    assert (
+        "Rig A" not in active.split("<tbody>")[-1] if "<tbody>" in active else "Rig A" not in active
+    )
+    assert "Rig A" in completed and "completed" in completed
+
+    dashboard = admin.get(f"/projects/{project.id}").text
+    assert "This project was completed" in dashboard and ">Process now<" not in dashboard
+    app.dependency_overrides[get_extractor] = lambda: object()  # never asked: refused first
+    r = admin.post(f"/projects/{project.id}/process", headers=SAME_SITE)
+    assert "is%20completed" in r.headers["location"]
+
+    admin.post(_settings(project, "/reopen"), headers=SAME_SITE)
+    assert repo.get_project(project.id).completed_at is None

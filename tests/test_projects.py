@@ -355,3 +355,33 @@ def test_a_folder_is_taken_from_its_link_or_its_id(pasted, expected):
 def test_something_that_is_not_a_folder_is_refused():
     with pytest.raises(ValueError):
         projects.folder_id_from("G:\\Shared drives\\Test")
+
+
+# ---------------------------------------------------------------------------
+# Completing a project
+# ---------------------------------------------------------------------------
+
+
+def test_a_completed_project_stays_readable_and_out_of_the_pass(repo, project):
+    projects.complete_project(repo, project.id, ADMIN)
+
+    assert repo.get_project(project.id).completed_at is not None  # still there to read
+    assert project.id not in [p.id for p in repo.list_active_projects()]
+    assert _events(repo, "project.completed")
+
+    projects.reopen_project(repo, project.id, ADMIN)
+    assert repo.get_project(project.id).completed_at is None
+    assert project.id in [p.id for p in repo.list_active_projects()]
+    assert _events(repo, "project.reopened")
+
+
+def test_only_a_project_admin_completes_a_project(repo, project):
+    repo.add_member(project.id, "op-ed", "editor")
+    with pytest.raises(NotPermitted):
+        projects.complete_project(repo, project.id, "op-ed")
+
+
+def test_the_projects_summary_counts_each_projects_joints(repo, project):
+    [summary] = projects.project_summaries(repo, ADMIN)
+    assert summary["joints"] == 2 and summary["counts"]["no_photos"] == 2
+    assert summary["role"] == "admin" and summary["attention"] == 0

@@ -75,6 +75,12 @@
           <div class="header-actions">{% block actions %}{% endblock %}</div>
         </header>
   {% endif %}
+        {% if operator and project and project.completed_at %}
+        <div class="completed-strip" role="status">
+          This project was completed {{ when(project.completed_at)[:10] }}. You can read everything; nothing runs on it automatically.
+          {% if role == "admin" %}<a href="/projects/{{ project.id }}/settings#lifecycle">Reopen</a>{% endif %}
+        </div>
+        {% endif %}
         <main class="page{% if not operator %} page-bare{% endif %}">
           {% block content %}{% endblock %}
         </main>
