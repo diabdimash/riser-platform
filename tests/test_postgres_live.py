@@ -306,23 +306,40 @@ def test_project_settings_and_members_round_trip(repo):
 
 
 def test_the_config_file_record_round_trips(repo):
+    from datetime import UTC, datetime
+
     from app.repository import ProjectConfig
+
+    read, checked = (
+        datetime(2026, 10, 19, 12, 0, tzinfo=UTC),
+        datetime(2026, 10, 19, 12, 5, tzinfo=UTC),
+    )
 
     def body(r):
         p = r.create_project("live-config", "FTH", drive_folder_id="live-config-folder")
         assert r.get_project_config(p.id) is None
         r.save_project_config(
-            ProjectConfig(p.id, "file-1", "x_config.xlsx", "7", serials={"PAR-1": "S-1"})
+            ProjectConfig(
+                p.id,
+                "file-1",
+                "x_config.xlsx",
+                "7",
+                read_at=read,
+                serials={"PAR-1": "S-1"},
+                checked_at=checked,
+            )
         )
         first = r.get_project_config(p.id)
-        assert (first.drive_version, first.serials, first.read_at is not None) == (
+        assert (first.drive_version, first.serials, first.read_at, first.checked_at) == (
             "7",
             {"PAR-1": "S-1"},
-            True,
+            read,
+            checked,
         )
-        r.save_project_config(ProjectConfig(p.id, "file-1", "x_config.xlsx", "8", error="bad"))
+        # Checked, nothing found: no read time, no file.
+        r.save_project_config(ProjectConfig(p.id, checked_at=checked))
         second = r.get_project_config(p.id)
-        assert (second.drive_version, second.error, second.serials) == ("8", "bad", {})
+        assert (second.drive_file_id, second.read_at, second.serials) == (None, None, {})
         return True
 
     assert repo.run_and_roll_back(body)

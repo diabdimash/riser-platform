@@ -171,10 +171,7 @@ class InMemoryRepository:
     def save_project_config(self, config):
         if config.project_id not in self.projects:
             raise ValueError("violates foreign key constraint: no such project")
-        read_at = config.read_at or datetime.now(UTC)
-        self.configs[config.project_id] = replace(
-            config, read_at=read_at, serials=dict(config.serials)
-        )
+        self.configs[config.project_id] = replace(config, serials=dict(config.serials))
 
     def is_system_admin(self, operator_id):
         return operator_id in self.system_admins

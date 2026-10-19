@@ -1,6 +1,10 @@
 """Projects: creating them, settings, members, and the config file import."""
 
 import io
+import threading
+import time
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import openpyxl
 import pytest
@@ -111,7 +115,7 @@ def test_an_unchanged_file_is_not_fetched_again(repo, drive, rig):
     download = drive.download
     drive.download = lambda file_id: fetched.append(file_id) or download(file_id)
 
-    result = projects.sync_config(repo, drive, rig)
+    result = projects.sync_config(repo, drive, rig, force=True)
 
     assert not result.read and fetched == [] and result.serials_changed == []
     assert len(_events(repo, "project.serials_synced")) == 1
@@ -123,7 +127,7 @@ def test_a_new_version_of_the_file_is_read_and_applied(repo, drive, rig):
         _config_id(drive, rig), content=config_file({"PAR-33": "2009-999"}), version="2"
     )
 
-    result = projects.sync_config(repo, drive, rig)
+    result = projects.sync_config(repo, drive, rig, force=True)
 
     assert result.read and result.serials_changed == [("PAR-33", "2009-263", "2009-999")]
     assert _serial(repo, rig, "PAR-33") == "2009-999"
@@ -133,7 +137,7 @@ def test_a_joint_that_appears_later_gets_its_serial_without_a_fetch(repo, drive,
     projects.sync_config(repo, drive, rig)
     repo.get_or_create_joint(rig.id, "PAR-200")  # its folder arrived since
 
-    result = projects.sync_config(repo, drive, rig)
+    result = projects.sync_config(repo, drive, rig, force=True)
 
     assert not result.read and _serial(repo, rig, "PAR-200") == "2009-380"
 
@@ -144,7 +148,7 @@ def test_a_file_for_another_riser_model_is_not_used(repo, drive, rig):
         _config_id(drive, rig), content=config_file({"PAR-33": "X"}, model="HMF"), version="2"
     )
 
-    result = projects.sync_config(repo, drive, rig)
+    result = projects.sync_config(repo, drive, rig, force=True)
 
     assert "for a HMF project" in result.error
     assert _serial(repo, rig, "PAR-33") == "2009-263"  # the last good file stays in force
@@ -167,10 +171,59 @@ def test_a_removed_file_is_reported_and_its_serials_kept(repo, drive, rig):
     projects.sync_config(repo, drive, rig)
     drive.remove_file(_config_id(drive, rig))
 
-    result = projects.sync_config(repo, drive, rig)
+    result = projects.sync_config(repo, drive, rig, force=True)
 
     assert "no longer in the project's Drive folder" in result.error
     assert _serial(repo, rig, "PAR-33") == "2009-263"
+
+
+def test_pages_opening_within_a_minute_ask_drive_once(repo, drive, rig):
+    projects.sync_config(repo, drive, rig)
+    asked = []
+    list_children = drive.list_children
+    drive.list_children = lambda folder: asked.append(folder) or list_children(folder)
+
+    projects.sync_config(repo, drive, rig)  # another page, moments later
+    assert asked == []
+
+    projects.sync_config(repo, drive, rig, force=True)  # an upload always asks
+    assert len(asked) == 1
+
+    stale = replace(
+        repo.get_project_config(rig.id), checked_at=datetime.now(UTC) - timedelta(minutes=2)
+    )
+    repo.save_project_config(stale)
+    projects.sync_config(repo, drive, rig)  # a minute on: asked again
+    assert len(asked) == 2
+
+
+def test_a_problem_clears_once_it_is_fixed(repo, drive, rig):
+    extra = drive.add_file("old_config.xlsx", rig.drive_folder_id, content=b"x")
+    assert "several config files" in projects.sync_config(repo, drive, rig).error
+
+    drive.remove_file(extra)  # the same file as before, its version unchanged
+    result = projects.sync_config(repo, drive, rig, force=True)
+
+    assert result.error is None and _serial(repo, rig, "PAR-33") == "2009-263"
+
+
+def test_two_pages_opening_together_record_the_change_once(repo, drive, rig):
+    list_children = drive.list_children
+
+    def slow(folder):
+        time.sleep(0.05)
+        return list_children(folder)
+
+    drive.list_children = slow
+    threads = [
+        threading.Thread(target=projects.sync_config, args=(repo, drive, rig)) for _ in range(4)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(_events(repo, "project.serials_synced")) == 1
 
 
 def test_a_different_merit_site_is_shown_not_switched_to(repo, drive, rig):
@@ -263,7 +316,7 @@ def test_a_system_admin_creates_a_project_and_becomes_its_admin(repo, drive):
     # first pass discovers it.
     assert repo.get_project_config(project.id).serials == {"PAR-1": "S-1"}
     repo.get_or_create_joint(project.id, "PAR-1")
-    projects.sync_config(repo, drive, project)
+    projects.sync_config(repo, drive, project, force=True)  # as the pass does
     assert repo.find_joint(project.id, "PAR-1").serial_number == "S-1"
     assert repo.member_role(project.id, "op-boss") == "admin"
     assert _events(repo, "project.created")[0]["operator_id"] == "op-boss"

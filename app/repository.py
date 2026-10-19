@@ -165,7 +165,9 @@ class ProjectConfig:
     """The project config file as last read from Drive (``<name>_config.xlsx``).
 
     ``serials`` is the joint dictionary with short numbers as written in the
-    file. ``error`` says why the file could not be used, while the last good
+    file. ``read_at`` is when the file was last downloaded and read,
+    ``checked_at`` when Drive was last asked whether it had changed.
+    ``error`` says why the file could not be used, while the last good
     dictionary stays in force.
     """
 
@@ -178,6 +180,7 @@ class ProjectConfig:
     riser_model: str | None = None
     merit_site_id: str | None = None
     serials: dict = field(default_factory=dict)
+    checked_at: datetime | None = None
 
 
 class UploadInProgress(Exception):

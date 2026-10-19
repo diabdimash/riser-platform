@@ -225,7 +225,8 @@ class PostgresRepository:
         with self._conn() as con:
             row = con.execute(
                 "select project_id, drive_file_id, file_name, drive_version, read_at, error, "
-                "riser_model, merit_site_id, serials from project_config where project_id = %s",
+                "riser_model, merit_site_id, serials, checked_at from project_config "
+                "where project_id = %s",
                 (project_id,),
             ).fetchone()
         if row is None:
@@ -240,6 +241,7 @@ class PostgresRepository:
             riser_model=row[6],
             merit_site_id=row[7],
             serials=row[8] or {},
+            checked_at=row[9],
         )
 
     def save_project_config(self, config: ProjectConfig) -> None:
@@ -247,8 +249,9 @@ class PostgresRepository:
             con.execute(
                 """
                 insert into project_config (project_id, drive_file_id, file_name,
-                    drive_version, read_at, error, riser_model, merit_site_id, serials)
-                values (%s, %s, %s, %s, coalesce(%s, now()), %s, %s, %s, %s)
+                    drive_version, read_at, error, riser_model, merit_site_id, serials,
+                    checked_at)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 on conflict (project_id) do update set
                     drive_file_id = excluded.drive_file_id,
                     file_name     = excluded.file_name,
@@ -257,7 +260,8 @@ class PostgresRepository:
                     error         = excluded.error,
                     riser_model   = excluded.riser_model,
                     merit_site_id = excluded.merit_site_id,
-                    serials       = excluded.serials
+                    serials       = excluded.serials,
+                    checked_at    = excluded.checked_at
                 """,
                 (
                     config.project_id,
@@ -269,6 +273,7 @@ class PostgresRepository:
                     config.riser_model,
                     config.merit_site_id,
                     Jsonb(config.serials),
+                    config.checked_at,
                 ),
             )
 

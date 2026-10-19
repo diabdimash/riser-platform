@@ -91,7 +91,7 @@ def run_project(
         run.errors.append(f"reconcile: {result.error}")
         return run
     run.reconciled = True
-    config = sync_config(repo, drive, project)
+    config = sync_config(repo, drive, project, force=True)
     if config.error:
         run.errors.append(f"config file: {config.error}")
 

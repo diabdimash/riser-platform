@@ -19,6 +19,16 @@ the file only when Drive reports a new version. The parsed dictionary is
 stored (`project_config`), so a joint whose folder appears later gets its
 serial on the next check without the file being fetched again.
 
+Pages check at most once a minute per project: opening joint after joint
+would otherwise ask Drive the same question each time, about a file that
+changes a few times a project. An upload, the hourly pass, project creation
+and "Read again now" always check. Checks of one project do not overlap
+within a process, so two pages opening together record a change once.
+
+A later improvement, once the service is hosted: Drive can notify it of a
+change (`changes.watch`), which would make updates immediate with no checks
+at all. It needs a public address and channels renewed weekly, so it waits.
+
 ## What is applied, and what is not
 
 - **Serials** are applied to joints that exist, matched the way a painted

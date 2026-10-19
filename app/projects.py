@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import io
 import re
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 
 from lib.riser_model import UnknownRiserModel, get_riser_model
 
@@ -80,7 +83,7 @@ def create_project(
     project = record_project(repo, name, riser_model, folder_id, autonomy, operator_id, via="web")
     # Serials and Merit site from the config file at once, if it is there. A
     # problem with the file shows in Settings; it does not undo the project.
-    sync_config(repo, drive, project)
+    sync_config(repo, drive, project, force=True)
     return project
 
 
@@ -275,53 +278,89 @@ class ConfigSync:
     error: str | None = None
 
 
-def check_config(repo: Repository, drive, project_id: str, operator_id: str) -> ConfigSync:
+def check_config(
+    repo: Repository, drive, project_id: str, operator_id: str, force: bool = False
+) -> ConfigSync:
     """Check the config file on behalf of someone looking at the project.
 
     Anyone who can see the project may cause this: it records what the file
     in Drive says, which every pass does anyway.
     """
     project, _ = checked_access(repo, project_id, operator_id, "viewer")
-    return sync_config(repo, drive, project)
+    return sync_config(repo, drive, project, force=force)
 
 
-def sync_config(repo: Repository, drive, project) -> ConfigSync:
+def sync_config(repo: Repository, drive, project, force: bool = False) -> ConfigSync:
     """Bring the project's serials into line with its config file in Drive.
 
-    Re-reads the file only when Drive reports a new version; otherwise the
-    stored dictionary is applied as it is, which also gives a joint whose
-    folder appeared since the file was read its serial. The Merit site is
-    taken from the file only by a project that has none.
+    Pages call this as they open, so a check made less than ``FRESH_FOR``
+    ago is not repeated; ``force`` checks regardless, and is what an upload
+    and an explicit "read again" use. The file is downloaded only when Drive
+    reports a new version, or the last check found a problem; otherwise the
+    stored dictionary is applied as it is, which gives a joint whose folder
+    appeared since its serial. The Merit site is taken from the file only by
+    a project that has none.
     """
     result = ConfigSync()
     if drive is None or not project.drive_folder_id:
         return result
-    stored = repo.get_project_config(project.id)
-    try:
-        found = _find_config_file(drive, project.drive_folder_id)
-    except ValueError as e:
-        stored = _with_error(project.id, stored, str(e))
+    with _one_check_at_a_time(project.id):
+        stored = repo.get_project_config(project.id)
+        now = datetime.now(UTC)
+        if (
+            not force
+            and stored is not None
+            and stored.checked_at is not None
+            and now - stored.checked_at < FRESH_FOR
+        ):
+            result.file_name, result.error = stored.file_name, stored.error
+            return result
+        try:
+            found = _find_config_file(drive, project.drive_folder_id)
+        except ValueError as e:
+            stored, found = replace(stored or ProjectConfig(project.id), error=str(e)), None
+        except Exception as e:
+            # Drive unreachable for a moment: nothing learned, so nothing
+            # recorded, and the next page to open asks again.
+            result.error = f"Drive could not be checked: {e}"
+            return result
+        else:
+            if found is None and stored is not None and stored.drive_file_id:
+                gone = f"{stored.file_name} is no longer in the project's Drive folder."
+                stored = replace(stored, error=gone)
+            elif found is not None and (
+                stored is None
+                or stored.error
+                or stored.drive_file_id != found.id
+                or stored.drive_version != found.version
+            ):
+                stored = _read(drive, project, found, stored, now)
+                result.read = True
+        stored = replace(stored or ProjectConfig(project.id), checked_at=now)
         repo.save_project_config(stored)
-        found = None
-    except Exception as e:
-        # Drive unreachable for a moment: nothing learned, nothing recorded.
-        result.error = f"Drive could not be checked: {e}"
-        return result
-    if found is None and stored is not None and stored.drive_file_id and not stored.error:
-        gone = f"{stored.file_name} is no longer in the project's Drive folder."
-        stored = _with_error(project.id, stored, gone)
-        repo.save_project_config(stored)
-    elif found is not None and (
-        stored is None or stored.drive_file_id != found.id or stored.drive_version != found.version
-    ):
-        stored = _read(repo, drive, project, found, stored)
-        result.read = True
-    if stored is None:
-        return result
-    result.file_name, result.error = stored.file_name, stored.error
-    result.serials_changed = _apply_serials(repo, project, stored)
-    result.site_set = _apply_site(repo, project, stored)
+        result.file_name, result.error = stored.file_name, stored.error
+        result.serials_changed = _apply_serials(repo, project, stored)
+        result.site_set = _apply_site(repo, project, stored)
     return result
+
+
+# Pages open often and the file changes rarely: once a minute is fresh enough
+# for looking, and an upload always checks for itself (ADR-0017).
+FRESH_FOR = timedelta(seconds=60)
+
+_LOCKS: dict = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+@contextmanager
+def _one_check_at_a_time(project_id: str):
+    """Two pages opening together make one check, not two that each record
+    the same change. Within this process; across processes the worst case
+    is a change recorded twice, never a wrong serial."""
+    with _LOCKS_GUARD:
+        lock = _LOCKS.setdefault(project_id, threading.Lock())
+    with lock:
+        yield
 
 
 def use_config_site(repo: Repository, project_id: str, operator_id: str) -> str:
@@ -350,8 +389,14 @@ def _find_config_file(drive, folder_id: str):
     return found[0] if found else None
 
 
-def _read(repo: Repository, drive, project, found, stored) -> ProjectConfig:
-    """Fetch and read a new version of the file; keep the last good one if it fails."""
+def _read(drive, project, found, stored, now) -> ProjectConfig:
+    """Fetch and read the file; if it cannot be used, keep the last good one."""
+    where = {
+        "drive_file_id": found.id,
+        "file_name": found.name,
+        "drive_version": found.version,
+        "read_at": now,
+    }
     try:
         config = read_config_file(drive.download(found.id))
         if config.riser_model:
@@ -364,30 +409,15 @@ def _read(repo: Repository, drive, project, found, stored) -> ProjectConfig:
                     f"it is for a {model} project; this project is {project.riser_model}. "
                     f"Its serial numbers were not used."
                 )
-        new = ProjectConfig(
-            project.id,
-            drive_file_id=found.id,
-            file_name=found.name,
-            drive_version=found.version,
-            riser_model=config.riser_model,
-            merit_site_id=config.merit_site_id,
-            serials=config.serials,
-        )
     except ValueError as e:
-        new = replace(
-            _with_error(project.id, stored, f"{found.name}: {e}"),
-            drive_file_id=found.id,
-            file_name=found.name,
-            drive_version=found.version,
-        )
-    repo.save_project_config(new)
-    return new
-
-
-def _with_error(project_id: str, stored, error: str) -> ProjectConfig:
-    """The last good dictionary, still in force, with why the file is not."""
-    base = stored or ProjectConfig(project_id)
-    return replace(base, error=error, read_at=None)
+        return replace(stored or ProjectConfig(project.id), error=f"{found.name}: {e}", **where)
+    return ProjectConfig(
+        project.id,
+        riser_model=config.riser_model,
+        merit_site_id=config.merit_site_id,
+        serials=config.serials,
+        **where,
+    )
 
 
 def _apply_serials(repo: Repository, project, config: ProjectConfig) -> list:
@@ -437,8 +467,8 @@ def config_status(repo: Repository, project_id: str, operator_id: str) -> dict |
     """The config file as last read, for showing to a project admin."""
     project, _ = checked_access(repo, project_id, operator_id, "admin")
     config = repo.get_project_config(project_id)
-    if config is None:
-        return None
+    if config is None or config.drive_file_id is None:
+        return None  # checked, but no file has ever been found
     matched = _match(config.serials, repo.list_joints(project_id))
     return {
         "config": config,

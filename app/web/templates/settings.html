@@ -46,7 +46,7 @@
   {% endif %}
 
   {% if config %}{% set c = config.config %}
-  <p><strong>{{ c.file_name or "No file" }}</strong> <span class="muted small">· last read {{ when(c.read_at) }}</span></p>
+  <p><strong>{{ c.file_name or "No file" }}</strong> <span class="muted small">· last read {{ when(c.read_at) or "never" }} · checked {{ when(c.checked_at) }}</span></p>
   {% if c.error %}<p class="alert">{{ c.error }}{% if c.serials %} The serial numbers it gave before stay in use.{% endif %}</p>{% endif %}
   {% if checked and checked.serials_changed %}
   <p class="notice">Just updated from the file: {% for short, before, after in checked.serials_changed %}{{ short }} {{ before or "none" }} → {{ after }}{% if not loop.last %}; {% endif %}{% endfor %}.</p>

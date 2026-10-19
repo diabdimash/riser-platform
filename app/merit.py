@@ -235,7 +235,7 @@ def upload_joint(
         require_role(repo, project_id, operator_id, "reviewer")
     # Merit matches on the serial number: take it from the config file as
     # it is now, not as it was at the last check (ADR-0017).
-    sync_config(repo, drive, project)
+    sync_config(repo, drive, project, force=True)
     joint = repo.get_or_create_joint(project_id, short_number)
 
     model, sheets = _check_ready(repo, project, joint, force)

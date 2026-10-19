@@ -113,7 +113,7 @@ def config_check(
         checked=checked,
         project=project,
         is_admin=role == "admin",
-        missing=config is None and not checked.error,
+        missing=(config is None or config.drive_file_id is None) and not checked.error,
         site_differs=bool(
             config
             and config.merit_site_id
@@ -134,7 +134,7 @@ def read_config_again(
     _=Depends(same_origin),
 ):
     require_page_role(repo, project_id, operator, "admin")
-    checked = projects.check_config(repo, drive, project_id, operator.id)
+    checked = projects.check_config(repo, drive, project_id, operator.id, force=True)
     if checked.error:
         return _back(project_id, error=checked.error, section="config")
     if not checked.file_name:
