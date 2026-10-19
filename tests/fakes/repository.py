@@ -42,6 +42,7 @@ class InMemoryRepository:
         self.members: dict = {}  # (project_id, operator_id) -> role
         self.configs: dict = {}  # project_id -> ProjectConfig
         self.reports: list = []  # DailyReport, oldest first
+        self.vision_spend: list = []  # test mode's vision requests
         self.system_admins: set = set()
         self.claims: dict = {}  # joint_id -> claim
         self.merit_uploads: list = []
@@ -193,6 +194,18 @@ class InMemoryRepository:
         )
         self.reports.append(report)
         return report
+
+    def log_vision_spend(self, project_id, operator_id, photos, vision_model):
+        if photos <= 0:
+            raise ValueError("violates check constraint: photos > 0")
+        self.vision_spend.append(
+            {
+                "project_id": project_id,
+                "operator_id": operator_id,
+                "photos": photos,
+                "vision_model": vision_model,
+            }
+        )
 
     def daily_reports(self, project_id, limit=60):
         mine = [r for r in self.reports if r.project_id == project_id]

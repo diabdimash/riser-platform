@@ -403,6 +403,12 @@ table.findings { width: 100%; border-collapse: collapse; background: var(--surfa
 .gate form { margin: 0; }
 .bad { color: var(--bad); }
 .uploads-group { margin-bottom: 28px; }
+.scratch-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 0 18px; }
+.scratch-card { max-width: none; }
+.scratch-head { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 10px; }
+.scratch-head img { width: 140px; height: 105px; object-fit: cover; border-radius: 6px; }
+.scratch-head h3 { margin: 0 0 6px; }
+.scratch-card textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); font-size: 13px; }
 .alert-thumb { width: 56px; height: 42px; object-fit: cover; border-radius: 4px; display: block; }
 .alerts td { vertical-align: middle; }
 

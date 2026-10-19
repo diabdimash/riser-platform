@@ -371,3 +371,19 @@ def test_report_queries_round_trip(repo):
         return True
 
     assert repo.run_and_roll_back(body)
+
+
+def test_test_mode_spend_is_logged(repo):
+    user = _a_user(repo)
+
+    def body(r):
+        p = r.create_project("live-spend", "FTH", drive_folder_id="live-spend-folder")
+        r.log_vision_spend(p.id, user, 3, "test-model")
+        with r._conn() as con:  # test-only reach-in: nothing reads this table back yet
+            row = con.execute(
+                "select photos, vision_model from vision_spend where project_id = %s", (p.id,)
+            ).fetchone()
+        assert row == (3, "test-model")
+        return True
+
+    assert repo.run_and_roll_back(body)

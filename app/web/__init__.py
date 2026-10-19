@@ -17,6 +17,7 @@ from .merit import router as merit_router
 from .pages import LoginRequired, PageForbidden, PageNotFound, page, public_base_url, router
 from .reports import router as reports_router
 from .review import router as review_router
+from .scratch import router as scratch_router
 from .settings import router as settings_router
 
 STATIC = Path(__file__).parent / "static"
@@ -29,6 +30,7 @@ def install(app) -> None:
     app.include_router(review_router)
     app.include_router(merit_router)
     app.include_router(reports_router)
+    app.include_router(scratch_router)
     app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
     @app.middleware("http")

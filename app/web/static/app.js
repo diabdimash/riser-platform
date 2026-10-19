@@ -5,6 +5,45 @@
 // swaps it in. Paused while the tab is hidden. If the session has ended, the
 // server redirects to the sign-in page, and so does this.
 (function () {
+  // ---- every form: confirm first if asked, then refuse a second submit -------
+  // On every page, so a form written to ask first always asks. A form that
+  // answers with a download (data-download) leaves the page where it is, so
+  // it is unlocked again a moment later for the next one.
+  function guard(form) {
+    if (form.getAttribute("data-guarded")) return;
+    form.setAttribute("data-guarded", "1");
+    form.addEventListener("submit", function (e) {
+      var question = form.getAttribute("data-confirm");
+      if (question && !window.confirm(question)) { e.preventDefault(); return; }
+      if (form.getAttribute("data-submitting")) { e.preventDefault(); return; }
+      form.setAttribute("data-submitting", "1");
+      var button = e.submitter || form.querySelector("button[type=submit]");
+      var label = button ? button.textContent : "";
+      if (button) {
+        var busy = button.getAttribute("data-busy");
+        if (busy) button.textContent = busy;
+        // Disabled after the browser has taken the click, so its value is sent.
+        setTimeout(function () { button.disabled = true; }, 0);
+      }
+      if (form.hasAttribute("data-download")) {
+        setTimeout(function () { unlock(form, button, label); }, 3000);
+      }
+    });
+  }
+  function unlock(form, button, label) {
+    form.removeAttribute("data-submitting");
+    if (button) { button.disabled = false; if (label) button.textContent = label; }
+  }
+  window.riserGuard = guard;
+  document.querySelectorAll("form").forEach(guard);
+  // A page brought back by the Back button is as it was left: free its forms.
+  window.addEventListener("pageshow", function (e) {
+    if (!e.persisted) return;
+    document.querySelectorAll("form[data-submitting]").forEach(function (form) {
+      unlock(form, form.querySelector("button[type=submit]"), "");
+    });
+  });
+
   // ---- a click on a page link answers at once ----------------------------
   // A page built ahead of time appears immediately. One that is not takes a
   // moment, and the old page must not look frozen meanwhile: the link that

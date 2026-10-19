@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Test mode · {{ project.name }}{% endblock %}
+{% block crumbs %}<a href="/projects">Projects</a><span class="sep">/</span><a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>Test mode</span>{% endblock %}
+{% block content %}
+{% set base = "/projects/" ~ project.id ~ "/test-mode" %}
+<div class="page-head">
+  <div>
+    <h1>Test mode</h1>
+    <p class="muted">Try photos without making an inspection record. Nothing here is saved to {{ project.name }},
+      recorded in its history, or sent to Merit. Each reading uses the vision model and is logged against you.</p>
+  </div>
+</div>
+
+{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+<section class="settings-section">
+  <form method="post" action="{{ base }}/read" enctype="multipart/form-data" class="upload-form"
+        data-confirm="Read these photos with the vision model? Each photo is one request.">
+    <input type="file" name="photos" accept="image/*" multiple required aria-label="Photos, up to {{ MAX_PHOTOS }}">
+    <button class="button button-primary" type="submit" data-busy="Reading… about 10 seconds a photo">Read photos</button>
+  </form>
+  <p class="muted small">Up to {{ MAX_PHOTOS }} photos: one joint's BOX, PIN, RH BOX and RH PIN. {{ project.riser_model }} sheets.</p>
+</section>
+
+{% if cards %}
+<form method="post" action="{{ base }}/sheets" data-download>
+  <input type="hidden" name="count" value="{{ cards | length }}">
+  <div class="scratch-cards">
+    {% for c in cards %}{% set i = loop.index0 %}
+    <section class="settings-section scratch-card">
+      <input type="hidden" name="{{ i }}::reading" value="{{ c.reading }}">
+      <input type="hidden" name="{{ i }}::thumb" value="{{ c.thumb }}">
+      <input type="hidden" name="{{ i }}::filename" value="{{ c.filename }}">
+      <div class="scratch-head">
+        {% if c.thumb %}<img src="data:image/jpeg;base64,{{ c.thumb }}" alt="{{ c.filename }}">{% endif %}
+        <div>
+          <h3 class="mono small">{{ c.filename }}</h3>
+          <label class="field">
+            <span>Type</span>
+            <select name="{{ i }}::type">
+              <option value=""{% if not c.photo_type %} selected{% endif %}>Not known — leave out</option>
+              {% for t in PHOTO_TYPES %}<option value="{{ t }}"{% if t == c.photo_type %} selected{% endif %}>{{ t }}</option>{% endfor %}
+            </select>
+          </label>
+        </div>
+      </div>
+      <label class="field">
+        <span>Findings, one per line, as the inspector wrote them</span>
+        <textarea name="{{ i }}::lines" rows="{{ [c.lines.count('\n') + 2, 4] | max }}" class="mono">{{ c.lines }}</textarea>
+      </label>
+      {% if c.rows %}
+      <ul class="plan-list small">
+        {% for r in c.rows %}<li><span class="mono">{{ r.raw_text }}</span> — {{ r.component_name }}{% if r.condition is not none %}, <span class="cond cond-{{ r.condition }}">{{ r.condition }}</span>{% endif %}{% if r.notes %}: <span class="muted">{{ r.notes }}</span>{% endif %}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      {% for w in c.warnings %}<p class="small warn">{{ w }}</p>{% endfor %}
+    </section>
+    {% endfor %}
+  </div>
+  <section class="settings-section">
+    <div class="upload-form">
+      <label class="field" style="max-width: 220px">
+        <span>Joint number for the sheets</span>
+        <input type="text" name="label" value="{{ label }}">
+      </label>
+      <button class="button button-primary" type="submit">Download sheets</button>
+    </div>
+    <p class="muted small">Built from the findings above as you have left them. Change a line and download again as often as you like.</p>
+  </section>
+</form>
+{% endif %}
+{% endblock %}

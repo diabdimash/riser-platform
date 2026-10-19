@@ -68,6 +68,7 @@ CORE = [
     APP / "drive_sync.py",
     APP / "access.py",
     APP / "projects.py",
+    APP / "scratch.py",
     *sorted((APP / "reports").glob("*.py")),
 ]
 ROLE_NAMES = ("viewer", "editor", "reviewer", "admin")

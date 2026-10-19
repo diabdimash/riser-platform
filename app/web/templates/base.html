@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Riser Inspection{% endblock %} · Riser Inspection</title>
   <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
+  {# app.js first: the pages' own scripts use what it sets up. #}
   <script src="/static/app.js?v={{ asset_version }}" defer></script>
   {% block scripts %}{% endblock %}
   {# Pages are built ahead of the click. The previous and next joint as soon

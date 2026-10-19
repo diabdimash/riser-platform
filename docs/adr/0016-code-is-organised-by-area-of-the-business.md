@@ -10,6 +10,7 @@ merit.py      the gate: approval, then upload to Merit
 drive_sync.py keeping the record in step with Drive
 projects.py   projects: creating them, settings, members
 reports/      alerts and the daily report
+scratch.py    single test mode: nothing kept but its cost
 access.py     operators and their roles
 worker/       the unattended pass
 api.py, web/  two thin front doors onto the same functions

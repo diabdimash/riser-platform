@@ -306,6 +306,16 @@ class PostgresRepository:
             ).fetchone()
         return self._report(row)
 
+    def log_vision_spend(
+        self, project_id: str, operator_id: str, photos: int, vision_model: str | None
+    ) -> None:
+        with self._conn() as con:
+            con.execute(
+                "insert into vision_spend (project_id, operator_id, photos, vision_model) "
+                "values (%s, %s, %s, %s)",
+                (project_id, operator_id, photos, vision_model),
+            )
+
     def daily_reports(self, project_id: str, limit: int = 60) -> list:
         with self._conn() as con:
             rows = con.execute(

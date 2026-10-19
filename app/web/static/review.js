@@ -12,23 +12,8 @@
 
   document.documentElement.classList.add("js");
 
-  // ---- every form: confirm first if asked, then refuse a second submit -----
-  function guard(form) {
-    form.addEventListener("submit", function (e) {
-      var question = form.getAttribute("data-confirm");
-      if (question && !window.confirm(question)) { e.preventDefault(); return; }
-      if (form.getAttribute("data-submitting")) { e.preventDefault(); return; }
-      form.setAttribute("data-submitting", "1");
-      var button = e.submitter || $("button[type=submit]", form);
-      if (button) {
-        var busy = button.getAttribute("data-busy");
-        if (busy) button.textContent = busy;
-        // Disabled after the browser has taken the click, so its value is sent.
-        setTimeout(function () { button.disabled = true; }, 0);
-      }
-    });
-  }
-  $all("form").forEach(guard);
+  // Every form asks first and refuses a second submit: app.js, on every page.
+  var guard = window.riserGuard || function () {};
 
   // ---- photos fade in rather than pop ----------------------------------------
   $all("img").forEach(function (img) {

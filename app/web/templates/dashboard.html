@@ -8,6 +8,7 @@
     <p class="muted">{{ project.riser_model }} · {{ project.autonomy | capitalize }} · You are {{ ROLE_LABELS[role] }}
       · <a href="/projects/{{ project.id }}/reports">Reports</a>
       · <a href="/projects/{{ project.id }}/uploads">Merit uploads</a>
+      {% if can_edit %}· <a href="/projects/{{ project.id }}/test-mode">Test mode</a>{% endif %}
       {% if role == "admin" %}· <a href="/projects/{{ project.id }}/settings">Settings</a>{% endif %}</p>
   </div>
   {% if can_edit %}

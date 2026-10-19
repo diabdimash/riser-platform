@@ -219,6 +219,13 @@ Keeping the inspection record in step with the photos in Drive (ADR-0007).
 What the inspection has found, for people outside the platform: the
 condition 4 and 5 alerts, and the daily report.
 
+**Single test mode**:
+Reading up to four photos to see what the system makes of them, without an
+inspection record: nothing is saved to the project or its audit trail, and
+nothing reaches Merit. Only the vision-model spend is kept, against whoever
+ran it.
+_Avoid_: sandbox, trial, demo
+
 **Projects and access**:
 Projects, their settings and their members; who is asking, and what their
 role lets them do.

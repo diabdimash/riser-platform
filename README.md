@@ -28,6 +28,7 @@ app/            the hosted service, one module or package per area (ADR-0016)
   merit.py        approval and upload to Merit: the gate
   projects.py     creating projects, settings, members, the config file in Drive
   reports/        alerts, the daily Excel report, filing it at 18:00 project time
+  scratch.py      single test mode: read and correct photos, keep nothing
   drive_sync.py   Drive -> database: the change stream, one joint on demand
   access.py       who is asking (operators) and what they may do (roles)
   worker/         the unattended pass (python -m app.worker), and Process now

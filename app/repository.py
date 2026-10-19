@@ -291,6 +291,13 @@ class Repository(Protocol):
         generated_by: str | None = None,
     ) -> DailyReport: ...
 
+    def log_vision_spend(
+        self, project_id: str, operator_id: str, photos: int, vision_model: str | None
+    ) -> None:
+        """Record vision requests made outside the inspection record (test mode).
+        Bookkeeping of cost, not part of the audit trail."""
+        ...
+
     def daily_reports(self, project_id: str, limit: int = 60) -> list:
         """The project's daily reports, newest first."""
         ...
