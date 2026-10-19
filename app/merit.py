@@ -41,6 +41,7 @@ from lib.writer import read_filled_sheet
 from .access import ProjectNotFound, require_role
 from .inspection.joint import INSPECTION_SHEETS, JointRecord
 from .inspection.review import review_queue
+from .projects import sync_config
 from .repository import Repository, UploadInProgress
 
 
@@ -232,6 +233,9 @@ def upload_joint(
         raise ProjectNotFound(project_id)
     if operator_id is not None:
         require_role(repo, project_id, operator_id, "reviewer")
+    # Merit matches on the serial number: take it from the config file as
+    # it is now, not as it was at the last check (ADR-0017).
+    sync_config(repo, drive, project)
     joint = repo.get_or_create_joint(project_id, short_number)
 
     model, sheets = _check_ready(repo, project, joint, force)

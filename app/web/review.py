@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from lib.vision import VisionExtractorError
 
-from .. import merit
+from .. import merit, projects
 from ..access import Operator, role_allows
 from ..deps import get_drive, get_extractor, get_merit, get_repository
 from ..drive_sync import check_joint_drive
@@ -551,6 +551,12 @@ def drive_check(
     """Asked by the page as soon as it opens: records what Drive holds now,
     and answers with the banner that says so."""
     role = require_page_role(repo, project_id, operator, "viewer")
+    # The project's config file too: this joint's serial number must be the
+    # one the file gives it now.
+    config = projects.check_config(repo, drive, project_id, operator.id)
+    serial_updated = next(
+        (after for short, _, after in config.serials_changed if short == short_number), None
+    )
     try:
         found = check_joint_drive(repo, drive, project_id, short_number, operator.id)
         failed = False
@@ -568,6 +574,7 @@ def drive_check(
         "_drive_check.html",
         found=found,
         failed=failed,
+        serial_updated=serial_updated,
         can_edit=can_edit,
         base=joint_url(project_id, short_number),
     )

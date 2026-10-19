@@ -5,10 +5,16 @@
 <div data-kind="quiet"><span class="small">Could not check Drive just now. What you see is from the last check.</span></div>
 {%- elif not found.found_folder -%}
 <div data-kind="warn"><strong>This joint's folder was not found in Drive.</strong> It may have been renamed or moved.</div>
-{%- elif not found.changed and not found.unread -%}
+{%- elif not found.changed and not found.unread and not serial_updated -%}
 <div data-kind="ok"><span class="small">✓ Up to date with Drive</span></div>
 {%- else -%}
 <div data-kind="warn">
+  {%- if serial_updated %}
+  <strong>Serial number updated from the config file:</strong> <span class="mono">{{ serial_updated }}</span>.
+  {%- if not found.changed %}
+  <button type="button" class="button button-small" data-reload>Show the latest</button>
+  {%- endif %}
+  {%- endif %}
   {%- if found.changed %}
   {%- set parts = [
         count(found.photos_discovered, "new photo") if found.photos_discovered,

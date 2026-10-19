@@ -39,6 +39,7 @@ class InMemoryRepository:
         self.audit: list = []
         self.sync: dict = {}  # project_id -> change token + status
         self.members: dict = {}  # (project_id, operator_id) -> role
+        self.configs: dict = {}  # project_id -> ProjectConfig
         self.system_admins: set = set()
         self.claims: dict = {}  # joint_id -> claim
         self.merit_uploads: list = []
@@ -163,6 +164,17 @@ class InMemoryRepository:
         if autonomy not in ("assisted", "autonomous"):
             raise ValueError(f"invalid input value for enum autonomy: {autonomy!r}")
         self.projects[project_id] = replace(self.projects[project_id], autonomy=autonomy)
+
+    def get_project_config(self, project_id):
+        return self.configs.get(project_id)
+
+    def save_project_config(self, config):
+        if config.project_id not in self.projects:
+            raise ValueError("violates foreign key constraint: no such project")
+        read_at = config.read_at or datetime.now(UTC)
+        self.configs[config.project_id] = replace(
+            config, read_at=read_at, serials=dict(config.serials)
+        )
 
     def is_system_admin(self, operator_id):
         return operator_id in self.system_admins

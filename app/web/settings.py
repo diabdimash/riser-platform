@@ -1,16 +1,15 @@
-"""Project settings and New project, on the pages.
+"""Project settings, the config file check, and New project, on the pages.
 
 Every rule is in ``app.projects``; this arranges it and turns each refusal
-into a sentence. The joint dictionary is imported in two steps: the file is
-read and what it would change is shown, and nothing is saved until the
-admin confirms exactly that.
+into a sentence. The config file in the project's Drive folder is checked
+whenever the project is used: here when Settings or the dashboard opens.
 """
 
 from __future__ import annotations
 
 from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from lib.riser_model import available_riser_models
@@ -22,10 +21,6 @@ from ..repository import Repository
 from .pages import PageForbidden, page, require_page_role, same_origin, web_operator
 
 router = APIRouter(include_in_schema=False)
-
-# A config file is a page of settings and a table: never this big.
-MAX_CONFIG_BYTES = 2_000_000
-SERIAL_FIELD = "serial::"
 
 
 def _back(project_id, notice=None, error=None, section=None):
@@ -42,6 +37,8 @@ def _settings_page(request, repo, project_id, operator, role, **extra):
         role=role,
         project=repo.get_project(project_id),
         members=projects.members(repo, project_id, operator.id),
+        config=projects.config_status(repo, project_id, operator.id),
+        CONFIG_SUFFIX=projects.CONFIG_SUFFIX,
         ROLES=ROLES,
         AUTONOMY=projects.AUTONOMY,
         **extra,
@@ -61,9 +58,14 @@ def settings_page(
     error: str | None = None,
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
+    drive=Depends(get_drive),
 ):
     role = require_page_role(repo, project_id, operator, "admin")
-    return _settings_page(request, repo, project_id, operator, role, notice=notice, error=error)
+    # Settings show the file as it is now, not as the last check left it.
+    checked = projects.check_config(repo, drive, project_id, operator.id)
+    return _settings_page(
+        request, repo, project_id, operator, role, notice=notice, error=error, checked=checked
+    )
 
 
 @router.post("/projects/{project_id}/settings")
@@ -87,65 +89,82 @@ def save_settings(
 
 
 # ---------------------------------------------------------------------------
-# The joint dictionary: read the file, show what it would change, then save
+# The config file: checked when the project is used, read again on request
 # ---------------------------------------------------------------------------
 
 
-@router.post("/projects/{project_id}/settings/dictionary", response_class=HTMLResponse)
-async def read_dictionary(
+@router.post("/projects/{project_id}/config-check", response_class=HTMLResponse)
+def config_check(
     request: Request,
     project_id: str,
-    file: UploadFile = File(...),
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
+    drive=Depends(get_drive),
     _=Depends(same_origin),
 ):
-    role = require_page_role(repo, project_id, operator, "admin")
-    content = await file.read(MAX_CONFIG_BYTES + 1)
-    try:
-        if len(content) > MAX_CONFIG_BYTES:
-            raise ValueError("That file is too large to be a project config file.")
-        plan = projects.plan_import(
-            repo, project_id, operator.id, projects.read_config_file(content)
-        )
-    except ValueError as e:
-        return _back(project_id, error=str(e), section="dictionary")
-    return _settings_page(
+    """Asked by the dashboard as it opens; answers with what to tell them, if anything."""
+    role = require_page_role(repo, project_id, operator, "viewer")
+    checked = projects.check_config(repo, drive, project_id, operator.id)
+    config = repo.get_project_config(project_id)
+    project = repo.get_project(project_id)
+    return page(
         request,
-        repo,
-        project_id,
-        operator,
-        role,
-        plan=plan,
-        filename=file.filename,
-        SERIAL_FIELD=SERIAL_FIELD,
+        "_config_check.html",
+        checked=checked,
+        project=project,
+        is_admin=role == "admin",
+        missing=config is None and not checked.error,
+        site_differs=bool(
+            config
+            and config.merit_site_id
+            and project
+            and project.merit_site_id
+            and config.merit_site_id != project.merit_site_id
+        ),
+        CONFIG_SUFFIX=projects.CONFIG_SUFFIX,
     )
 
 
-@router.post("/projects/{project_id}/settings/dictionary/import")
-async def import_dictionary(
-    request: Request,
+@router.post("/projects/{project_id}/settings/config")
+def read_config_again(
+    project_id: str,
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+    drive=Depends(get_drive),
+    _=Depends(same_origin),
+):
+    require_page_role(repo, project_id, operator, "admin")
+    checked = projects.check_config(repo, drive, project_id, operator.id)
+    if checked.error:
+        return _back(project_id, error=checked.error, section="config")
+    if not checked.file_name:
+        return _back(
+            project_id,
+            error=f"No file ending in {projects.CONFIG_SUFFIX} in the project's Drive folder.",
+            section="config",
+        )
+    changed = len(checked.serials_changed)
+    notice = f"{checked.file_name} read. " + (
+        f"Serial numbers updated for {changed} joint{'s' if changed != 1 else ''}."
+        if changed
+        else "Every serial number already matched it."
+    )
+    return _back(project_id, notice=notice, section="config")
+
+
+@router.post("/projects/{project_id}/settings/config/site")
+def use_config_site(
     project_id: str,
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
     _=Depends(same_origin),
 ):
     require_page_role(repo, project_id, operator, "admin")
-    form = await request.form()
-    serials = {
-        str(k)[len(SERIAL_FIELD) :]: str(v)
-        for k, v in form.multi_items()
-        if str(k).startswith(SERIAL_FIELD)
-    }
-    site = str(form.get("merit_site_id") or "") if form.get("take_site") else None
     try:
-        count = projects.import_config(repo, project_id, operator.id, serials, site)
+        site = projects.use_config_site(repo, project_id, operator.id)
     except ValueError as e:
-        return _back(project_id, error=str(e), section="dictionary")
-    notice = f"Serial numbers saved for {count} joint{'s' if count != 1 else ''}."
-    if site:
-        notice += " Merit site set from the file."
-    return _back(project_id, notice=notice, section="dictionary")
+        return _back(project_id, error=str(e), section="config")
+    return _back(project_id, notice=f"Merit site set to {site}, as the config file says.")
 
 
 # ---------------------------------------------------------------------------

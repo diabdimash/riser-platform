@@ -35,6 +35,7 @@ from ..repository import (
     MeritUpload,
     Photo,
     Project,
+    ProjectConfig,
     SheetRecord,
     UploadInProgress,
 )
@@ -218,6 +219,57 @@ class PostgresRepository:
         with self._conn() as con:
             con.execute(
                 "update project set autonomy = %s::autonomy where id = %s", (autonomy, project_id)
+            )
+
+    def get_project_config(self, project_id: str) -> ProjectConfig | None:
+        with self._conn() as con:
+            row = con.execute(
+                "select project_id, drive_file_id, file_name, drive_version, read_at, error, "
+                "riser_model, merit_site_id, serials from project_config where project_id = %s",
+                (project_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return ProjectConfig(
+            project_id=str(row[0]),
+            drive_file_id=row[1],
+            file_name=row[2],
+            drive_version=row[3],
+            read_at=row[4],
+            error=row[5],
+            riser_model=row[6],
+            merit_site_id=row[7],
+            serials=row[8] or {},
+        )
+
+    def save_project_config(self, config: ProjectConfig) -> None:
+        with self._conn() as con:
+            con.execute(
+                """
+                insert into project_config (project_id, drive_file_id, file_name,
+                    drive_version, read_at, error, riser_model, merit_site_id, serials)
+                values (%s, %s, %s, %s, coalesce(%s, now()), %s, %s, %s, %s)
+                on conflict (project_id) do update set
+                    drive_file_id = excluded.drive_file_id,
+                    file_name     = excluded.file_name,
+                    drive_version = excluded.drive_version,
+                    read_at       = excluded.read_at,
+                    error         = excluded.error,
+                    riser_model   = excluded.riser_model,
+                    merit_site_id = excluded.merit_site_id,
+                    serials       = excluded.serials
+                """,
+                (
+                    config.project_id,
+                    config.drive_file_id,
+                    config.file_name,
+                    config.drive_version,
+                    config.read_at,
+                    config.error,
+                    config.riser_model,
+                    config.merit_site_id,
+                    Jsonb(config.serials),
+                ),
             )
 
     def is_system_admin(self, operator_id: str) -> bool:

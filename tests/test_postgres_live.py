@@ -303,3 +303,26 @@ def test_project_settings_and_members_round_trip(repo):
         return True
 
     assert repo.run_and_roll_back(body)
+
+
+def test_the_config_file_record_round_trips(repo):
+    from app.repository import ProjectConfig
+
+    def body(r):
+        p = r.create_project("live-config", "FTH", drive_folder_id="live-config-folder")
+        assert r.get_project_config(p.id) is None
+        r.save_project_config(
+            ProjectConfig(p.id, "file-1", "x_config.xlsx", "7", serials={"PAR-1": "S-1"})
+        )
+        first = r.get_project_config(p.id)
+        assert (first.drive_version, first.serials, first.read_at is not None) == (
+            "7",
+            {"PAR-1": "S-1"},
+            True,
+        )
+        r.save_project_config(ProjectConfig(p.id, "file-1", "x_config.xlsx", "8", error="bad"))
+        second = r.get_project_config(p.id)
+        assert (second.drive_version, second.error, second.serials) == ("8", "bad", {})
+        return True
+
+    assert repo.run_and_roll_back(body)

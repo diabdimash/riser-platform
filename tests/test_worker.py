@@ -410,3 +410,20 @@ def test_the_unattended_pass_reads_photos_the_right_way_up(repo, drive):
     run_project(repo, drive, Shape(), project.id)
 
     assert seen == [(20, 40)]
+
+
+def test_each_pass_takes_serial_numbers_from_the_config_file(repo, drive):
+    from fakes.config_file import config_file
+
+    project = _project(repo, drive)
+    photograph(drive, project)
+    drive.add_file(
+        "rig_a_config.xlsx",
+        project.drive_folder_id,
+        content=config_file({SHORT: "SER-17"}, model="HMF"),
+    )
+
+    run = run_project(repo, drive, ByWidth(), project.id)
+
+    assert not run.errors
+    assert repo.find_joint(project.id, SHORT).serial_number == "SER-17"

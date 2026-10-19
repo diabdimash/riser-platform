@@ -35,47 +35,48 @@
   </form>
 </section>
 
-<section class="settings-section" id="dictionary">
-  <h2>Joint dictionary</h2>
-  <p class="muted small">Each joint's serial number, which Merit matches on. Upload the project's config file
-    (the <span class="mono">_config.xlsx</span> the desktop app used): you will see what it changes before anything is saved.</p>
+<section class="settings-section" id="config">
+  <h2>Config file</h2>
+  <p class="muted small">Serial numbers come from the project's config file: the spreadsheet in its Drive folder whose
+    name ends in <span class="mono">{{ CONFIG_SUFFIX }}</span>, as with the desktop app. It is checked every time the
+    project is used, and every change it makes is in the history.</p>
 
-  {% if plan %}
-  <div class="import-plan">
-    <h3>From {{ filename }}</h3>
-    {% if plan.model_mismatch %}<p class="alert">This file is for a {{ plan.model_mismatch }} project; this project is {{ project.riser_model }}. Check it is the right file.</p>{% endif %}
-    <ul class="plan-list">
-      <li><strong>{{ plan.serials | length }}</strong> serial number{{ "s" if plan.serials | length != 1 }} in the file</li>
-      {% if plan.unchanged %}<li>{{ plan.unchanged }} already as in the file</li>{% endif %}
-      {% if plan.changed %}<li><strong>{{ plan.changed | length }}</strong> will change:
-        <table class="plain compact"><tbody>
-          {% for short, now, new in plan.changed %}<tr><td>{{ short }}</td><td class="mono muted">{{ now or "none" }}</td><td>→</td><td class="mono">{{ new }}</td></tr>{% endfor %}
-        </tbody></table></li>{% endif %}
-      {% if plan.new_joints %}<li><strong>{{ plan.new_joints | length }}</strong> not photographed yet, added now and matched when their photos arrive:
-        <span class="small">{{ plan.new_joints | join(", ") }}</span></li>{% endif %}
-    </ul>
-    <form method="post" action="{{ base }}/dictionary/import">
-      {% for short, serial in plan.serials.items() %}<input type="hidden" name="{{ SERIAL_FIELD }}{{ short }}" value="{{ serial }}">{% endfor %}
-      {% if plan.merit_site_id %}
-      <input type="hidden" name="merit_site_id" value="{{ plan.merit_site_id }}">
-      <label class="choice">
-        <input type="checkbox" name="take_site" value="1"{% if not project.merit_site_id %} checked{% endif %}>
-        <span>Also set the Merit site to <span class="mono">{{ plan.merit_site_id }}</span>
-          {% if project.merit_site_id %}<span class="warn small">(now {{ project.merit_site_id }})</span>{% endif %}</span>
-      </label>
-      {% endif %}
-      <div class="form-actions">
-        <button class="button button-primary" type="submit" data-busy="Saving…">Save these serial numbers</button>
-        <a class="button" href="{{ base }}#dictionary">Cancel</a>
-      </div>
+  {% if checked and checked.error and not (config and config.config.error) %}
+  <p class="alert">{{ checked.error }}</p>
+  {% endif %}
+
+  {% if config %}{% set c = config.config %}
+  <p><strong>{{ c.file_name or "No file" }}</strong> <span class="muted small">· last read {{ when(c.read_at) }}</span></p>
+  {% if c.error %}<p class="alert">{{ c.error }}{% if c.serials %} The serial numbers it gave before stay in use.{% endif %}</p>{% endif %}
+  {% if checked and checked.serials_changed %}
+  <p class="notice">Just updated from the file: {% for short, before, after in checked.serials_changed %}{{ short }} {{ before or "none" }} → {{ after }}{% if not loop.last %}; {% endif %}{% endfor %}.</p>
+  {% endif %}
+  <ul class="plan-list">
+    <li>{{ config.entries }} joint{{ "s" if config.entries != 1 }} in the file; {{ config.matched }} in Drive, each with the serial number the file gives it.</li>
+    {% if config.waiting %}<li>{{ config.waiting | length }} not in Drive yet. Each gets its serial number when its folder appears:
+      <span class="small">{{ config.waiting | join(", ") }}</span></li>{% endif %}
+    {% if c.merit_site_id %}<li>Merit site in the file: <span class="mono">{{ c.merit_site_id }}</span>
+      {% if c.merit_site_id == project.merit_site_id %}<span class="muted small">(in use)</span>{% endif %}</li>{% endif %}
+  </ul>
+  {% if config.site_differs %}
+  <div class="alert">
+    The file names Merit site <span class="mono">{{ c.merit_site_id }}</span>, but this project uploads to
+    <span class="mono">{{ project.merit_site_id }}</span>. The site decides where inspections are created, so it is not
+    switched without you.
+    <form method="post" action="{{ base }}/config/site" class="inline-form"
+          data-confirm="Upload this project's joints to Merit site {{ c.merit_site_id }} from now on?">
+      <button class="button button-small" type="submit">Use the file's site</button>
     </form>
   </div>
-  {% else %}
-  <form method="post" action="{{ base }}/dictionary" enctype="multipart/form-data" class="upload-form">
-    <input type="file" name="file" accept=".xlsx" required>
-    <button class="button" type="submit" data-busy="Reading…">Read file</button>
-  </form>
   {% endif %}
+  {% else %}
+  <p class="readonly">No config file found in the project's Drive folder. Put the project's
+    <span class="mono">…{{ CONFIG_SUFFIX }}</span> there and it is read automatically.</p>
+  {% endif %}
+
+  <form method="post" action="{{ base }}/config">
+    <button class="button" type="submit" data-busy="Reading…">Read again now</button>
+  </form>
 </section>
 
 <section class="settings-section" id="members">

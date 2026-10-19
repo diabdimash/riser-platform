@@ -38,6 +38,7 @@ from ..inspection.extraction import read_photo
 from ..inspection.joint import JointRecord
 from ..inspection.sheets import generate_sheets
 from ..merit import UploadRefused, ready_for_upload, upload_joint
+from ..projects import sync_config
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +91,9 @@ def run_project(
         run.errors.append(f"reconcile: {result.error}")
         return run
     run.reconciled = True
+    config = sync_config(repo, drive, project)
+    if config.error:
+        run.errors.append(f"config file: {config.error}")
 
     _extract_pending(repo, drive, extractor, project, run, max_extractions)
     for joint in repo.list_joints(project_id):

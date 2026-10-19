@@ -423,7 +423,7 @@ table.findings { width: 100%; border-collapse: collapse; background: var(--surfa
 .form-actions { display: flex; gap: 8px; }
 .upload-form, .add-member { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
 .add-member input[type=email] { min-width: 280px; }
-#members .inline-form select { width: auto; min-width: 140px; }
+#members .inline-form select { flex: none; width: auto; min-width: 140px; }
 .import-plan { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
 .import-plan h3 { margin: 0 0 6px; font-size: 14px; }
 .plan-list { margin: 0 0 12px; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
@@ -540,3 +540,4 @@ table.plain { width: 100%; border-collapse: collapse; background: var(--surface)
 .presence.is-other { color: var(--warn); font-weight: 600; }
 .sheet-tools { display: inline-flex; gap: 8px; }
 .excel-grid table { transform-origin: top left; }
+.nowrap { white-space: nowrap; }

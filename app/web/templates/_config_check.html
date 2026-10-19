@@ -1,0 +1,19 @@
+{#- What checking the config file found, for the dashboard. Says nothing
+    when there is nothing to say. -#}
+{%- set settings = "/projects/" ~ project.id ~ "/settings#config" -%}
+{%- if checked.error -%}
+<div data-kind="warn"><strong>Config file:</strong> {{ checked.error }}
+  {% if is_admin %}<a href="{{ settings }}">Settings</a>{% endif %}</div>
+{%- elif checked.serials_changed -%}
+<div data-kind="ok"><strong>Serial numbers updated from {{ checked.file_name }}</strong> for
+  {{ checked.serials_changed | map(attribute=0) | join(", ") }}.
+  <button type="button" class="button button-small" data-reload>Show the latest</button></div>
+{%- elif checked.site_set -%}
+<div data-kind="ok">Merit site set from {{ checked.file_name }}: <span class="mono">{{ checked.site_set }}</span>.</div>
+{%- elif site_differs and is_admin -%}
+<div data-kind="warn">The config file names a different Merit site from the one this project uses.
+  <a href="{{ settings }}">Check it in Settings</a></div>
+{%- elif missing and is_admin -%}
+<div data-kind="quiet">No config file in the project's Drive folder, so serial numbers cannot be filled in.
+  <a href="{{ settings }}">Settings</a></div>
+{%- endif -%}

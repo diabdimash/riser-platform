@@ -579,3 +579,22 @@ def test_without_merit_configured_the_api_says_so_after_checking_access(client, 
     assert client.post(url).status_code == 503
     # A stranger learns nothing, not even how this server is set up.
     assert client.post(url, headers={"Authorization": "Bearer op-stranger"}).status_code == 404
+
+
+def test_an_upload_takes_the_serial_from_the_config_file_as_it_is_now(repo, drive, merit):
+    """No serial on record yet; the config file in Drive has it. The upload
+    reads the file first, so it goes to the right riser."""
+    from fakes.config_file import config_file
+
+    project = _ready_project(repo, drive, serial=None)
+    _approve(repo, project)
+    drive.add_file(
+        "rig_a_config.xlsx",
+        project.drive_folder_id,
+        content=config_file({SHORT: SERIAL}, model="HMF", site=SITE),
+    )
+
+    upload = upload_joint(repo, drive, merit, project.id, SHORT, DI)
+
+    assert upload.status == "saved" and upload.riser_id == RISER
+    assert _joint(repo, project).serial_number == SERIAL

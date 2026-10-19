@@ -80,45 +80,65 @@ def test_saving_settings(client, repo, project):
     assert (saved.autonomy, saved.merit_site_id) == ("autonomous", "site-7")
 
 
-def test_the_dictionary_is_shown_before_it_is_saved(client, repo, project):
-    content = config_file({"PAR-33": "2009-263", "PAR-34": "2009-264"})
-
-    r = _as(client, "op-admin").post(
-        _settings(project, "/dictionary"),
-        files={"file": ("33_Corcovado_config.xlsx", content)},
-        headers=SAME_SITE,
+def _with_config_file(repo, drive, project, serials=None, site="site-from-file"):
+    """Move the project onto a Drive folder holding its config file."""
+    root = drive.add_folder("Rig A")
+    drive.add_folder("PAR-33", root)
+    drive.add_file(
+        "rig_a_config.xlsx", root, content=config_file(serials or {"PAR-33": "2009-263"}, site=site)
     )
-
-    assert r.status_code == 200
-    assert "From 33_Corcovado_config.xlsx" in r.text
-    assert "1</strong> not photographed yet" in r.text and "PAR-34" in r.text
-    assert "Also set the Merit site to" in r.text
-    assert repo.find_joint(project.id, "PAR-33").serial_number is None  # nothing saved yet
+    repo.projects[project.id] = type(project)(**{**project.__dict__, "drive_folder_id": root})
+    return root
 
 
-def test_confirming_saves_exactly_what_was_shown(client, repo, project):
-    r = _as(client, "op-admin").post(
-        _settings(project, "/dictionary/import"),
-        data={
-            "serial::PAR-33": "2009-263",
-            "merit_site_id": "site-from-file",
-            "take_site": "1",
-        },
-        headers=SAME_SITE,
-    )
+def test_settings_read_the_config_file_as_they_open(client, repo, drive, project):
+    _with_config_file(repo, drive, project)
 
-    assert "Serial+numbers+saved+for+1+joint" in r.headers["location"]
+    text = _as(client, "op-admin").get(_settings(project)).text
+
+    assert "rig_a_config.xlsx" in text and "Just updated from the file" in text
     assert repo.find_joint(project.id, "PAR-33").serial_number == "2009-263"
+
+
+def test_settings_say_when_there_is_no_config_file(client, drive, project, repo):
+    root = drive.add_folder("Rig A")
+    drive.add_folder("PAR-33", root)
+    repo.projects[project.id] = type(project)(**{**project.__dict__, "drive_folder_id": root})
+
+    assert "No config file found" in _as(client, "op-admin").get(_settings(project)).text
+
+
+def test_reading_again_on_request(client, repo, drive, project):
+    _with_config_file(repo, drive, project)
+
+    r = _as(client, "op-admin").post(_settings(project, "/config"), headers=SAME_SITE)
+
+    assert "rig_a_config.xlsx+read" in r.headers["location"]
+
+
+def test_a_different_merit_site_waits_for_an_admin(client, repo, drive, project):
+    _with_config_file(repo, drive, project)
+    repo.set_project_merit_site(project.id, "site-in-use")
+
+    text = _as(client, "op-admin").get(_settings(project)).text
+    assert "Use the file&#39;s site" in text or "Use the file's site" in text
+    assert repo.get_project(project.id).merit_site_id == "site-in-use"
+
+    _as(client, "op-admin").post(_settings(project, "/config/site"), headers=SAME_SITE)
     assert repo.get_project(project.id).merit_site_id == "site-from-file"
 
 
-def test_a_file_that_is_not_a_config_file_says_so(client, project):
-    r = _as(client, "op-admin").post(
-        _settings(project, "/dictionary"),
-        files={"file": ("notes.xlsx", b"not a spreadsheet")},
-        headers=SAME_SITE,
+def test_opening_the_dashboard_checks_the_config_file(client, repo, drive, project):
+    _with_config_file(repo, drive, project)
+
+    r = _as(client, "op-ed").post(
+        f"/projects/{project.id}/config-check", headers={**SAME_SITE, "X-Requested-With": "fetch"}
     )
-    assert "not+a+readable+Excel+file" in r.headers["location"]
+
+    assert "Serial numbers updated from rig_a_config.xlsx" in r.text and "PAR-33" in r.text
+    assert repo.find_joint(project.id, "PAR-33").serial_number == "2009-263"
+    again = _as(client, "op-ed").post(f"/projects/{project.id}/config-check", headers=SAME_SITE)
+    assert again.text.strip() == ""  # nothing new: nothing said
 
 
 def test_members_are_added_changed_and_removed(client, repo, project):

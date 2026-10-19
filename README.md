@@ -26,7 +26,7 @@ app/            the hosted service, one module or package per area (ADR-0016)
     sheets.py       building a joint's sheets and filing them in Drive
     review.py       the queue, a joint's page data, history, claims
   merit.py        approval and upload to Merit: the gate
-  projects.py     creating projects, settings, members, the config file import
+  projects.py     creating projects, settings, members, the config file in Drive
   drive_sync.py   Drive -> database: the change stream, one joint on demand
   access.py       who is asking (operators) and what they may do (roles)
   worker/         the unattended pass (python -m app.worker), and Process now
@@ -63,7 +63,7 @@ loading a project used to stall for minutes (ADR-0007).
 
 1. `CONTEXT.md` — the vocabulary. Terms are used precisely and the glossary
    wins over any code that disagrees with it.
-2. `docs/adr/` — why the system is shaped the way it is. `0005`–`0015` cover
+2. `docs/adr/` — why the system is shaped the way it is. `0005`–`0017` cover
    this platform; `0001`–`0004` cover the domain and predate it.
 3. `db/migrations/0001_core.sql` — the schema, which encodes most of the
    domain decisions in one readable place.

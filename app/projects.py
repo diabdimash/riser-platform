@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import io
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from lib.riser_model import UnknownRiserModel, get_riser_model
 
 from .access import ROLES, NotPermitted, checked_access, require_role
 from .inspection.joint import same_joint
-from .repository import Repository
+from .repository import ProjectConfig, Repository
 
 AUTONOMY = ("assisted", "autonomous")
 
@@ -77,7 +77,11 @@ def create_project(
     if repo.project_for_folder(folder_id) is not None:
         raise ValueError("That Drive folder already belongs to a project.")
     joint_folders(drive, folder_id)
-    return record_project(repo, name, riser_model, folder_id, autonomy, operator_id, via="web")
+    project = record_project(repo, name, riser_model, folder_id, autonomy, operator_id, via="web")
+    # Serials and Merit site from the config file at once, if it is there. A
+    # problem with the file shows in Settings; it does not undo the project.
+    sync_config(repo, drive, project)
+    return project
 
 
 def record_project(
@@ -254,76 +258,215 @@ def read_config_file(content: bytes) -> ConfigFile:
     return config
 
 
+# The config file is the source of the joint dictionary. It is checked
+# whenever the project is used, and fetched only when Drive reports a new
+# version (ADR-0017).
+CONFIG_SUFFIX = "_config.xlsx"
+
+
 @dataclass
-class ImportPlan:
-    """What importing a config file would change. Nothing is written yet."""
+class ConfigSync:
+    """What one check of the config file found, and changed."""
 
-    serials: dict  # this project's short number -> serial, as it will be saved
-    new_joints: list  # short numbers with no joint yet: added, ready for their photos
-    changed: list  # (short number, serial now, serial in the file)
-    unchanged: int
-    merit_site_id: str | None  # from the file, when it differs from the project's
-    model_mismatch: str | None  # the file's riser model, when it is not the project's
+    file_name: str | None = None
+    read: bool = False  # fetched and read this time, rather than unchanged
+    serials_changed: list = field(default_factory=list)  # (short number, before, after)
+    site_set: str | None = None
+    error: str | None = None
 
 
-def plan_import(
-    repo: Repository, project_id: str, operator_id: str, config: ConfigFile
-) -> ImportPlan:
-    """Match the file's short numbers to this project's joints.
+def check_config(repo: Repository, drive, project_id: str, operator_id: str) -> ConfigSync:
+    """Check the config file on behalf of someone looking at the project.
 
-    A short number is matched the way a painted number is (``same_joint``):
-    "PAR 117" in a file is joint PAR-117, so a difference in spelling cannot
-    create a second joint beside the one Drive already has.
+    Anyone who can see the project may cause this: it records what the file
+    in Drive says, which every pass does anyway.
     """
-    project, _ = checked_access(repo, project_id, operator_id, "admin")
-    joints = {j.short_number: j for j in repo.list_joints(project_id)}
-    serials, new_joints, changed, unchanged = {}, [], [], 0
-    for written, serial in config.serials.items():
-        short = written if written in joints else None
-        if short is None:
-            matches = [s for s in joints if same_joint(written, s)]
-            short = matches[0] if len(matches) == 1 else None
-        if short is None:
-            serials[written] = serial
-            new_joints.append(written)
-            continue
-        serials[short] = serial
-        now = joints[short].serial_number
-        if now == serial:
-            unchanged += 1
-        else:
-            changed.append((short, now, serial))
-    model = None
-    if config.riser_model:
-        try:
-            model = get_riser_model(config.riser_model).name
-        except UnknownRiserModel:
-            model = config.riser_model
-    site = config.merit_site_id
-    return ImportPlan(
-        serials=serials,
-        new_joints=new_joints,
-        changed=changed,
-        unchanged=unchanged,
-        merit_site_id=site if site and site != project.merit_site_id else None,
-        model_mismatch=model if model and model != project.riser_model else None,
-    )
+    project, _ = checked_access(repo, project_id, operator_id, "viewer")
+    return sync_config(repo, drive, project)
 
 
-def import_config(
-    repo: Repository,
-    project_id: str,
-    operator_id: str,
-    serials: dict,
-    merit_site_id: str | None = None,
-) -> int:
-    """Save an import an admin has looked at: the serials, and the Merit site
-    if they chose to take it from the file. All of it or none of it."""
+def sync_config(repo: Repository, drive, project) -> ConfigSync:
+    """Bring the project's serials into line with its config file in Drive.
+
+    Re-reads the file only when Drive reports a new version; otherwise the
+    stored dictionary is applied as it is, which also gives a joint whose
+    folder appeared since the file was read its serial. The Merit site is
+    taken from the file only by a project that has none.
+    """
+    result = ConfigSync()
+    if drive is None or not project.drive_folder_id:
+        return result
+    stored = repo.get_project_config(project.id)
+    try:
+        found = _find_config_file(drive, project.drive_folder_id)
+    except ValueError as e:
+        stored = _with_error(project.id, stored, str(e))
+        repo.save_project_config(stored)
+        found = None
+    except Exception as e:
+        # Drive unreachable for a moment: nothing learned, nothing recorded.
+        result.error = f"Drive could not be checked: {e}"
+        return result
+    if found is None and stored is not None and stored.drive_file_id and not stored.error:
+        gone = f"{stored.file_name} is no longer in the project's Drive folder."
+        stored = _with_error(project.id, stored, gone)
+        repo.save_project_config(stored)
+    elif found is not None and (
+        stored is None or stored.drive_file_id != found.id or stored.drive_version != found.version
+    ):
+        stored = _read(repo, drive, project, found, stored)
+        result.read = True
+    if stored is None:
+        return result
+    result.file_name, result.error = stored.file_name, stored.error
+    result.serials_changed = _apply_serials(repo, project, stored)
+    result.site_set = _apply_site(repo, project, stored)
+    return result
+
+
+def use_config_site(repo: Repository, project_id: str, operator_id: str) -> str:
+    """Switch the project to the Merit site its config file names."""
+    require_role(repo, project_id, operator_id, "admin")
+    config = repo.get_project_config(project_id)
+    if config is None or not config.merit_site_id:
+        raise ValueError("The config file names no Merit site.")
+    set_merit_site(repo, project_id, config.merit_site_id, operator_id)
+    return config.merit_site_id
+
+
+def _find_config_file(drive, folder_id: str):
+    """The config file in the project folder, or None. Two is an error."""
+    found = [
+        f
+        for f in drive.list_children(folder_id)
+        if not f.is_folder
+        and not f.trashed
+        and f.name.lower().endswith(CONFIG_SUFFIX)
+        and not f.name.startswith("~$")  # the lock file Excel leaves while it is open
+    ]
+    if len(found) > 1:
+        names = ", ".join(sorted(f.name for f in found))
+        raise ValueError(f"The project folder has several config files ({names}). Keep one.")
+    return found[0] if found else None
+
+
+def _read(repo: Repository, drive, project, found, stored) -> ProjectConfig:
+    """Fetch and read a new version of the file; keep the last good one if it fails."""
+    try:
+        config = read_config_file(drive.download(found.id))
+        if config.riser_model:
+            try:
+                model = get_riser_model(config.riser_model).name
+            except UnknownRiserModel:
+                model = config.riser_model
+            if model != project.riser_model:
+                raise ValueError(
+                    f"it is for a {model} project; this project is {project.riser_model}. "
+                    f"Its serial numbers were not used."
+                )
+        new = ProjectConfig(
+            project.id,
+            drive_file_id=found.id,
+            file_name=found.name,
+            drive_version=found.version,
+            riser_model=config.riser_model,
+            merit_site_id=config.merit_site_id,
+            serials=config.serials,
+        )
+    except ValueError as e:
+        new = replace(
+            _with_error(project.id, stored, f"{found.name}: {e}"),
+            drive_file_id=found.id,
+            file_name=found.name,
+            drive_version=found.version,
+        )
+    repo.save_project_config(new)
+    return new
+
+
+def _with_error(project_id: str, stored, error: str) -> ProjectConfig:
+    """The last good dictionary, still in force, with why the file is not."""
+    base = stored or ProjectConfig(project_id)
+    return replace(base, error=error, read_at=None)
+
+
+def _apply_serials(repo: Repository, project, config: ProjectConfig) -> list:
+    """Give each joint the serial the dictionary has for it.
+
+    Joints are matched the way a painted number is (``same_joint``), and none
+    are created: a joint arrives with its Drive folder, and gets its serial
+    on the next check.
+    """
+    matched = _match(config.serials, repo.list_joints(project.id))
+    changes = [(j, serial) for j, serial in matched.values() if j.serial_number != serial]
+    if not changes:
+        return []
     with repo.transaction():
-        count = set_serials(repo, project_id, serials, operator_id)
-        if merit_site_id:
-            set_merit_site(repo, project_id, merit_site_id, operator_id)
-    return count
+        for joint, serial in changes:
+            repo.set_joint_serial(joint.id, serial)
+        repo.add_audit(
+            event="project.serials_synced",
+            actor="system",
+            project_id=project.id,
+            detail={
+                "file": config.file_name,
+                "drive_version": config.drive_version,
+                "changes": [
+                    {"joint": j.short_number, "from": j.serial_number, "to": s} for j, s in changes
+                ],
+            },
+        )
+    return [(j.short_number, j.serial_number, s) for j, s in changes]
+
+
+def _match(serials: dict, joints: list) -> dict:
+    """``{short number as written: (joint, serial)}`` for entries with a joint."""
+    by_name = {j.short_number: j for j in joints}
+    matched = {}
+    for written, serial in serials.items():
+        joint = by_name.get(written)
+        if joint is None:
+            candidates = [j for j in joints if same_joint(written, j.short_number)]
+            joint = candidates[0] if len(candidates) == 1 else None
+        if joint is not None:
+            matched[written] = (joint, serial)
+    return matched
+
+
+def config_status(repo: Repository, project_id: str, operator_id: str) -> dict | None:
+    """The config file as last read, for showing to a project admin."""
+    project, _ = checked_access(repo, project_id, operator_id, "admin")
+    config = repo.get_project_config(project_id)
+    if config is None:
+        return None
+    matched = _match(config.serials, repo.list_joints(project_id))
+    return {
+        "config": config,
+        "entries": len(config.serials),
+        "matched": len(matched),
+        "waiting": sorted(set(config.serials) - set(matched)),
+        "site_differs": bool(
+            config.merit_site_id
+            and project.merit_site_id
+            and config.merit_site_id != project.merit_site_id
+        ),
+    }
+
+
+def _apply_site(repo: Repository, project, config: ProjectConfig) -> str | None:
+    """The file's Merit site, for a project that has none. Never a switch."""
+    current = repo.get_project(project.id)
+    if config.error or not config.merit_site_id or current is None or current.merit_site_id:
+        return None
+    with repo.transaction():
+        repo.set_project_merit_site(project.id, config.merit_site_id)
+        repo.add_audit(
+            event="project.merit_site_set",
+            actor="system",
+            project_id=project.id,
+            detail={"site_id": config.merit_site_id, "previous": None, "file": config.file_name},
+        )
+    return config.merit_site_id
 
 
 # ---------------------------------------------------------------------------

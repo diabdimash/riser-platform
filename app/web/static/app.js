@@ -24,6 +24,38 @@
     document.documentElement.classList.remove("is-navigating");
   });
 
+  // ---- banners the server writes, asked for as the page opens -----------------
+  // An element with data-banner-url is filled with what the server answers,
+  // if anything; data-kind on the answer sets its colour. Not while the page
+  // is only being built ahead of a click: then when it is shown.
+  function fillBanner(box) {
+    fetch(box.getAttribute("data-banner-url"), {
+      method: "POST", credentials: "same-origin", headers: { "X-Requested-With": "fetch" }
+    })
+      .then(function (r) { return r.ok ? r.text() : ""; })
+      .then(function (html) {
+        var t = document.createElement("template");
+        t.innerHTML = html.trim();
+        var answer = t.content.firstElementChild;
+        if (!answer) return;
+        box.className = "drive-check is-" + (answer.getAttribute("data-kind") || "quiet");
+        box.replaceChildren.apply(box, Array.prototype.slice.call(answer.childNodes));
+        box.hidden = false;
+        var reload = box.querySelector("[data-reload]");
+        if (reload) reload.addEventListener("click", function () { window.location.reload(); });
+      })
+      .catch(function () { /* nothing to say is better than a wrong thing */ });
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("[data-banner-url]").forEach(function (box) {
+      if (document.prerendering) {
+        document.addEventListener("prerenderingchange", function () { fillBanner(box); }, { once: true });
+      } else {
+        fillBanner(box);
+      }
+    });
+  });
+
   function watch(el) {
     var url = el.getAttribute("data-refresh-url");
     var seconds = parseInt(el.getAttribute("data-refresh-seconds") || "30", 10);

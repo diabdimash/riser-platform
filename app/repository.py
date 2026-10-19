@@ -160,6 +160,26 @@ class JointOverview:
     claimed_by_email: str | None = None
 
 
+@dataclass(frozen=True)
+class ProjectConfig:
+    """The project config file as last read from Drive (``<name>_config.xlsx``).
+
+    ``serials`` is the joint dictionary with short numbers as written in the
+    file. ``error`` says why the file could not be used, while the last good
+    dictionary stays in force.
+    """
+
+    project_id: str
+    drive_file_id: str | None = None
+    file_name: str | None = None
+    drive_version: str | None = None
+    read_at: datetime | None = None
+    error: str | None = None
+    riser_model: str | None = None
+    merit_site_id: str | None = None
+    serials: dict = field(default_factory=dict)
+
+
 class UploadInProgress(Exception):
     """Another upload of this joint is pending. Raised by the repository,
     which is the only place that can see it atomically."""
@@ -224,6 +244,15 @@ class Repository(Protocol):
         ...
 
     def set_project_autonomy(self, project_id: str, autonomy: str) -> None: ...
+
+    def get_project_config(self, project_id: str) -> ProjectConfig | None:
+        """What was last read from the project's config file, if anything."""
+        ...
+
+    def save_project_config(self, config: ProjectConfig) -> None:
+        """Replace what is known of the project's config file. Bookkeeping, like
+        the reconcile token: the changes it leads to are audited where made."""
+        ...
 
     def add_member(self, project_id: str, operator_id: str, role: str) -> None:
         """Make the operator a member with this role, or change their role.
