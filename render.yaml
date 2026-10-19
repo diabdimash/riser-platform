@@ -42,6 +42,9 @@ services:
   - type: web
     name: riser-platform-api
     runtime: python
+    # Beside the database (Supabase, us-east-1). A page makes several queries
+    # in turn; each crossing the country instead would add ~70 ms.
+    region: virginia
     plan: starter
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
@@ -53,6 +56,7 @@ services:
   - type: cron
     name: riser-platform-worker
     runtime: python
+    region: virginia
     plan: starter
     # Hourly. A pass with nothing to do costs two Drive calls per project and
     # no vision requests (ADR-0007), so running often is cheap; the cap below

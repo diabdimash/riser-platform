@@ -28,12 +28,12 @@
     {# ======================= joint bar ======================= #}
     <header class="joint-bar">
       <div class="joint-nav">
-        {% if prev_joint %}<a class="nav-arrow" href="{{ joint_url(project.id, prev_joint) }}" data-prerender title="Previous joint: {{ prev_joint }}" aria-label="Previous joint">‹</a>{% else %}<span class="nav-arrow is-off">‹</span>{% endif %}
+        {% if prev_joint %}<a class="nav-arrow" href="{{ joint_url(project.id, prev_joint) }}" data-prerender="adjacent" title="Previous joint: {{ prev_joint }}" aria-label="Previous joint">‹</a>{% else %}<span class="nav-arrow is-off">‹</span>{% endif %}
         <div>
           <h1>{{ joint.short_number }} <span class="pill pill-{{ row.status }}">{{ STATUS_LABELS[row.status] }}</span></h1>
           <p class="muted small">Joint {{ position }} of {{ joint_count }} · Serial <span class="mono">{{ joint.serial_number or "not set" }}</span> · {{ row.photos_read }}/{{ row.photos }} photos read</p>
         </div>
-        {% if next_joint %}<a class="nav-arrow" href="{{ joint_url(project.id, next_joint) }}" data-prerender title="Next joint: {{ next_joint }}" aria-label="Next joint">›</a>{% else %}<span class="nav-arrow is-off">›</span>{% endif %}
+        {% if next_joint %}<a class="nav-arrow" href="{{ joint_url(project.id, next_joint) }}" data-prerender="adjacent" title="Next joint: {{ next_joint }}" aria-label="Next joint">›</a>{% else %}<span class="nav-arrow is-off">›</span>{% endif %}
       </div>
       {# Claimed automatically by the page on the first edit, released on save,
          discard or leaving: others see who is working, nobody has to remember. #}

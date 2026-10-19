@@ -7,14 +7,19 @@
   <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
   <script src="/static/app.js?v={{ asset_version }}" defer></script>
   {% block scripts %}{% endblock %}
-  {# Joint links start loading when the pointer rests on them, so the page is
-     usually ready by the click. Pages are read-only on GET, so loading one
+  {# Pages are built ahead of the click. The previous and next joint as soon
+     as a page opens, so the arrows switch at once; any other joint link when
+     the pointer rests on it. Pages are read-only on GET, so building one
      early changes nothing. Browsers without this simply load on click. #}
   <script type="speculationrules">
-  {"prerender": [{"where": {"selector_matches": "a[data-prerender]"}, "eagerness": "moderate"}]}
+  {"prerender": [
+    {"where": {"selector_matches": "a[data-prerender=adjacent]"}, "eagerness": "immediate"},
+    {"where": {"selector_matches": "a[data-prerender]"}, "eagerness": "moderate"}
+  ]}
   </script>
 </head>
 <body>
+  <div class="nav-progress" aria-hidden="true"></div>
   <header class="topbar">
     <a class="brand" href="/projects">
       <span class="brand-mark" aria-hidden="true"></span>Riser Inspection

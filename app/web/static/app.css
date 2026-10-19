@@ -461,12 +461,25 @@ table.plain { width: 100%; border-collapse: collapse; background: var(--surface)
    one instead of flashing white (Chrome and Edge; elsewhere it is simply a
    normal page load). The bar, the joint list and the top bar stay put. */
 @view-transition { navigation: auto; }
+/* Shown only if a page takes more than a moment: a page built ahead of time
+   arrives before the bar would appear. */
+.nav-progress {
+  position: fixed; top: 0; left: 0; z-index: 100; height: 3px; width: 100%;
+  background: var(--accent); transform-origin: left; transform: scaleX(0);
+  opacity: 0; pointer-events: none; view-transition-name: nav-progress;
+}
+.is-navigating .nav-progress {
+  opacity: 1; transition: opacity .1s .15s;
+  animation: nav-progress 2s .15s cubic-bezier(.1, .7, .3, 1) forwards;
+}
+@keyframes nav-progress { from { transform: scaleX(0); } to { transform: scaleX(.85); } }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .16s; }
 .topbar { view-transition-name: topbar; }
 .rail { view-transition-name: rail; }
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
   .workspace:not([hidden]), .sheet-panel.is-ready { animation: none; }
+  .is-navigating .nav-progress { animation: none; transform: scaleX(.85); }
 }
 
 /* Drive check, presence, sheet tools */

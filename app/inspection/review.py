@@ -245,7 +245,10 @@ def joint_review(repo: Repository, project_id: str, short_number: str, operator_
         "sheets": record.sheets,
         # Built from findings that have since changed: shown, not hidden.
         "sheets_stale": record.sheets_stale,
-        "claim": repo.get_claim(joint.id),
+        # From the overview row: the same live claim, without another query.
+        "claim": {"operator_id": row["claimed_by"], "email": row["claimed_by_email"]}
+        if row["claimed_by"]
+        else None,
         "locked": record.locked,
         "inspectors": inspectors.list_active(),
     }

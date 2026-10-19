@@ -145,9 +145,7 @@ def joint_page(
     claimed_by = None
     if claim:
         claimed_by = (
-            "you"
-            if claim["operator_id"] == operator.id
-            else repo.emails_for([claim["operator_id"]]).get(claim["operator_id"], "someone else")
+            "you" if claim["operator_id"] == operator.id else claim["email"] or "someone else"
         )
     can_edit = role_allows(role, "editor") and not data["locked"]
     return page(
