@@ -1,10 +1,14 @@
 <!doctype html>
+{% from "_icons.html" import icon %}
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Riser Inspection{% endblock %} · Riser Inspection</title>
   <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
+  {# The sidebar as it was left, before anything is drawn: no flash of the
+     other state. #}
+  <script>try { if (localStorage.getItem("sidebar") === "collapsed") document.documentElement.classList.add("sidebar-collapsed"); } catch (e) {}</script>
   {# app.js first: the pages' own scripts use what it sets up. #}
   <script src="/static/app.js?v={{ asset_version }}" defer></script>
   {% block scripts %}{% endblock %}
@@ -21,22 +25,63 @@
 </head>
 <body>
   <div class="nav-progress" aria-hidden="true"></div>
-  <header class="topbar">
-    <a class="brand" href="/projects">
-      <span class="brand-mark" aria-hidden="true"></span>Riser Inspection
-    </a>
-    <nav class="crumbs">{% block crumbs %}{% endblock %}</nav>
-    {% if operator %}
-    <div class="who">
-      <span class="who-name">{{ operator.display_name }}</span>
-      <form method="post" action="/logout">
-        <button class="link-button" type="submit">Sign out</button>
-      </form>
+  {% if operator %}
+  <div class="shell">
+    <aside class="sidebar" aria-label="Navigation">
+      <div class="sidebar-top">
+        <a class="brand" href="/projects" title="All projects">
+          <span class="brand-mark" aria-hidden="true"></span><span class="label">Riser Inspection</span>
+        </a>
+        <button type="button" class="ghost-icon sidebar-toggle" data-sidebar-toggle
+                aria-label="Collapse or expand the sidebar" title="Collapse or expand the sidebar">{{ icon("sidebar") }}</button>
+      </div>
+      <nav class="side-nav">
+        <a class="side-link{% if active_page == 'projects' %} is-active{% endif %}" href="/projects" title="All projects">
+          {{ icon("projects") }}<span class="label">All projects</span></a>
+        {% if project and project.id %}{% set p = "/projects/" ~ project.id %}
+        <div class="side-group">
+          <div class="side-group-title label" title="{{ project.name }}">{{ project.name }}</div>
+          <a class="side-link{% if active_page == 'joints' %} is-active{% endif %}" href="{{ p }}" title="Joints">
+            {{ icon("joints") }}<span class="label">Joints</span></a>
+          <a class="side-link{% if active_page == 'reports' %} is-active{% endif %}" href="{{ p }}/reports" title="Reports">
+            {{ icon("reports") }}<span class="label">Reports</span></a>
+          <a class="side-link{% if active_page == 'uploads' %} is-active{% endif %}" href="{{ p }}/uploads" title="Merit uploads">
+            {{ icon("uploads") }}<span class="label">Merit uploads</span></a>
+          {% if role and role_at_least(role, "editor") %}
+          <a class="side-link{% if active_page == 'test' %} is-active{% endif %}" href="{{ p }}/test-mode" title="Test mode">
+            {{ icon("test") }}<span class="label">Test mode</span></a>
+          {% endif %}
+          {% if role == "admin" %}
+          <a class="side-link{% if active_page == 'settings' %} is-active{% endif %}" href="{{ p }}/settings" title="Settings">
+            {{ icon("settings") }}<span class="label">Settings</span></a>
+          {% endif %}
+        </div>
+        {% endif %}
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="who label" title="{{ operator.display_name }}">
+          <span class="avatar" aria-hidden="true">{{ (operator.display_name or "?")[:1] | upper }}</span>
+          <span class="who-name">{{ operator.display_name }}</span>
+        </div>
+        <form method="post" action="/logout">
+          <button class="side-link" type="submit" title="Sign out">{{ icon("logout") }}<span class="label">Sign out</span></button>
+        </form>
+      </div>
+    </aside>
+    <div class="main">
+      <div class="main-card">
+        <header class="page-header">
+          <nav class="crumbs" aria-label="Where you are">{% block crumbs %}{% endblock %}</nav>
+          <div class="header-actions">{% block actions %}{% endblock %}</div>
+        </header>
+  {% endif %}
+        <main class="page{% if not operator %} page-bare{% endif %}">
+          {% block content %}{% endblock %}
+        </main>
+  {% if operator %}
+      </div>
     </div>
-    {% endif %}
-  </header>
-  <main class="page">
-    {% block content %}{% endblock %}
-  </main>
+  </div>
+  {% endif %}
 </body>
 </html>

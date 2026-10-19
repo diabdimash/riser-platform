@@ -1,0 +1,20 @@
+{#- The joint's one primary action, for the page header: what a reviewer does
+    next at the gate. Anything riskier (Force upload) stays in the gate panel
+    below, beside its explanation. -#}
+{%- macro gate_action() -%}
+{%- set g = gate -%}
+{%- if not g.uploaded and can_approve -%}
+  {%- if g.sheets_complete and not g.stale and not g.approved -%}
+  <form method="post" action="{{ base }}/approve"
+        data-confirm="{% if g.warnings %}{{ joint.short_number }} still has {{ g.warnings }} warning{{ 's' if g.warnings != 1 }}. Approve its sheets anyway?{% else %}Approve the three sheets of {{ joint.short_number }} for upload to Merit?{% endif %}">
+    {% for t, h in g.hashes.items() %}<input type="hidden" name="hash_{{ t }}" value="{{ h }}">{% endfor %}
+    <button class="button button-primary" type="submit" data-busy="Approving…">{% if g.warnings %}Approve with {{ g.warnings }} warning{{ "s" if g.warnings != 1 }}{% else %}Approve sheets{% endif %}</button>
+  </form>
+  {%- elif g.approved and not g.attempt and merit_configured and not g.blockers -%}
+  <form method="post" action="{{ base }}/upload"
+        data-confirm="Upload {{ joint.short_number }} to Merit now? This creates an inspection the client can see.">
+    <button class="button button-primary" type="submit" data-busy="Uploading…">Upload now</button>
+  </form>
+  {%- endif -%}
+{%- endif -%}
+{%- endmacro -%}

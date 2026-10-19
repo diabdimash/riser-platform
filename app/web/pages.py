@@ -238,6 +238,8 @@ templates.env.globals.update(
     when=when,
     TIMEZONES=TIMEZONES,
     zone_name=zone_name,
+    # What the sidebar offers follows the role, as the pages' own checks do.
+    role_at_least=role_allows,
 )
 
 

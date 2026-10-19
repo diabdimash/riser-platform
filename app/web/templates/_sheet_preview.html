@@ -2,7 +2,7 @@
   {% if not intact %}
   <p class="alert">This file has been edited in Drive since it was generated, so it no longer matches the record. What you see is the edited file; it cannot be uploaded until it is rebuilt from the findings.</p>
   {% endif %}
-  <span class="muted small">Generated {{ sheet.generated_by }}{% if sheet.approved_at %} · approved{% endif %} · fingerprint <span class="mono" title="{{ sheet.content_hash }}">{{ sheet.content_hash[:12] }}</span></span>
+  <span class="muted small">Built {% if sheet.generated_by == "operator" %}on request{% else %}automatically{% endif %}{% if sheet.approved_at %} · approved{% endif %} · fingerprint <span class="mono" title="{{ sheet.content_hash }}">{{ sheet.content_hash[:12] }}</span></span>
   <span class="sheet-tools">
     <button type="button" class="button button-small" data-fit-toggle title="Switch between fitting the sheet to the page and its actual size">Actual size</button>
     <a class="button button-small" href="{{ download }}">Download .xlsx</a>

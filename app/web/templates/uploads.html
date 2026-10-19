@@ -1,6 +1,7 @@
+{% set active_page = "uploads" %}
 {% extends "base.html" %}
 {% block title %}Merit uploads · {{ project.name }}{% endblock %}
-{% block crumbs %}<a href="/projects">Projects</a><span class="sep">/</span><a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>Merit uploads</span>{% endblock %}
+{% block crumbs %}<a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>Merit uploads</span>{% endblock %}
 {% block content %}
 {%- macro person(id) %}{% if id %}{{ emails.get(id, "an operator") }}{% else %}the system{% endif %}{% endmacro -%}
 {%- macro joint_link(row) %}<a href="{{ joint_url(project.id, row.short_number) }}" data-prerender>{{ row.short_number }}</a>{% endmacro -%}
@@ -13,13 +14,7 @@
 </form>
 {%- endmacro -%}
 
-<div class="page-head">
-  <div>
-    <h1>Merit uploads</h1>
-    <p class="muted">{{ project.name }} · Merit site <span class="mono">{{ project.merit_site_id or "not set" }}</span>
-      · Approved joints go to Merit on the next automatic pass.</p>
-  </div>
-</div>
+<p class="page-intro">Merit site <span class="mono">{{ project.merit_site_id or "not set" }}</span> · Approved joints go to Merit on the next automatic pass.</p>
 
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
 {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}

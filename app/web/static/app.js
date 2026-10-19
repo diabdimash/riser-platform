@@ -44,6 +44,14 @@
     });
   });
 
+  // ---- the sidebar: collapsed to icons or open, as it was left -------------
+  document.querySelectorAll("[data-sidebar-toggle]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var collapsed = document.documentElement.classList.toggle("sidebar-collapsed");
+      try { localStorage.setItem("sidebar", collapsed ? "collapsed" : "open"); } catch (e) { /* private window */ }
+    });
+  });
+
   // ---- a click on a page link answers at once ----------------------------
   // A page built ahead of time appears immediately. One that is not takes a
   // moment, and the old page must not look frozen meanwhile: the link that

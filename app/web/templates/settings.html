@@ -1,14 +1,10 @@
+{% set active_page = "settings" %}
 {% extends "base.html" %}
 {% block title %}Settings · {{ project.name }}{% endblock %}
-{% block crumbs %}<a href="/projects">Projects</a><span class="sep">/</span><a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>Settings</span>{% endblock %}
+{% block crumbs %}<a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>Settings</span>{% endblock %}
 {% block content %}
 {% set base = "/projects/" ~ project.id ~ "/settings" %}
-<div class="page-head">
-  <div>
-    <h1>Settings</h1>
-    <p class="muted">{{ project.name }} · {{ project.riser_model }} · Drive folder <span class="mono">{{ project.drive_folder_id }}</span></p>
-  </div>
-</div>
+<p class="page-intro">{{ project.riser_model }} · Drive folder <span class="mono">{{ project.drive_folder_id }}</span></p>
 
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
 {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}

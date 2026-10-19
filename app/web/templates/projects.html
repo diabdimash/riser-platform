@@ -1,11 +1,9 @@
+{% set active_page = "projects" %}
 {% extends "base.html" %}
 {% block title %}Projects{% endblock %}
-{% block crumbs %}<span>Projects</span>{% endblock %}
+{% block crumbs %}<span>All projects</span>{% endblock %}
+{% block actions %}{% if system_admin %}<a class="button button-primary" href="/projects/new">New project</a>{% endif %}{% endblock %}
 {% block content %}
-<div class="page-head">
-  <h1>Projects</h1>
-  {% if system_admin %}<a class="button button-primary" href="/projects/new">New project</a>{% endif %}
-</div>
 
 {% if not projects %}
 <div class="empty">

@@ -32,6 +32,7 @@ def _page(request, repo, project_id, operator, status_code=200, **context):
         "test_mode.html",
         status_code=status_code,
         operator=operator,
+        role=repo.member_role(project_id, operator.id),
         project=repo.get_project(project_id),
         PHOTO_TYPES=PHOTO_TYPES,
         MAX_PHOTOS=scratch.MAX_PHOTOS,

@@ -1,25 +1,19 @@
+{% set active_page = "joints" %}
 {% extends "base.html" %}
 {% block title %}{{ project.name }}{% endblock %}
-{% block crumbs %}<a href="/projects">Projects</a><span class="sep">/</span><span>{{ project.name }}</span>{% endblock %}
-{% block content %}
-<div class="page-head">
-  <div>
-    <h1>{{ project.name }}</h1>
-    <p class="muted">{{ project.riser_model }} · {{ project.autonomy | capitalize }} · You are {{ ROLE_LABELS[role] }}
-      · <a href="/projects/{{ project.id }}/reports">Reports</a>
-      · <a href="/projects/{{ project.id }}/uploads">Merit uploads</a>
-      {% if can_edit %}· <a href="/projects/{{ project.id }}/test-mode">Test mode</a>{% endif %}
-      {% if role == "admin" %}· <a href="/projects/{{ project.id }}/settings">Settings</a>{% endif %}</p>
-  </div>
+{% block crumbs %}<span>{{ project.name }}</span><span class="sep">/</span><span>Joints</span>{% endblock %}
+{% block actions %}
   {% if can_edit %}
   <form method="post" action="/projects/{{ project.id }}/process"
-        data-confirm="Read new photos and build sheets for this project now?&#10;&#10;Each photo read is one vision-model request.">
+        data-confirm="Read new photos and build sheets for {{ project.name }} now? Each photo read is one vision-model request.">
     <button class="button button-primary" type="submit" data-busy="Starting…"
             {% if processing and processing.state == "running" %}disabled{% endif %}
             title="Do now what the hourly automatic pass would do">Process now</button>
   </form>
   {% endif %}
-</div>
+{% endblock %}
+{% block content %}
+<p class="page-intro">{{ project.riser_model }} · {{ project.autonomy | capitalize }} approval · You are {{ ROLE_LABELS[role] }}</p>
 
 {# The config file is checked as the project opens; anything worth saying
    appears here. #}

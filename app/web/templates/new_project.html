@@ -1,13 +1,9 @@
+{% set active_page = "projects" %}
 {% extends "base.html" %}
 {% block title %}New project{% endblock %}
-{% block crumbs %}<a href="/projects">Projects</a><span class="sep">/</span><span>New project</span>{% endblock %}
+{% block crumbs %}<a href="/projects">All projects</a><span class="sep">/</span><span>New project</span>{% endblock %}
 {% block content %}
-<div class="page-head">
-  <div>
-    <h1>New project</h1>
-    <p class="muted">One rig's inspection: a Drive folder holding a folder per joint.</p>
-  </div>
-</div>
+<p class="page-intro">One rig's inspection: a Drive folder holding a folder per joint.</p>
 
 {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 

@@ -1,7 +1,23 @@
+{% set active_page = "joints" %}
+{% set base = joint_url(project.id, joint.short_number) %}
 {% extends "base.html" %}
+{% from "_gate_action.html" import gate_action with context %}
+{% from "_icons.html" import icon %}
 {% block title %}{{ joint.short_number }} · {{ project.name }}{% endblock %}
 {% block scripts %}<script src="/static/review.js?v={{ asset_version }}" defer></script>{% endblock %}
-{% block crumbs %}<a href="/projects">Projects</a><span class="sep">/</span><a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>{{ joint.short_number }}</span>{% endblock %}
+{% block crumbs %}
+  {% if prev_joint %}<a class="nav-arrow" href="{{ joint_url(project.id, prev_joint) }}" data-prerender="adjacent" title="Previous joint: {{ prev_joint }}" aria-label="Previous joint">{{ icon("left") }}</a>{% else %}<span class="nav-arrow is-off" aria-hidden="true">{{ icon("left") }}</span>{% endif %}
+  {% if next_joint %}<a class="nav-arrow" href="{{ joint_url(project.id, next_joint) }}" data-prerender="adjacent" title="Next joint: {{ next_joint }}" aria-label="Next joint">{{ icon("right") }}</a>{% else %}<span class="nav-arrow is-off" aria-hidden="true">{{ icon("right") }}</span>{% endif %}
+  <a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><a href="/projects/{{ project.id }}">Joints</a><span class="sep">/</span><span>{{ joint.short_number }}</span>
+{% endblock %}
+{% block actions %}
+  {# Claimed automatically by the page on the first edit, released on save,
+     discard or leaving: others see who is working, nobody has to remember. #}
+  <span class="presence{% if claim and claim.operator_id != operator.id %} is-other{% endif %}" data-presence>
+    {% if claim and claim.operator_id != operator.id %}{{ claimed_by }} is working on this joint{% endif %}
+  </span>
+  {% if tab == "review" %}{{ gate_action() }}{% endif %}
+{% endblock %}
 {% block content %}
 {% set base = joint_url(project.id, joint.short_number) %}
 <div class="review">
@@ -28,25 +44,19 @@
     {# ======================= joint bar ======================= #}
     <header class="joint-bar">
       <div class="joint-nav">
-        {% if prev_joint %}<a class="nav-arrow" href="{{ joint_url(project.id, prev_joint) }}" data-prerender="adjacent" title="Previous joint: {{ prev_joint }}" aria-label="Previous joint">‹</a>{% else %}<span class="nav-arrow is-off">‹</span>{% endif %}
         <div>
           <h1>{{ joint.short_number }} <span class="pill pill-{{ row.status }}">{{ STATUS_LABELS[row.status] }}</span></h1>
           <p class="muted small">Joint {{ position }} of {{ joint_count }} · Serial <span class="mono">{{ joint.serial_number or "not set" }}</span> · {{ row.photos_read }}/{{ row.photos }} photos read</p>
         </div>
-        {% if next_joint %}<a class="nav-arrow" href="{{ joint_url(project.id, next_joint) }}" data-prerender="adjacent" title="Next joint: {{ next_joint }}" aria-label="Next joint">›</a>{% else %}<span class="nav-arrow is-off">›</span>{% endif %}
-      </div>
-      {# Claimed automatically by the page on the first edit, released on save,
-         discard or leaving: others see who is working, nobody has to remember. #}
-      <div class="joint-actions">
-        <span class="presence{% if claim and claim.operator_id != operator.id %} is-other{% endif %}" data-presence>
-          {% if claim and claim.operator_id != operator.id %}{{ claimed_by }} is working on this joint{% endif %}
-        </span>
       </div>
     </header>
 
-    <div class="next-step"><strong>Next step</strong> {{ next_step }}</div>
-    <div class="drive-check" data-drive-check="{{ base }}/drive-check" aria-live="polite">
-      <span class="muted small">Checking this joint's Drive folder…</span>
+    {# One line: what the joint is waiting for, and whether Drive agrees. #}
+    <div class="status-line">
+      <div class="next-step"><strong>Next step</strong> <span>{{ next_step }}</span></div>
+      <div class="drive-check" data-drive-check="{{ base }}/drive-check" aria-live="polite">
+        <span class="muted small">Checking this joint's Drive folder…</span>
+      </div>
     </div>
     {% if locked %}<p class="readonly">This joint has been uploaded to Merit. Its record is locked and can only be viewed.</p>
     {% elif not can_edit %}<p class="readonly">You have view access to this project. Ask a project admin for editor access to make changes.</p>{% endif %}

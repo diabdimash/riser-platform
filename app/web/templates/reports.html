@@ -1,20 +1,18 @@
+{% set active_page = "reports" %}
 {% extends "base.html" %}
 {% block title %}Reports · {{ project.name }}{% endblock %}
-{% block crumbs %}<a href="/projects">Projects</a><span class="sep">/</span><a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>Reports</span>{% endblock %}
-{% block content %}
-{%- macro joint_link(short) %}{% if short %}<a href="{{ joint_url(project.id, short) }}" data-prerender>{{ short }}</a>{% else %}<span class="muted">—</span>{% endif %}{% endmacro -%}
-<div class="page-head">
-  <div>
-    <h1>Reports</h1>
-    <p class="muted">{{ project.name }} · Daily report filed at {{ filing_hour }}:00, {{ zone_name(project.report_timezone) }}</p>
-  </div>
+{% block crumbs %}<a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>Reports</span>{% endblock %}
+{% block actions %}
   {% if can_generate %}
   <form method="post" action="/projects/{{ project.id }}/reports/generate"
-        data-confirm="File a report of the project as it is now in its Drive folder?">
+        data-confirm="File a daily report of {{ project.name }} as it is now, in its Drive folder?">
     <button class="button button-primary" type="submit" data-busy="Filing…">Generate now</button>
   </form>
   {% endif %}
-</div>
+{% endblock %}
+{% block content %}
+{%- macro joint_link(short) %}{% if short %}<a href="{{ joint_url(project.id, short) }}" data-prerender>{{ short }}</a>{% else %}<span class="muted">—</span>{% endif %}{% endmacro -%}
+<p class="page-intro">Daily report filed at {{ filing_hour }}:00, {{ zone_name(project.report_timezone) }}</p>
 
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
 {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}

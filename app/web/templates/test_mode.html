@@ -1,15 +1,10 @@
+{% set active_page = "test" %}
 {% extends "base.html" %}
 {% block title %}Test mode · {{ project.name }}{% endblock %}
-{% block crumbs %}<a href="/projects">Projects</a><span class="sep">/</span><a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>Test mode</span>{% endblock %}
+{% block crumbs %}<a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>Test mode</span>{% endblock %}
 {% block content %}
 {% set base = "/projects/" ~ project.id ~ "/test-mode" %}
-<div class="page-head">
-  <div>
-    <h1>Test mode</h1>
-    <p class="muted">Try photos without making an inspection record. Nothing here is saved to {{ project.name }},
-      recorded in its history, or sent to Merit. Each reading uses the vision model and is logged against you.</p>
-  </div>
-</div>
+<p class="page-intro">Try photos without making an inspection record. Nothing here is saved to {{ project.name }}, recorded in its history, or sent to Merit. Each reading uses the vision model and is logged against you.</p>
 
 {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 
