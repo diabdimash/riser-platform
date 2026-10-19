@@ -436,6 +436,10 @@ def upload_to_merit(
     inspection left behind, which the joint's history also records.
     """
     try:
+        access.require_role(repo, project_id, operator.id, "reviewer")
+        if merit_client is None:
+            # Unset everywhere but production: Merit has no sandbox.
+            raise HTTPException(503, "Merit is not configured.")
         record = merit.upload_joint(
             repo,
             drive,

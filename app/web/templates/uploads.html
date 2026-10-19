@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Merit uploads · {{ project.name }}{% endblock %}
+{% block crumbs %}<a href="/projects">Projects</a><span class="sep">/</span><a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>Merit uploads</span>{% endblock %}
+{% block content %}
+{%- macro person(id) %}{% if id %}{{ emails.get(id, "an operator") }}{% else %}the system{% endif %}{% endmacro -%}
+{%- macro joint_link(row) %}<a href="{{ joint_url(project.id, row.short_number) }}" data-prerender>{{ row.short_number }}</a>{% endmacro -%}
+{%- macro upload_button(row, force) -%}
+<form method="post" action="{{ joint_url(project.id, row.short_number) }}/upload" class="inline-form"
+      data-confirm="{% if force %}Upload {{ row.short_number }} again? If Merit already holds an inspection from the earlier attempt, this creates a second one.{% else %}Send {{ row.short_number }} to Merit now? This creates an inspection the client can see.{% endif %}">
+  <input type="hidden" name="to" value="uploads">
+  {% if force %}<input type="hidden" name="force" value="true">{% endif %}
+  <button class="button button-small{% if not force %} button-primary{% endif %}" type="submit" data-busy="Uploading…">{{ "Force upload" if force else "Upload now" }}</button>
+</form>
+{%- endmacro -%}
+
+<div class="page-head">
+  <div>
+    <h1>Merit uploads</h1>
+    <p class="muted">{{ project.name }} · Merit site <span class="mono">{{ project.merit_site_id or "not set" }}</span>
+      · Approved joints go to Merit on the next automatic pass.</p>
+  </div>
+</div>
+
+{% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+{% if not merit_configured %}<p class="readonly">Merit is not set up on this server, so nothing can be uploaded from here. This screen still shows what has happened.</p>{% endif %}
+
+<section class="uploads-group">
+  <h2>Needs a decision <span class="count">{{ groups.attention | length }}</span></h2>
+  <p class="muted small">The last attempt failed or never reported back. Check Merit for an inspection it may have left, then force a new upload if it is safe.</p>
+  {% if groups.attention %}
+  <table class="plain">
+    <thead><tr><th>Joint</th><th>Serial</th><th>What happened</th><th>Left in Merit</th><th>When</th><th></th></tr></thead>
+    <tbody>
+      {% for i in groups.attention %}{% set a = i.attempt %}
+      <tr>
+        <td>{{ joint_link(i.row) }}</td>
+        <td class="mono">{{ i.row.serial_number or "—" }}</td>
+        <td>{% if a.status == "pending" %}<span class="pill pill-upload_pending">Never reported back</span>{% else %}<span class="pill pill-upload_failed">Failed</span> <span class="small">{{ a.error }}</span>{% endif %}
+          {% if i.uploaded %}<div class="muted small">Already in Merit as {{ i.uploaded.inspection_id }}.</div>{% endif %}</td>
+        <td class="mono">{{ a.inspection_id or "nothing" }}</td>
+        <td><span class="muted small">{{ when(a.started_at) }} · {{ person(a.uploaded_by) }}</span></td>
+        <td class="row-end">{% if can_upload %}{{ upload_button(i.row, true) }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<div class="empty"><p>Nothing needs a decision.</p></div>{% endif %}
+</section>
+
+<section class="uploads-group">
+  <h2>Approved, waiting <span class="count">{{ groups.waiting | length }}</span></h2>
+  {% if groups.waiting %}
+  <table class="plain">
+    <thead><tr><th>Joint</th><th>Serial</th><th class="num">Warnings</th><th>Worst</th><th></th></tr></thead>
+    <tbody>
+      {% for i in groups.waiting %}
+      <tr>
+        <td>{{ joint_link(i.row) }}</td>
+        <td class="mono">{{ i.row.serial_number or "—" }}{% if not i.row.serial_number %} <span class="warn small">needs a serial to upload</span>{% endif %}</td>
+        <td class="num">{{ i.row.warning_count }}</td>
+        <td>{% if i.row.max_condition %}<span class="cond cond-{{ i.row.max_condition }}">{{ i.row.max_condition }}</span>{% else %}—{% endif %}</td>
+        <td class="row-end">{% if can_upload and i.row.serial_number and project.merit_site_id %}{{ upload_button(i.row, false) }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<div class="empty"><p>No approved joints are waiting.</p></div>{% endif %}
+</section>
+
+<section class="uploads-group">
+  <h2>In Merit <span class="count">{{ groups.uploaded | length }}</span></h2>
+  {% if groups.uploaded %}
+  <table class="plain">
+    <thead><tr><th>Joint</th><th>Serial</th><th>Merit inspection</th><th>Uploaded</th></tr></thead>
+    <tbody>
+      {% for i in groups.uploaded %}{% set a = i.attempt %}
+      <tr>
+        <td>{{ joint_link(i.row) }}</td>
+        <td class="mono">{{ i.row.serial_number or "—" }}</td>
+        <td class="mono">{{ a.inspection_id if a else "—" }}</td>
+        <td>{% if a %}<span class="muted small">{{ when(a.finished_at) }} · {{ person(a.uploaded_by) }}</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<div class="empty"><p>Nothing has been uploaded yet.</p></div>{% endif %}
+</section>
+{% endblock %}

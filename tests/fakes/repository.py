@@ -423,6 +423,10 @@ class InMemoryRepository:
     def merit_uploads_for(self, joint_id):
         return [copy.deepcopy(u) for u in self.merit_uploads if u.joint_id == joint_id]
 
+    def project_merit_uploads(self, project_id):
+        joints = {j.id for j in self.joints.values() if j.project_id == project_id}
+        return [replace(u, payload=None) for u in self.merit_uploads if u.joint_id in joints]
+
     def start_merit_upload(self, joint_id, riser_id, sheets, uploaded_by=None):
         # Mirrors the partial unique index: one pending attempt per joint.
         if any(u.joint_id == joint_id and u.status == "pending" for u in self.merit_uploads):

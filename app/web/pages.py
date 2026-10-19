@@ -212,6 +212,14 @@ def same_joint(painted: str, folder: str) -> bool:
     return a.isdigit() and a == digits
 
 
+def when(value) -> str:
+    """A moment as the pages show it: "2026-10-19 14:05", in UTC."""
+    if value is None:
+        return ""
+    text = value.isoformat() if hasattr(value, "isoformat") else str(value)
+    return text[:16].replace("T", " ")
+
+
 # Every helper templates use, registered here beside the templates — never
 # from whichever module happens to be imported first.
 templates.env.globals.update(
@@ -221,6 +229,7 @@ templates.env.globals.update(
     PHOTO_TYPES=PHOTO_TYPES,
     joint_url=joint_url,
     same_joint=same_joint,
+    when=when,
 )
 
 

@@ -13,6 +13,7 @@ from fastapi import Request
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from .merit import router as merit_router
 from .pages import LoginRequired, PageForbidden, PageNotFound, page, router
 from .review import router as review_router
 
@@ -22,6 +23,7 @@ STATIC = Path(__file__).parent / "static"
 def install(app) -> None:
     app.include_router(router)
     app.include_router(review_router)
+    app.include_router(merit_router)
     app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
     @app.middleware("http")

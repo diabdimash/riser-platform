@@ -401,6 +401,14 @@ class Repository(Protocol):
         """Every upload attempt for the joint, oldest first."""
         ...
 
+    def project_merit_uploads(self, project_id: str) -> list:
+        """Every upload attempt in the project, oldest first, without payloads.
+
+        For listing; a joint's own attempts, payload included, come from
+        :meth:`merit_uploads_for`.
+        """
+        ...
+
     def start_merit_upload(
         self, joint_id: str, riser_id: str, sheets: list, uploaded_by: str | None = None
     ) -> MeritUpload:

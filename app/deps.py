@@ -73,10 +73,12 @@ def current_operator(
 
 
 def get_merit():
-    """The Merit seam. Overridden in tests with a fake.
+    """The Merit seam, or None where Merit is not configured. A fake in tests.
 
     The system's own Merit account, read from the environment here and held
-    nowhere else — operators never see or supply it.
+    nowhere else — operators never see or supply it. Unset everywhere but
+    production: Merit has no sandbox, so anything else would write to the
+    real thing.
     """
     from .adapters.merit import LiveMerit
     from .merit import MeritUnavailable
@@ -84,4 +86,4 @@ def get_merit():
     try:
         return LiveMerit.from_env()
     except MeritUnavailable:
-        raise HTTPException(503, "Merit is not configured.") from None
+        return None

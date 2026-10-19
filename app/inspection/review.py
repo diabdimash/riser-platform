@@ -70,6 +70,7 @@ def _queue(repo: Repository, project_id: str) -> list:
     # this, and per-joint reads would be thousands of round trips a minute.
     return [
         {
+            "joint_id": o.joint_id,
             "short_number": o.short_number,
             "serial_number": o.serial_number,
             "status": joint_status(o),
@@ -238,6 +239,8 @@ def joint_review(repo: Repository, project_id: str, short_number: str, operator_
         "project": project,
         "role": role,
         "joint": joint,
+        # The facts already read, for whoever shows more of this joint.
+        "record": record,
         "row": row,
         "queue": queue,
         "types": types,

@@ -568,3 +568,14 @@ def _current_id(repo, project, photo_type):
 
     joint = repo.find_joint(project.id, SHORT)
     return repo.latest_extractions(joint.id)[normalise_photo_type(photo_type)].id
+
+
+def test_without_merit_configured_the_api_says_so_after_checking_access(client, repo, drive):
+    project = _ready_project(repo, drive)
+    _approve(repo, project)
+    app.dependency_overrides[get_merit] = lambda: None
+    url = f"/api/projects/{project.id}/joints/{SHORT}/merit-upload"
+
+    assert client.post(url).status_code == 503
+    # A stranger learns nothing, not even how this server is set up.
+    assert client.post(url, headers={"Authorization": "Bearer op-stranger"}).status_code == 404

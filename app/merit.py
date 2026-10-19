@@ -40,6 +40,7 @@ from lib.writer import read_filled_sheet
 
 from .access import ProjectNotFound, checked_access, require_role
 from .inspection.joint import INSPECTION_SHEETS, JointRecord
+from .inspection.review import review_queue
 from .repository import Repository, UploadInProgress
 
 
@@ -167,6 +168,12 @@ def approve_joint(
     joint = record.joint
     if record.missing_sheets:
         raise ApprovalRefused(f"No {', '.join(record.missing_sheets)} sheet to approve yet.")
+    if record.sheets_stale:
+        # Approving these would send Merit sheets that disagree with the
+        # findings on record.
+        raise ApprovalRefused(
+            "These sheets were built from earlier findings. Rebuild them, then approve."
+        )
     changed = record.changed_since(reviewed)
     if changed:
         raise ApprovalRefused(f"{', '.join(changed)} changed since it was reviewed; review again.")
@@ -183,6 +190,57 @@ def approve_joint(
             detail={"sheets": _describe(sheets)},
         )
     return count
+
+
+def gate_status(record: JointRecord, project) -> dict:
+    """Where a joint stands at the gate: approval, then Merit. For showing it.
+
+    Reads only what ``record`` already holds, so the joint page pays nothing
+    extra for it.
+    """
+    approvals = [s for s in record.sheets.values() if s.approved_at is not None]
+    last_approval = max(approvals, key=lambda s: s.approved_at) if approvals else None
+    uploads = record.uploads
+    return {
+        "sheets_complete": not record.missing_sheets,
+        "stale": record.sheets_stale,
+        "approved": record.approved,
+        # None with an approval means the system approved (Autonomous).
+        "approved_by": last_approval.approved_by if last_approval else None,
+        "approved_at": last_approval.approved_at if last_approval else None,
+        "warnings": len(record.warnings()),
+        "hashes": {t: s.content_hash for t, s in record.sheets.items()},
+        "attempt": uploads[-1] if uploads else None,
+        "uploaded": next((u for u in reversed(uploads) if u.status == "saved"), None),
+        "blockers": upload_blockers(project, record.joint),
+    }
+
+
+def uploads_overview(repo: Repository, project_id: str, operator_id: str) -> dict:
+    """The project's joints past the gate, grouped by what they need.
+
+    ``waiting``: approved, never sent. ``attention``: the latest attempt
+    failed or never reported back — a person decides, since retrying alone
+    could leave another blank inspection in Merit. ``uploaded``: in Merit.
+    """
+    rows = review_queue(repo, project_id, operator_id)
+    latest, saved = {}, {}
+    for attempt in repo.project_merit_uploads(project_id):  # oldest first
+        latest[attempt.joint_id] = attempt
+        if attempt.status == "saved":
+            saved[attempt.joint_id] = attempt
+    groups: dict = {"waiting": [], "attention": [], "uploaded": []}
+    for row in rows:
+        attempt = latest.get(row["joint_id"])
+        if row["status"] == "approved":
+            groups["waiting"].append({"row": row, "attempt": attempt})
+        elif row["status"] in ("upload_failed", "upload_pending"):
+            groups["attention"].append(
+                {"row": row, "attempt": attempt, "uploaded": saved.get(row["joint_id"])}
+            )
+        elif row["status"] == "uploaded":
+            groups["uploaded"].append({"row": row, "attempt": saved.get(row["joint_id"])})
+    return groups
 
 
 def ready_for_upload(repo: Repository, joint) -> bool:
@@ -259,17 +317,25 @@ def _actor(operator_id):
     return "operator" if operator_id else "system"
 
 
-def _check_ready(repo, project, joint, force):
-    """Step 1: everything that can be checked without Merit."""
+def upload_blockers(project, joint) -> list:
+    """What stops this joint going to Merit that no approval can fix."""
+    blockers = []
     if not project.merit_site_id:
-        raise UploadRefused("The project has no Merit site set.")
+        blockers.append("The project has no Merit site set.")
     if not joint.serial_number:
-        raise UploadRefused(
-            f"{joint.short_number} has no serial number; import the joint dictionary."
-        )
+        blockers.append(f"{joint.short_number} has no serial number; import the joint dictionary.")
     model = get_riser_model(project.riser_model)
     if model.name not in RISER_TYPE_FOR_MODEL:
-        raise UploadRefused(f"Merit upload is not supported for {model.name}.")
+        blockers.append(f"Merit upload is not supported for {model.name}.")
+    return blockers
+
+
+def _check_ready(repo, project, joint, force):
+    """Step 1: everything that can be checked without Merit."""
+    blockers = upload_blockers(project, joint)
+    if blockers:
+        raise UploadRefused(blockers[0])
+    model = get_riser_model(project.riser_model)
 
     record = JointRecord(repo, joint)
     if record.missing_sheets:

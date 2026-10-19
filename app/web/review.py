@@ -15,8 +15,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from lib.vision import VisionExtractorError
 
+from .. import merit
 from ..access import Operator, role_allows
-from ..deps import get_drive, get_extractor, get_repository
+from ..deps import get_drive, get_extractor, get_merit, get_repository
 from ..drive_sync import check_joint_drive
 from ..inspection.corrections import assign_type, correct_joint, restore_version
 from ..inspection.extraction import read_new_photos, reread_photo
@@ -118,6 +119,7 @@ def joint_page(
     error: str | None = None,
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
+    merit_client=Depends(get_merit),
 ):
     role = require_page_role(repo, project_id, operator, "viewer")
     try:
@@ -148,6 +150,11 @@ def joint_page(
             "you" if claim["operator_id"] == operator.id else claim["email"] or "someone else"
         )
     can_edit = role_allows(role, "editor") and not data["locked"]
+    gate = merit.gate_status(data["record"], data["project"])
+    people = {gate["approved_by"]} | {
+        u.uploaded_by for u in (gate["attempt"], gate["uploaded"]) if u
+    }
+    people.discard(None)
     return page(
         request,
         "joint.html",
@@ -164,6 +171,10 @@ def joint_page(
         sheets_stale=data["sheets_stale"],
         claim=claim,
         claimed_by=claimed_by,
+        gate=gate,
+        people=repo.emails_for(list(people)) if people else {},
+        can_approve=role_allows(role, "reviewer"),
+        merit_configured=merit_client is not None,
         next_step=next_step(data["row"]),
         inspectors=data["inspectors"],
         rail=rail,

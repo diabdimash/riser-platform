@@ -5,7 +5,8 @@
 <div class="page-head">
   <div>
     <h1>{{ project.name }}</h1>
-    <p class="muted">{{ project.riser_model }} · {{ project.autonomy | capitalize }} · You are {{ ROLE_LABELS[role] }}</p>
+    <p class="muted">{{ project.riser_model }} · {{ project.autonomy | capitalize }} · You are {{ ROLE_LABELS[role] }}
+      · <a href="/projects/{{ project.id }}/uploads">Merit uploads</a></p>
   </div>
   {% if can_edit %}
   <form method="post" action="/projects/{{ project.id }}/process"

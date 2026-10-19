@@ -389,6 +389,25 @@ table.findings { width: 100%; border-collapse: collapse; background: var(--surfa
 /* sheets */
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .section-head form { margin: 0; }
+
+/* The gate: approval, then Merit (ADR-0009). */
+.gate {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  padding: 12px 14px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface, #fff);
+}
+.gate > div { display: flex; flex-direction: column; gap: 3px; }
+.gate.is-approved { border-color: var(--good); background: var(--good-soft); }
+.gate.is-done { border-color: var(--good); background: var(--good-soft); }
+.gate.is-trouble { border-color: var(--bad); background: var(--bad-soft); }
+.gate form { margin: 0; }
+.bad { color: var(--bad); }
+.uploads-group { margin-bottom: 28px; }
+.uploads-group h2 { display: flex; align-items: center; gap: 8px; }
+.uploads-group .count {
+  font-size: 12px; font-weight: 600; color: var(--muted); background: var(--grey-soft);
+  border-radius: 999px; padding: 1px 8px;
+}
 .sheet-stage { min-height: 700px; }
 .sheet-loading {
   display: flex; align-items: center; justify-content: center; gap: 10px;

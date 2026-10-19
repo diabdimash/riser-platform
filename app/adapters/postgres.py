@@ -814,6 +814,21 @@ class PostgresRepository:
             ).fetchall()
         return [self._upload(r) for r in rows]
 
+    def project_merit_uploads(self, project_id) -> list:
+        with self._conn() as con:
+            rows = con.execute(
+                """
+                select m.id, m.joint_id, m.status::text, m.riser_id, m.sheets,
+                       m.inspection_id, null, m.error, m.uploaded_by,
+                       m.started_at, m.finished_at
+                from merit_upload m join joint j on j.id = m.joint_id
+                where j.project_id = %s
+                order by m.started_at
+                """,
+                (project_id,),
+            ).fetchall()
+        return [self._upload(r) for r in rows]
+
     def start_merit_upload(self, joint_id, riser_id, sheets, uploaded_by=None) -> MeritUpload:
         try:
             with self._conn() as con:

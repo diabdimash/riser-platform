@@ -242,7 +242,8 @@
         </form>
         {% endif %}
       </div>
-      {% if sheets_stale %}<p class="alert">These sheets were built from earlier findings. Rebuild them so they match what is shown above.</p>{% endif %}
+      {% if sheets_stale %}<p class="alert">These sheets were built from earlier findings. Rebuild them so they match what is shown above{% if can_approve %}, then approve{% endif %}.</p>{% endif %}
+      {% include "_gate.html" %}
       {% if not sheets %}
       <div class="empty"><p>Sheets are built once all four photo types are read.</p></div>
       {% else %}

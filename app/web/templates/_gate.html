@@ -1,0 +1,62 @@
+{#- The gate (ADR-0009): approval, then Merit. Everything before it is
+    reversible; this is where a person stands behind the sheets. -#}
+{%- set g = gate -%}
+{%- macro person(id) %}{% if id %}{{ people.get(id, "an operator") }}{% else %}the system{% endif %}{% endmacro -%}
+{%- macro upload_form(force, label, question) -%}
+<form method="post" action="{{ base }}/upload" class="inline-form" data-confirm="{{ question }}">
+  {% if force %}<input type="hidden" name="force" value="true">{% endif %}
+  <button class="button button-small{% if not force %} button-primary{% endif %}" type="submit" data-busy="Uploading…">{{ label }}</button>
+</form>
+{%- endmacro -%}
+
+{% if g.uploaded %}
+<div class="gate is-done">
+  <div><strong>In Merit</strong> as inspection <span class="mono">{{ g.uploaded.inspection_id }}</span>
+    <span class="muted small">· uploaded {{ when(g.uploaded.finished_at) }} by {{ person(g.uploaded.uploaded_by) }}</span></div>
+  {% if g.attempt and g.attempt.id != g.uploaded.id and g.attempt.status == "failed" %}
+  <div class="small warn">A later forced upload failed: {{ g.attempt.error }}</div>
+  {% endif %}
+</div>
+
+{% elif g.sheets_complete and not g.stale %}
+<div class="gate{% if g.attempt and g.attempt.status in ('failed', 'pending') %} is-trouble{% elif g.approved %} is-approved{% endif %}">
+  {% if not g.approved %}
+  <div>
+    <strong>Not approved yet.</strong>
+    {% if g.warnings %}<span class="warn">{{ g.warnings }} warning{{ "s" if g.warnings != 1 }} on these findings.</span>{% endif %}
+    <span class="muted small">Approving says these three sheets are right and may go to Merit.</span>
+  </div>
+  {% if can_approve %}
+  <form method="post" action="{{ base }}/approve" class="inline-form"
+        data-confirm="{% if g.warnings %}This joint still has {{ g.warnings }} warning{{ 's' if g.warnings != 1 }}. Approve its sheets anyway?{% else %}Approve these three sheets for upload to Merit?{% endif %}">
+    {% for t, h in g.hashes.items() %}<input type="hidden" name="hash_{{ t }}" value="{{ h }}">{% endfor %}
+    <button class="button button-primary" type="submit" data-busy="Approving…">{% if g.warnings %}Approve with {{ g.warnings }} warning{{ "s" if g.warnings != 1 }}{% else %}Approve sheets{% endif %}</button>
+  </form>
+  {% else %}<span class="muted small">A reviewer approves.</span>{% endif %}
+
+  {% else %}
+  <div>
+    <strong>Approved</strong> <span class="muted small">by {{ person(g.approved_by) }} · {{ when(g.approved_at) }}</span>
+    {% if g.attempt and g.attempt.status == "failed" %}
+    <div class="small bad">The last upload failed: {{ g.attempt.error }}
+      {% if g.attempt.inspection_id %}It left inspection <span class="mono">{{ g.attempt.inspection_id }}</span> in Merit; check it before uploading again.{% else %}Nothing was created in Merit.{% endif %}</div>
+    {% elif g.attempt and g.attempt.status == "pending" %}
+    <div class="small warn">An upload started {{ when(g.attempt.started_at) }} and never reported back{% if g.attempt.inspection_id %} (inspection <span class="mono">{{ g.attempt.inspection_id }}</span>){% endif %}. Check Merit before forcing another.</div>
+    {% elif g.blockers %}
+    <div class="small warn">Cannot upload yet: {{ g.blockers | join(" ") }}</div>
+    {% elif not merit_configured %}
+    <div class="muted small">Merit is not set up on this server; uploads happen where it is.</div>
+    {% else %}
+    <div class="muted small">Goes to Merit on the next automatic pass, or upload it now.</div>
+    {% endif %}
+  </div>
+  {% if can_approve and merit_configured and not g.blockers %}
+    {% if g.attempt and g.attempt.status in ("failed", "pending") %}
+    {{ upload_form(true, "Force upload", "Upload again? If Merit already holds an inspection from the earlier attempt, this creates a second one.") }}
+    {% elif not g.attempt %}
+    {{ upload_form(false, "Upload now", "Send these approved sheets to Merit now? This creates an inspection the client can see.") }}
+    {% endif %}
+  {% endif %}
+  {% endif %}
+</div>
+{% endif %}
