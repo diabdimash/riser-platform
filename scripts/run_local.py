@@ -19,4 +19,7 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("WEB_PASSWORD_LOGIN", "1")
 
 if __name__ == "__main__":
+    # uvicorn announces 127.0.0.1; the pages live at localhost (see
+    # PUBLIC_BASE_URL), and 127.0.0.1 now redirects there anyway.
+    print("\n  Open http://localhost:8000 in your browser.\n", flush=True)
     uvicorn.run("app.main:app", host="127.0.0.1", port=8000, env_file=str(ROOT / ".env"))

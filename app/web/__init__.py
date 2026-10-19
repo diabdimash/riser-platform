@@ -7,14 +7,14 @@ the page guards' refusals into pages — sign-in, "not found", "not allowed".
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from .merit import router as merit_router
-from .pages import LoginRequired, PageForbidden, PageNotFound, page, router
+from .pages import LoginRequired, PageForbidden, PageNotFound, page, public_base_url, router
 from .review import router as review_router
 
 STATIC = Path(__file__).parent / "static"
@@ -37,6 +37,24 @@ def install(app) -> None:
         took = (time.perf_counter() - started) * 1000
         response.headers["Server-Timing"] = f"app;dur={took:.0f}"
         return response
+
+    @app.middleware("http")
+    async def _one_address(request: Request, call_next):
+        # The pages live at one address, PUBLIC_BASE_URL. Opened at another
+        # (127.0.0.1 for localhost, the host's own name for a custom domain)
+        # the session cookies would not be there and every form would be
+        # refused as coming from another site. So go to the right address
+        # first. Pages only: the API and the health check are not browsed.
+        base = public_base_url()
+        path = request.url.path
+        if (
+            request.method in ("GET", "HEAD")
+            and request.url.netloc != urlparse(base).netloc
+            and not path.startswith(("/api/", "/health", "/static/"))
+        ):
+            query = f"?{request.url.query}" if request.url.query else ""
+            return RedirectResponse(f"{base}{path}{query}", status_code=307)
+        return await call_next(request)
 
     @app.exception_handler(LoginRequired)
     async def _login(request: Request, exc: LoginRequired):

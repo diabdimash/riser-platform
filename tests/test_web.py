@@ -263,3 +263,16 @@ def test_text_from_the_photos_is_escaped(client, repo, rig):
 
     assert "<script>alert(1)</script>" not in r.text
     assert "&lt;script&gt;" in r.text
+
+
+def test_a_page_opened_at_another_address_goes_to_the_right_one(sessions):
+    """127.0.0.1 is localhost to a person, not to a cookie or the origin check."""
+    app.dependency_overrides[get_sessions] = lambda: sessions
+    elsewhere = TestClient(app, base_url="http://127.0.0.1:8000", follow_redirects=False)
+
+    r = elsewhere.get("/login?next=/projects")
+
+    assert r.status_code == 307
+    assert r.headers["location"] == "http://localhost:8000/login?next=/projects"
+    assert elsewhere.get("/health").status_code == 200  # not a page: answered where asked
+    app.dependency_overrides.clear()
