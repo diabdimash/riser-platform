@@ -79,22 +79,22 @@
     </form>
     {% endif %}
 
-    {# ======================= photo types ======================= #}
-    <div class="types" role="tablist" aria-label="Photo types">
+    {# The photo, the four types beside it as a strip, the record on the right.
+       One viewer at a time: picking a type in the strip swaps what is shown. #}
+    <div class="review-grid">
+    <div class="filmstrip" role="tablist" aria-label="Photo types" aria-orientation="vertical">
       {% for a in types %}
-      <button type="button" role="tab" class="type-card{% if a.type == selected %} is-active{% endif %}"
-              data-type-tab="{{ a.type }}" aria-selected="{{ 'true' if a.type == selected else 'false' }}">
+      <button type="button" role="tab" class="film{% if a.type == selected %} is-active{% endif %}"
+              data-type-tab="{{ a.type }}" aria-selected="{{ 'true' if a.type == selected else 'false' }}"
+              title="{{ a.type }}: {% if not a.extraction %}not read{% elif a.warning_count %}{{ a.warning_count }} warning{{ 's' if a.warning_count != 1 }}{% else %}{{ a.rows | length }} findings{% endif %}{% if a.extraction and a.extraction.source == 'operator' %}, corrected{% endif %}">
         {% if a.photo and a.photo.drive_file_id %}
         <img src="/projects/{{ project.id }}/photos/{{ a.photo.id }}?size=thumb&v={{ a.photo_version or '' }}" alt="">
-        {% else %}<span class="type-empty">No photo</span>{% endif %}
-        <span class="type-name">{{ a.type }} <span class="unsaved-dot" data-unsaved="{{ a.type }}" hidden title="Unsaved changes">●</span></span>
-        <span class="type-state">
-          {% if not a.extraction %}<span class="state-off">not read</span>
-          {% else %}
-            {% if a.extraction.source == "operator" %}<span class="state-edit">corrected</span>{% endif %}
-            {% if a.warning_count %}<span class="state-warn">{{ a.warning_count }} warning{{ "s" if a.warning_count != 1 }}</span>{% else %}<span class="state-ok">{{ a.rows | length }} findings</span>{% endif %}
-          {% endif %}
-        </span>
+        {% else %}<span class="film-empty">No photo</span>{% endif %}
+        <span class="film-label">{{ a.type }} <span class="unsaved-dot" data-unsaved="{{ a.type }}" hidden title="Unsaved changes">●</span></span>
+        {% if not a.extraction %}<span class="film-mark is-off">not read</span>
+        {% elif a.warning_count %}<span class="film-mark is-warn">{{ a.warning_count }}</span>
+        {% elif a.extraction.source == "operator" %}<span class="film-mark is-edit">edited</span>
+        {% else %}<span class="film-mark is-ok" aria-hidden="true">✓</span>{% endif %}
       </button>
       {% endfor %}
     </div>
@@ -190,7 +190,7 @@
         {% endif %}
 
         <table class="findings">
-          <thead><tr><th>Component</th><th class="num">Cond.</th><th>Marking</th><th>On the sheet</th>{% if can_edit %}<th><span class="sr-only">Remove</span></th>{% endif %}</tr></thead>
+          <thead><tr><th>Component</th><th class="num">Cond.</th><th>Marking, and what the sheet says</th>{% if can_edit %}<th><span class="sr-only">Remove</span></th>{% endif %}</tr></thead>
           <tbody data-rows>
             {% for f in a.rows %}{% include "_finding_row.html" %}{% endfor %}
           </tbody>
@@ -203,6 +203,7 @@
       </div>
     </div>
     {% endfor %}
+    </div>
 
     {% if can_edit %}
     <div class="save-bar" data-save-bar>

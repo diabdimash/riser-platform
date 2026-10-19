@@ -85,6 +85,15 @@
   window.addEventListener("pageshow", updateBulk);
   document.addEventListener("DOMContentLoaded", updateBulk);
 
+  // ---- a file picker says what was picked -----------------------------------
+  document.addEventListener("change", function (e) {
+    if (!e.target.matches || !e.target.matches("[data-file-pick]")) return;
+    var names = e.target.closest("label").querySelector("[data-file-names]");
+    if (!names) return;
+    var files = Array.prototype.map.call(e.target.files || [], function (f) { return f.name; });
+    names.textContent = files.length ? files.join(", ") : "No photos chosen";
+  });
+
   // ---- the sidebar: collapsed to icons or open, as it was left -------------
   document.querySelectorAll("[data-sidebar-toggle]").forEach(function (button) {
     button.addEventListener("click", function () {

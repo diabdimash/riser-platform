@@ -6,7 +6,8 @@
     <input type="text" name="{{ a.type }}::lines" form="joint-form" value="{{ f.raw_text if f else '' }}"
            placeholder="e.g. K-3# PIT SG IW A" aria-label="Marking" autocomplete="off" spellcheck="false">
     {% else %}<span class="mono">{{ f.raw_text if f else '' }}</span>{% endif %}
+    {# What the sheet will say, under the marking it comes from. #}
+    <div class="notes" data-cell="notes">{% if f %}{{ f.notes }}{% for w in f.warnings %}<span class="row-warn">{{ w }}</span>{% endfor %}{% endif %}</div>
   </td>
-  <td class="notes" data-cell="notes">{% if f %}{{ f.notes }}{% for w in f.warnings %}<span class="row-warn">{{ w }}</span>{% endfor %}{% endif %}</td>
   {% if can_edit %}<td class="row-actions"><button type="button" class="icon-button" data-remove-row title="Remove this finding" aria-label="Remove this finding">×</button></td>{% endif %}
 </tr>

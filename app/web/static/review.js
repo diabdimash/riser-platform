@@ -370,6 +370,7 @@
   window.addEventListener("resize", function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(fitAll, 120); });
   // Fit each sheet as it arrives and whenever its tab is shown.
   new MutationObserver(function () { fitAll(); }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden", "class"] });
+  fitAll();  // sheets drawn with the page (test mode) are there already
 
   // ---- joint list filter -------------------------------------------------------
   var filter = $("[data-rail-filter]");

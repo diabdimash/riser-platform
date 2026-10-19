@@ -448,26 +448,51 @@ table.joints { table-layout: fixed; min-width: 980px; }
 .tab.is-active { color: var(--text); border-bottom-color: var(--text); }
 
 /* the four photos of a joint */
-.types { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
-.type-card {
-  display: grid; grid-template-columns: 72px 1fr; grid-template-rows: auto auto; column-gap: 10px;
-  align-items: center; padding: 6px; text-align: left; font: inherit; cursor: pointer;
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+/* The photo with its four types as a strip beside it, then the record. Each
+   type's workspace dissolves into this grid, so only the shown one takes a
+   place in it. */
+.review-grid {
+  display: grid; grid-template-columns: minmax(0, 5fr) 112px minmax(0, 7fr);
+  column-gap: 12px; margin-bottom: 24px; align-items: start;
 }
-.type-card:hover { border-color: var(--line-strong); background: var(--gray-3); }
-.type-card.is-active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: var(--accent-faint); }
-.type-card img, .type-empty { grid-row: 1 / 3; width: 72px; height: 52px; object-fit: cover; border-radius: 6px; background: var(--gray-4); }
-.type-empty { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 11px; }
-.type-name { font-weight: 600; align-self: end; }
-.type-state { font-size: 12px; align-self: start; display: flex; gap: 6px; flex-wrap: wrap; }
+.workspace { display: contents; }
+.workspace[hidden] { display: none; }
+.review-grid .photo-col { grid-column: 1; grid-row: 1; }
+.review-grid .record-col { grid-column: 3; grid-row: 1; margin-left: 8px; }
+.filmstrip {
+  grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--header) + 12px);
+  display: flex; flex-direction: column; gap: 6px; padding: 6px;
+  height: min(62vh, 620px); overflow-y: auto; border-radius: var(--radius); background: #1d2128;
+}
+.film {
+  position: relative; flex: none; display: block; width: 100%; aspect-ratio: 4 / 3; padding: 0;
+  border: 2px solid transparent; border-radius: 6px; overflow: hidden; cursor: pointer;
+  background: #2a2f38; font: inherit; color: #fff;
+}
+.film:hover { border-color: rgba(255, 255, 255, .35); }
+.film.is-active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.film img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.film-empty { display: flex; align-items: center; justify-content: center; height: 100%; font-size: 11px; color: #9aa1ab; }
+.film-label {
+  position: absolute; left: 0; bottom: 0; padding: 2px 6px; border-top-right-radius: 5px;
+  background: rgba(0, 0, 0, .65); font-size: 11px; font-weight: 600; letter-spacing: .02em;
+}
+.film-label .unsaved-dot { color: #ffb84d; }
+.film-mark {
+  position: absolute; top: 4px; right: 4px; min-width: 18px; height: 18px; padding: 0 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 999px; font-size: 10.5px; font-weight: 700; line-height: 1;
+}
+.film-mark.is-warn { background: #f59e0b; color: #1d2128; }
+.film-mark.is-ok { background: rgba(22, 163, 74, .92); color: #fff; }
+.film-mark.is-edit { background: rgba(124, 102, 220, .95); color: #fff; font-weight: 600; }
+.film-mark.is-off { background: rgba(0, 0, 0, .6); color: #cfd4da; font-weight: 500; }
 .state-off { color: var(--muted); }
 .state-ok { color: var(--good); }
 .state-warn { color: var(--warn); font-weight: 600; }
 .state-edit { color: var(--wait); }
 
-/* workspace: photo beside its record */
-.workspace { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px; margin-bottom: 24px; align-items: start; }
-.workspace[hidden] { display: none; }
+/* the photo column and the record column */
 .photo-col { position: sticky; top: calc(var(--header) + 12px); }
 .viewer {
   position: relative; overflow: hidden; height: min(62vh, 620px); border-radius: var(--radius);
@@ -514,11 +539,12 @@ table.joints { table-layout: fixed; min-width: 980px; }
 
 table.findings { border: 1px solid var(--line); border-radius: var(--radius); overflow: clip; }
 .findings td { padding: 6px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
-.findings .comp { white-space: nowrap; font-weight: 500; width: 1%; padding-top: 11px; }
+.findings .comp { font-weight: 500; width: 132px; padding-top: 11px; }
 .findings td.num { padding-top: 10px; }
-.findings .marking { width: 40%; min-width: 200px; }
+.findings .marking { min-width: 180px; }
 .findings .marking input { width: 100%; height: 30px; font-family: "DM Mono", ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; }
-.findings .notes { font-size: 12.5px; color: var(--text); line-height: 1.45; padding-top: 9px; }
+.findings .notes { font-size: 12.5px; color: var(--text); line-height: 1.45; margin-top: 4px; }
+.findings .notes:empty { display: none; }
 .row-warn { display: block; margin-top: 3px; color: var(--warn); font-size: 12px; }
 .unknown { color: var(--bad); font-style: italic; font-weight: 500; }
 .row-actions { width: 1%; }
@@ -635,24 +661,62 @@ table.excel-grid { border-collapse: collapse; table-layout: fixed; font-size: 11
 .alert-thumb { width: 56px; height: 42px; object-fit: cover; border-radius: 4px; display: block; }
 .alerts td { vertical-align: middle; }
 
-.scratch-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 0 16px; }
-.scratch-card { max-width: none; }
-.scratch-head { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 10px; }
-.scratch-head img { width: 140px; height: 105px; object-fit: cover; border-radius: 6px; }
-.scratch-head h3 { margin: 0 0 6px; }
-.scratch-card textarea { width: 100%; font-size: 12.5px; }
+/* Test mode: controls on the left, the photos and sheets on the right. */
+.page:has(> .test-layout) { padding: 0; }
+.test-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: calc(100vh - var(--header) - 16px); }
+.test-panel {
+  border-right: 1px solid var(--line); background: var(--surface-soft); padding: 16px;
+  display: flex; flex-direction: column; gap: 18px;
+  position: sticky; top: var(--header); align-self: start; max-height: calc(100vh - var(--header) - 16px); overflow-y: auto;
+}
+.panel-block { display: flex; flex-direction: column; gap: 10px; }
+.panel-block h2 { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.panel-block .field { max-width: none; }
+.panel-block form { margin: 0; }
+.file-pick { display: flex; flex-direction: column; gap: 6px; font-weight: 400; cursor: pointer; }
+.file-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.file-pick-button {
+  display: flex; align-items: center; justify-content: center; height: 64px; border-radius: var(--radius);
+  border: 1px dashed var(--line-strong); background: var(--surface); color: var(--accent-text); font-weight: 500;
+}
+.file-pick:hover .file-pick-button { border-color: var(--accent); background: var(--accent-faint); }
+.file-pick input:focus-visible + .file-pick-button { outline: 2px solid var(--accent); outline-offset: 1px; }
+.file-pick-names { overflow-wrap: anywhere; }
+.hint-box { padding: 10px 12px; border-radius: var(--radius); background: var(--gray-3); border: 1px solid var(--line); font-size: 12px; color: var(--muted); line-height: 1.5; }
+.hint-box strong { color: var(--text); display: block; margin-bottom: 2px; }
+.test-work { padding: 16px 24px 48px; min-width: 0; }
+.test-empty { margin-top: 8px; padding: 64px 24px; }
+.info-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.info-pill {
+  display: inline-flex; flex-direction: row; align-items: center; gap: 6px; height: 30px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 12.5px; font-weight: 400;
+}
+.info-pill > span:first-child { color: var(--muted); }
+.info-pill select { height: 24px; border: 0; padding: 0 2px; font-weight: 600; background: transparent; }
+.lines-field { margin-top: 14px; max-width: none; }
+.lines-field > span { font-size: 12.5px; color: var(--muted); font-weight: 400; }
+.lines-field textarea { width: 100%; font-size: 12.5px; }
+.test-work .sheets { margin-top: 8px; }
 
 /* narrower desktop windows: photo above its record; the joints table
    scrolls sideways rather than squeezing its columns (its header then
    stops sticking, which a short window can live with). */
+@media (max-width: 1100px) {
+  .test-layout { grid-template-columns: minmax(0, 1fr); }
+  .test-panel { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+}
 @media (max-width: 1240px) {
   .table-wrap#joints { overflow-x: auto; }
   .table-wrap#joints .joints th { position: static; }
-  .workspace { grid-template-columns: minmax(0, 1fr); }
   .photo-col { position: static; }
   .viewer { height: 460px; }
   .details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .types { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* The strip runs across, above the photo. */
+  .review-grid { grid-template-columns: minmax(0, 1fr); row-gap: 14px; }
+  .filmstrip { grid-column: 1; grid-row: 1; position: static; flex-direction: row; height: auto; overflow-x: auto; }
+  .film { flex: 1 1 0; min-width: 96px; max-width: 160px; }
+  .review-grid .photo-col { grid-column: 1; grid-row: 2; }
+  .review-grid .record-col { grid-column: 1; grid-row: 3; margin-left: 0; }
 }
 
 /* ======================= smoothness ======================= */
@@ -662,7 +726,7 @@ table.excel-grid { border-collapse: collapse; table-layout: fixed; font-size: 11
    runs (html.js), so a page without it still shows every image. */
 .js img { transition: opacity .2s ease-out; }
 .js img:not(.is-loaded) { opacity: 0; }
-.workspace:not([hidden]) { animation: fade-in .15s ease-out; }
+.workspace:not([hidden]) > * { animation: fade-in .15s ease-out; }
 .viewer img { transition: transform .12s ease-out, opacity .2s ease-out; }
 .viewer.is-dragging img { transition: opacity .2s ease-out; }
 
@@ -682,6 +746,6 @@ table.excel-grid { border-collapse: collapse; table-layout: fixed; font-size: 11
 @keyframes nav-progress { from { transform: scaleX(0); } to { transform: scaleX(.85); } }
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
-  .workspace:not([hidden]), .sheet-panel.is-ready { animation: none; }
+  .workspace:not([hidden]) > *, .sheet-panel.is-ready { animation: none; }
   .is-navigating .nav-progress { animation: none; transform: scaleX(.85); }
 }

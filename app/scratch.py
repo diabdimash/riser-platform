@@ -1,8 +1,8 @@
 """Single test mode: try photos without making an inspection record.
 
 A scratchpad (spec decision 5). An editor drops in up to four photos, the
-vision model reads them, they correct what it read, and download the sheets
-it would make. Nothing is saved to the project, nothing enters the audit
+vision model reads them, they correct what it read, see the sheets it would
+make and download them. Nothing is saved to the project, nothing enters the audit
 trail, nothing goes near Merit. Between steps the findings travel in the
 page, not on the server, so there is nothing to clean up and nothing that
 could be mistaken for a joint. The one thing kept is the cost: each reading
@@ -51,7 +51,24 @@ class ScratchPhoto:
     photo_type: str | None
     reading: dict  # the extraction, as the inspection stores one
     rows: list = field(default_factory=list)  # what each finding means
-    thumbnail: bytes = b""  # a small JPEG of the photo, for the page only
+    picture: bytes = b""  # a JPEG of the photo, big enough to read, for the page only
+
+
+@dataclass
+class ScratchSheets:
+    """The sheets the edited readings make, and what could not be made."""
+
+    files: list = field(default_factory=list)  # (sheet_type, filename, xlsx bytes)
+    notes: list = field(default_factory=list)
+
+    def zip(self) -> bytes:
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            for _, filename, content in self.files:
+                z.writestr(filename, content)
+            if self.notes:
+                z.writestr("notes.txt", "\n".join(self.notes) + "\n")
+        return out.getvalue()
 
 
 def read_photos(
@@ -88,7 +105,7 @@ def read_photos(
                 photo_type=ptype,
                 reading=reading,
                 rows=finding_rows(reading.get("findings") or [], ptype, project.riser_model),
-                thumbnail=_thumbnail(image),
+                picture=_picture(image),
             )
         )
     return photos
@@ -96,14 +113,14 @@ def read_photos(
 
 def build_sheets(
     repo: Repository, project_id: str, operator_id: str, edited: list, label: str
-) -> bytes:
-    """A zip of the sheets the edited readings would make.
+) -> ScratchSheets:
+    """The sheets the edited readings would make.
 
     ``edited`` is one ``{"photo_type", "reading", "lines"}`` per photo, as the
     page sends it back. The page is not trusted: every finding goes through
     the domain types again, as a correction from the API does. A line that
     cannot be read stops the build, so it is fixed rather than dropped; a
-    sheet that cannot be made is explained in ``notes.txt`` beside the rest.
+    sheet that cannot be made is explained in the notes beside the rest.
     A line naming no component of the riser model counts as unreadable.
     """
     project, _ = checked_access(repo, project_id, operator_id, "editor")
@@ -116,12 +133,8 @@ def build_sheets(
             notes.append(f"Two photos were marked {ptype}; the first was used.")
             continue
         reading = dict(item.get("reading") or {})
-        try:
-            current = [finding_to_dict(finding_from_dict(f)) for f in reading.get("findings") or []]
-        except Exception:
-            current = []
         findings, errors = findings_from_lines(
-            item.get("lines") or [], project.riser_model, current
+            item.get("lines") or [], project.riser_model, _checked_findings(reading)
         )
         problems += [f"{ptype}: {line}: {message}" for line, message in errors]
         # A line naming no component of this riser model would vanish from
@@ -145,19 +158,31 @@ def build_sheets(
         result = process_joint(by_type, project.riser_model, Path(tmp), label)
         if not result.written:
             raise ValueError("No sheets could be built: " + "; ".join(result.errors))
-        out = io.BytesIO()
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-            for written in result.written:
-                z.writestr(written.filename, written.path.read_bytes())
-            notes += list(result.errors)
-            if notes:
-                z.writestr("notes.txt", "\n".join(notes) + "\n")
-    return out.getvalue()
+        files = [(w.sheet_type, w.filename, w.path.read_bytes()) for w in result.written]
+    return ScratchSheets(files=files, notes=notes + list(result.errors))
 
 
-def _thumbnail(image) -> bytes:
+def explain_lines(riser_model: str, photo_type, reading: dict, lines: list) -> list:
+    """What each line means and would put on the sheet, as the page shows
+    it. A line that cannot be read is left out here; building says why."""
+    findings, _ = findings_from_lines(lines, riser_model, _checked_findings(reading))
+    return finding_rows(findings, normalise_photo_type(photo_type), riser_model)
+
+
+def _checked_findings(reading: dict) -> list:
+    """The reading's findings through the domain types again: the page that
+    sent them back is not trusted."""
+    try:
+        return [finding_to_dict(finding_from_dict(f)) for f in reading.get("findings") or []]
+    except Exception:
+        return []
+
+
+def _picture(image) -> bytes:
+    """Big enough to read the markings when zoomed, small enough to travel
+    in the page (it is sent back with every build)."""
     small = image.convert("RGB")
-    small.thumbnail((360, 360))
+    small.thumbnail((1400, 1400))
     out = io.BytesIO()
-    small.save(out, format="JPEG", quality=75)
+    small.save(out, format="JPEG", quality=78)
     return out.getvalue()

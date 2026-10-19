@@ -1,5 +1,6 @@
 """Single test mode: read, correct, download - and nothing kept but the cost."""
 
+import base64
 import io
 import zipfile
 
@@ -63,7 +64,7 @@ def test_reading_keeps_nothing_but_the_cost(repo, project):
     )
 
     assert [p.photo_type for p in photos] == ["BOX", "PIN", "RH BOX", "RH PIN"]
-    assert all(p.rows and p.thumbnail[:2] == b"\xff\xd8" for p in photos)  # a JPEG
+    assert all(p.rows and p.picture[:2] == b"\xff\xd8" for p in photos)  # a JPEG
     assert _nothing_kept(repo)
     assert repo.vision_spend == [
         {
@@ -81,9 +82,9 @@ def test_the_sheets_are_built_from_the_corrected_lines(repo, project):
     )
     edited = _edited(photos)
 
-    data = scratch.build_sheets(repo, project.id, "op-editor", edited, "PAR 9")
+    sheets = scratch.build_sheets(repo, project.id, "op-editor", edited, "PAR 9")
 
-    names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+    names = zipfile.ZipFile(io.BytesIO(sheets.zip())).namelist()
     assert {"BOX_PAR_9.xlsx", "PIN_PAR_9.xlsx"} <= set(names)
     assert _nothing_kept(repo)
 
@@ -91,10 +92,12 @@ def test_the_sheets_are_built_from_the_corrected_lines(repo, project):
 def test_a_sheet_that_cannot_be_made_is_explained_beside_the_rest(repo, project):
     photos = scratch.read_photos(repo, ByWidth(), project.id, "op-editor", _uploads("BOX", "BOX"))
 
-    data = scratch.build_sheets(repo, project.id, "op-editor", _edited(photos), "T1")
+    sheets = scratch.build_sheets(repo, project.id, "op-editor", _edited(photos), "T1")
 
-    archive = zipfile.ZipFile(io.BytesIO(data))
-    assert "Two photos were marked BOX" in archive.read("notes.txt").decode()
+    archive = zipfile.ZipFile(io.BytesIO(sheets.zip()))
+    notes = archive.read("notes.txt").decode()
+    assert "Two photos were marked BOX" in notes
+    assert "\\n" not in notes  # real line breaks, not the two characters
 
 
 def test_a_line_that_cannot_be_read_stops_the_build(repo, project):
@@ -172,10 +175,16 @@ def test_the_page_reads_shows_and_downloads(client, repo, project):
         form[f"{i}::type"] = t
         form[f"{i}::reading"] = "{}"
         form[f"{i}::lines"] = "K-4# PIT SG OW B" if t == "BOX" else ""
-    download = _as(client, "op-editor").post(f"{base}/sheets", data=form, headers=SAME_SITE)
+    built = _as(client, "op-editor").post(f"{base}/sheets", data=form, headers=SAME_SITE)
 
-    assert download.status_code == 200 and download.content[:2] == b"PK"
-    assert 'filename="test_J1.zip"' in download.headers["content-disposition"]
+    # The sheets come back in the page: shown, and each one downloadable.
+    assert built.status_code == 200
+    assert 'data-sheet-tab="BOX"' in built.text and 'class="excel-grid"' in built.text
+    assert 'download="test_J1.zip"' in built.text and 'download="BOX_J1.xlsx"' in built.text
+    assert "Build sheets again" in built.text and "PIT" in built.text  # the line, explained
+    archive = built.text.split('href="data:application/zip;base64,')[1].split('"')[0]
+    names = zipfile.ZipFile(io.BytesIO(base64.b64decode(archive))).namelist()
+    assert "BOX_J1.xlsx" in names
     assert _nothing_kept(repo)
 
 

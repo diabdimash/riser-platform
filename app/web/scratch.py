@@ -1,17 +1,19 @@
-"""Single test mode on the pages: upload, read, correct, download.
+"""Single test mode on the pages: upload, read, correct, see the sheets.
 
 The rules are ``app.scratch``. Nothing is kept between the steps on the
-server: each card on the page carries its photo's reading (and a small
-picture) in the form, and building the sheets sends it all back.
+server: each photo on the page carries its reading (and its picture) in the
+form, and building the sheets sends it all back. The sheets come back in the
+page itself, shown and ready to download, so there is nothing to fetch later.
 """
 
 from __future__ import annotations
 
 import base64
 import json
+import re
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse
 from starlette.concurrency import run_in_threadpool
 
 from lib.vision import VisionExtractorError
@@ -21,12 +23,17 @@ from ..access import Operator
 from ..deps import get_extractor, get_repository
 from ..inspection.joint import PHOTO_TYPES
 from ..repository import Repository
-from .pages import page, require_page_role, same_origin, web_operator
+from .pages import PageNotFound, page, require_page_role, same_origin, web_operator
+from .xlsx_grid import xlsx_grid_html
 
 router = APIRouter(include_in_schema=False)
 
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
 
 def _page(request, repo, project_id, operator, status_code=200, **context):
+    context.setdefault("cards", [])
+    context.setdefault("sheets", None)
     return page(
         request,
         "test_mode.html",
@@ -40,16 +47,17 @@ def _page(request, repo, project_id, operator, status_code=200, **context):
     )
 
 
-def _card(filename, photo_type, reading, rows, thumbnail_b64) -> dict:
+def _card(filename, photo_type, reading, lines, rows, picture_b64) -> dict:
     """What the page shows of one photo, and sends back."""
     return {
         "filename": filename,
         "photo_type": photo_type,
         "reading": json.dumps(reading),
-        "lines": "\n".join(f.get("raw_text") or "" for f in reading.get("findings") or []),
+        "details": reading,
+        "lines": "\n".join(lines),
         "rows": rows,
         "warnings": reading.get("warnings") or [],
-        "thumb": thumbnail_b64,
+        "picture": picture_b64,
     }
 
 
@@ -61,7 +69,7 @@ def test_mode(
     repo: Repository = Depends(get_repository),
 ):
     require_page_role(repo, project_id, operator, "editor")
-    return _page(request, repo, project_id, operator, cards=[])
+    return _page(request, repo, project_id, operator)
 
 
 @router.post("/projects/{project_id}/test-mode/read", response_class=HTMLResponse)
@@ -81,17 +89,18 @@ async def read(
             scratch.read_photos, repo, extractor, project_id, operator.id, uploads
         )
     except ValueError as e:
-        return _page(request, repo, project_id, operator, 422, cards=[], error=str(e))
+        return _page(request, repo, project_id, operator, 422, error=str(e))
     except VisionExtractorError as e:
         message = f"The vision model could not read a photo: {e}"
-        return _page(request, repo, project_id, operator, 502, cards=[], error=message)
+        return _page(request, repo, project_id, operator, 502, error=message)
     cards = [
         _card(
             p.filename,
             p.photo_type,
             p.reading,
+            [f.get("raw_text") or "" for f in p.reading.get("findings") or []],
             p.rows,
-            base64.b64encode(p.thumbnail).decode("ascii"),
+            base64.b64encode(p.picture).decode("ascii"),
         )
         for p in read
     ]
@@ -99,7 +108,7 @@ async def read(
     return _page(request, repo, project_id, operator, cards=cards, label=label or "TEST")
 
 
-@router.post("/projects/{project_id}/test-mode/sheets")
+@router.post("/projects/{project_id}/test-mode/sheets", response_class=HTMLResponse)
 async def sheets(
     request: Request,
     project_id: str,
@@ -108,6 +117,9 @@ async def sheets(
     _=Depends(same_origin),
 ):
     require_page_role(repo, project_id, operator, "editor")
+    project = repo.get_project(project_id)
+    if project is None:  # removed between the role check and now
+        raise PageNotFound()
     form = await request.form()
     cards, edited = [], []
     try:
@@ -119,26 +131,54 @@ async def sheets(
             reading = json.loads(str(form.get(f"{i}::reading") or "{}"))
         except ValueError:
             reading = {}
+        if not isinstance(reading, dict):
+            reading = {}
         photo_type = str(form.get(f"{i}::type") or "")
         lines = str(form.get(f"{i}::lines") or "").splitlines()
         edited.append({"photo_type": photo_type, "reading": reading, "lines": lines})
-        cards.append(
-            {
-                **_card(str(form.get(f"{i}::filename") or ""), photo_type, reading, [], ""),
-                "lines": "\n".join(lines),
-                "thumb": str(form.get(f"{i}::thumb") or ""),
-            }
-        )
+        rows = scratch.explain_lines(project.riser_model, photo_type, reading, lines)
+        filename = str(form.get(f"{i}::filename") or "")
+        picture = str(form.get(f"{i}::picture") or "")
+        cards.append(_card(filename, photo_type, reading, lines, rows, picture))
     label = str(form.get("label") or "TEST")
+    shown = int(str(form.get("shown") or 0)) if str(form.get("shown") or "").isdigit() else 0
     try:
-        data = scratch.build_sheets(repo, project_id, operator.id, edited, label)
+        built = scratch.build_sheets(repo, project_id, operator.id, edited, label)
     except ValueError as e:
         # The page again, as the editor left it, to fix what is wrong.
         return _page(
-            request, repo, project_id, operator, 422, cards=cards, label=label, error=str(e)
+            request,
+            repo,
+            project_id,
+            operator,
+            422,
+            cards=cards,
+            label=label,
+            shown=shown,
+            error=str(e),
         )
-    return Response(
-        data,
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="test_{label}.zip"'},
+    sheets = [
+        {
+            "type": sheet_type,
+            "filename": filename,
+            "grid": xlsx_grid_html(content),
+            "href": f"data:{XLSX};base64," + base64.b64encode(content).decode("ascii"),
+        }
+        for sheet_type, filename, content in built.files
+    ]
+    archive = {
+        "filename": "test_" + (re.sub(r"[^A-Za-z0-9._-]", "_", label.strip()) or "TEST") + ".zip",
+        "href": "data:application/zip;base64," + base64.b64encode(built.zip()).decode("ascii"),
+    }
+    return _page(
+        request,
+        repo,
+        project_id,
+        operator,
+        cards=cards,
+        label=label,
+        shown=shown,
+        sheets=sheets,
+        archive=archive,
+        notes=built.notes,
     )

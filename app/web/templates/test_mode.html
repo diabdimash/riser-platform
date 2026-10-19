@@ -1,67 +1,182 @@
 {% set active_page = "test" %}
 {% extends "base.html" %}
 {% block title %}Test mode · {{ project.name }}{% endblock %}
+{% block scripts %}<script src="/static/review.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block crumbs %}<a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>Test mode</span>{% endblock %}
 {% block content %}
 {% set base = "/projects/" ~ project.id ~ "/test-mode" %}
-<p class="page-intro">Try photos without making an inspection record. Nothing here is saved to {{ project.name }}, recorded in its history, or sent to Merit. Each reading uses the vision model and is logged against you.</p>
+{% set shown = shown or 0 %}
+<div class="test-layout">
 
-{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+  {# ======================= the controls ======================= #}
+  <aside class="test-panel">
+    <section class="panel-block">
+      <h2>1. Photos</h2>
+      <form method="post" action="{{ base }}/read" enctype="multipart/form-data" class="stack"
+            data-confirm="Read these photos with the vision model? Each photo is one request.">
+        <label class="file-pick">
+          <input type="file" name="photos" accept="image/*" multiple required data-file-pick>
+          <span class="file-pick-button">Choose photos</span>
+          <span class="file-pick-names muted small" data-file-names>Up to {{ MAX_PHOTOS }}: one joint's BOX, PIN, RH BOX, RH PIN</span>
+        </label>
+        <button class="button button-primary button-wide" type="submit" data-busy="Reading… about 10 seconds a photo">Read photos</button>
+      </form>
+    </section>
 
-<section class="settings-section">
-  <form method="post" action="{{ base }}/read" enctype="multipart/form-data" class="upload-form"
-        data-confirm="Read these photos with the vision model? Each photo is one request.">
-    <input type="file" name="photos" accept="image/*" multiple required aria-label="Photos, up to {{ MAX_PHOTOS }}">
-    <button class="button button-primary" type="submit" data-busy="Reading… about 10 seconds a photo">Read photos</button>
-  </form>
-  <p class="muted small">Up to {{ MAX_PHOTOS }} photos: one joint's BOX, PIN, RH BOX and RH PIN. {{ project.riser_model }} sheets.</p>
-</section>
+    {% if cards %}
+    <section class="panel-block">
+      <h2>2. Sheets</h2>
+      <label class="field">
+        <span>Joint number for the sheets</span>
+        <input type="text" name="label" value="{{ label }}" form="test-form" autocomplete="off" spellcheck="false">
+      </label>
+      <button class="button button-wide{% if not sheets %} button-primary{% endif %}" type="submit" form="test-form" data-busy="Building…">
+        {{ "Build sheets again" if sheets else "Build sheets" }}</button>
+      {% if sheets %}
+      <a class="button button-primary button-wide" href="{{ archive.href }}" download="{{ archive.filename }}">Download all (.zip)</a>
+      {% endif %}
+    </section>
+    {% endif %}
 
-{% if cards %}
-<form method="post" action="{{ base }}/sheets" data-download>
-  <input type="hidden" name="count" value="{{ cards | length }}">
-  <div class="scratch-cards">
-    {% for c in cards %}{% set i = loop.index0 %}
-    <section class="settings-section scratch-card">
-      <input type="hidden" name="{{ i }}::reading" value="{{ c.reading }}">
-      <input type="hidden" name="{{ i }}::thumb" value="{{ c.thumb }}">
-      <input type="hidden" name="{{ i }}::filename" value="{{ c.filename }}">
-      <div class="scratch-head">
-        {% if c.thumb %}<img src="data:image/jpeg;base64,{{ c.thumb }}" alt="{{ c.filename }}">{% endif %}
-        <div>
-          <h3 class="mono small">{{ c.filename }}</h3>
-          <label class="field">
-            <span>Type</span>
-            <select name="{{ i }}::type">
-              <option value=""{% if not c.photo_type %} selected{% endif %}>Not known — leave out</option>
-              {% for t in PHOTO_TYPES %}<option value="{{ t }}"{% if t == c.photo_type %} selected{% endif %}>{{ t }}</option>{% endfor %}
-            </select>
+    <section class="panel-block">
+      {% if cards %}<a class="button button-ghost button-wide" href="{{ base }}">Clear and start over</a>{% endif %}
+      <div class="hint-box">
+        <strong>Nothing here is saved.</strong>
+        Not to {{ project.name }}, not to its history, not to Merit. Each photo read is one vision-model request, logged against you.
+        Sheets use the {{ project.riser_model }} template.
+      </div>
+    </section>
+  </aside>
+
+  {# ======================= the work ======================= #}
+  <section class="test-work">
+    {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+    {% if not cards %}
+    <div class="empty test-empty">
+      <p><strong>Choose up to {{ MAX_PHOTOS }} photos of one joint and read them.</strong></p>
+      <p>You see what the vision model read, correct it, and build the sheets it would make, here, without creating a joint.</p>
+    </div>
+    {% else %}
+    <form id="test-form" method="post" action="{{ base }}/sheets">
+      <input type="hidden" name="count" value="{{ cards | length }}">
+      <input type="hidden" name="shown" value="{{ shown }}" data-shown-type>
+    </form>
+
+    <div class="review-grid">
+      <div class="filmstrip" role="tablist" aria-label="Photos" aria-orientation="vertical">
+        {% for c in cards %}{% set i = loop.index0 %}
+        <button type="button" role="tab" class="film{% if i == shown %} is-active{% endif %}" data-type-tab="{{ i }}"
+                aria-selected="{{ 'true' if i == shown else 'false' }}" title="{{ c.filename }}">
+          {% if c.picture %}<img src="data:image/jpeg;base64,{{ c.picture }}" alt="">{% else %}<span class="film-empty">No picture</span>{% endif %}
+          <span class="film-label">{{ c.photo_type or "Type?" }}</span>
+          {% if c.warnings %}<span class="film-mark is-warn">{{ c.warnings | length }}</span>{% else %}<span class="film-mark is-ok" aria-hidden="true">✓</span>{% endif %}
+        </button>
+        {% endfor %}
+      </div>
+
+      {% for c in cards %}{% set i = loop.index0 %}{% set d = c.details %}
+      <div class="workspace" data-type-panel="{{ i }}"{% if i != shown %} hidden{% endif %}>
+        <input type="hidden" name="{{ i }}::reading" value="{{ c.reading }}" form="test-form">
+        <input type="hidden" name="{{ i }}::picture" value="{{ c.picture }}" form="test-form">
+        <input type="hidden" name="{{ i }}::filename" value="{{ c.filename }}" form="test-form">
+
+        <div class="photo-col">
+          {% if c.picture %}
+          <div class="viewer" data-viewer>
+            <img src="data:image/jpeg;base64,{{ c.picture }}" alt="{{ c.filename }}" draggable="false">
+            <div class="viewer-tools" role="toolbar" aria-label="Photo tools">
+              <button type="button" data-zoom="left" title="Rotate left">⟲</button>
+              <button type="button" data-zoom="right" title="Rotate right">⟳</button>
+              <span class="tool-gap"></span>
+              <button type="button" data-zoom="out" title="Zoom out">−</button>
+              <button type="button" data-zoom="in" title="Zoom in">+</button>
+              <button type="button" data-zoom="reset" title="Fit to frame">Fit</button>
+              <button type="button" data-zoom="full" title="Full screen">⛶</button>
+            </div>
+            {% if cards | length > 1 %}
+            <button type="button" class="step step-prev" data-step="-1" title="Previous photo" aria-label="Previous photo">‹</button>
+            <button type="button" class="step step-next" data-step="1" title="Next photo" aria-label="Next photo">›</button>
+            {% endif %}
+            <span class="counter">{{ loop.index }} / {{ cards | length }}</span>
+          </div>
+          {% else %}
+          <div class="viewer viewer-empty"><p>No picture.</p></div>
+          {% endif %}
+          <p class="muted tiny mono">{{ c.filename }}</p>
+        </div>
+
+        <div class="record-col">
+          <div class="info-pills">
+            <label class="info-pill"><span>Type</span>
+              <select name="{{ i }}::type" form="test-form">
+                <option value=""{% if not c.photo_type %} selected{% endif %}>Not known: leave out</option>
+                {% for t in PHOTO_TYPES %}<option value="{{ t }}"{% if t == c.photo_type %} selected{% endif %}>{{ t }}</option>{% endfor %}
+              </select>
+            </label>
+            <span class="info-pill"><span>Joint #</span> <strong class="mono">{{ d.joint_number or "—" }}</strong></span>
+            <span class="info-pill"><span>RFID</span> <strong>{% if d.rfid_present == true %}Present{% elif d.rfid_present == false %}Missing{% else %}Not visible{% endif %}</strong></span>
+            <span class="info-pill"><span>Signature</span> <strong>{{ d.signature or "None" }}</strong></span>
+          </div>
+
+          {% if c.warnings %}
+          <div class="warnings" role="note">
+            <strong>{{ c.warnings | length }} warning{{ "s" if c.warnings | length != 1 }} to check against the photo</strong>
+            <ul>{% for w in c.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+          </div>
+          {% endif %}
+
+          {% if c.rows %}
+          <table class="findings">
+            <thead><tr><th>Component</th><th class="num">Cond.</th><th>Marking, and what the sheet says</th></tr></thead>
+            <tbody>
+              {% for r in c.rows %}
+              <tr>
+                <td class="comp">{% if r.recognised %}{{ r.component_name }}{% else %}<span class="unknown">Unrecognised</span>{% endif %}</td>
+                <td class="num">{% if r.condition is not none %}<span class="cond cond-{{ r.condition }}">{{ r.condition }}</span>{% endif %}</td>
+                <td class="marking"><span class="mono">{{ r.raw_text }}</span>
+                  <div class="notes">{{ r.notes }}{% for w in r.warnings %}<span class="row-warn">{{ w }}</span>{% endfor %}</div></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% else %}
+          <p class="muted">No findings read from this photo.</p>
+          {% endif %}
+
+          <label class="field lines-field">
+            <span>Correct the markings: one per line, as the inspector wrote them. Then build the sheets again.</span>
+            <textarea name="{{ i }}::lines" rows="{{ [c.lines.count('\n') + 2, 4] | max }}" class="mono" form="test-form" spellcheck="false">{{ c.lines }}</textarea>
           </label>
         </div>
       </div>
-      <label class="field">
-        <span>Findings, one per line, as the inspector wrote them</span>
-        <textarea name="{{ i }}::lines" rows="{{ [c.lines.count('\n') + 2, 4] | max }}" class="mono">{{ c.lines }}</textarea>
-      </label>
-      {% if c.rows %}
-      <ul class="plan-list small">
-        {% for r in c.rows %}<li><span class="mono">{{ r.raw_text }}</span> — {{ r.component_name }}{% if r.condition is not none %}, <span class="cond cond-{{ r.condition }}">{{ r.condition }}</span>{% endif %}{% if r.notes %}: <span class="muted">{{ r.notes }}</span>{% endif %}</li>{% endfor %}
-      </ul>
-      {% endif %}
-      {% for w in c.warnings %}<p class="small warn">{{ w }}</p>{% endfor %}
-    </section>
-    {% endfor %}
-  </div>
-  <section class="settings-section">
-    <div class="upload-form">
-      <label class="field" style="max-width: 220px">
-        <span>Joint number for the sheets</span>
-        <input type="text" name="label" value="{{ label }}">
-      </label>
-      <button class="button button-primary" type="submit">Download sheets</button>
+      {% endfor %}
     </div>
-    <p class="muted small">Built from the findings above as you have left them. Change a line and download again as often as you like.</p>
+
+    {# ======================= the sheets ======================= #}
+    {% if sheets %}
+    <section class="sheets">
+      <div class="section-head"><h2>Sheets</h2></div>
+      {% for n in notes %}<p class="small warn">{{ n }}</p>{% endfor %}
+      <nav class="tabs" role="tablist">
+        {% for s in sheets %}<button type="button" class="tab{% if loop.first %} is-active{% endif %}" data-sheet-tab="{{ s.type }}">{{ s.type | replace("_", " ") }}</button>{% endfor %}
+      </nav>
+      {% for s in sheets %}
+      {# Already here: data-loaded keeps the page's script from fetching it. #}
+      <div class="sheet-panel is-ready" data-sheet-panel="{{ s.type }}" data-loaded="1"{% if not loop.first %} hidden{% endif %}>
+        <div class="sheet-meta">
+          <span class="muted small mono">{{ s.filename }}</span>
+          <span class="sheet-tools">
+            <button type="button" class="button button-small" data-fit-toggle title="Switch between fitting the sheet to the page and its actual size">Actual size</button>
+            <a class="button button-small" href="{{ s.href }}" download="{{ s.filename }}">Download .xlsx</a>
+          </span>
+        </div>
+        {{ s.grid | safe }}
+      </div>
+      {% endfor %}
+    </section>
+    {% endif %}
+    {% endif %}
   </section>
-</form>
-{% endif %}
+</div>
 {% endblock %}
