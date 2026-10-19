@@ -283,3 +283,23 @@ def test_the_overview_agrees_with_the_per_joint_reads(repo):
                 bool(sheets) and all(s.approved_at is not None for s in sheets.values())
             ), where
             assert o.merit_status == (uploads[-1].status if uploads else None), where
+
+
+def test_project_settings_and_members_round_trip(repo):
+    user = _a_user(repo)
+
+    def body(r):
+        p = r.create_project("live-settings", "FTH", drive_folder_id="live-settings-folder")
+        assert r.project_for_folder("live-settings-folder").id == p.id
+        assert r.project_for_folder("no-such-folder") is None
+        r.set_project_autonomy(p.id, "autonomous")
+        assert r.get_project(p.id).autonomy == "autonomous"
+        r.add_member(p.id, user, "reviewer")
+        [member] = r.project_members(p.id)
+        assert member["operator_id"] == user and member["role"] == "reviewer"
+        assert member["email"]
+        r.remove_member(p.id, user)
+        assert r.project_members(p.id) == []
+        return True
+
+    assert repo.run_and_roll_back(body)

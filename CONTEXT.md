@@ -204,5 +204,6 @@ vocabulary stays in its adapter (ADR-0002).
 **Drive sync**:
 Keeping the inspection record in step with the photos in Drive (ADR-0007).
 
-**Access**:
-Operators, projects and roles.
+**Projects and access**:
+Projects, their settings and their members; who is asking, and what their
+role lets them do.

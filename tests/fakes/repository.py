@@ -143,6 +143,27 @@ class InMemoryRepository:
             raise ValueError(f"invalid input value for enum project_role: {role!r}")
         self.members[(project_id, operator_id)] = role
 
+    def project_members(self, project_id):
+        emails = self.emails_for([op for (pid, op) in self.members if pid == project_id])
+        return [
+            {"operator_id": op, "email": emails.get(op), "role": role}
+            for (pid, op), role in self.members.items()
+            if pid == project_id
+        ]
+
+    def remove_member(self, project_id, operator_id):
+        self.members.pop((project_id, operator_id), None)
+
+    def project_for_folder(self, drive_folder_id):
+        return next(
+            (p for p in self.projects.values() if p.drive_folder_id == drive_folder_id), None
+        )
+
+    def set_project_autonomy(self, project_id, autonomy):
+        if autonomy not in ("assisted", "autonomous"):
+            raise ValueError(f"invalid input value for enum autonomy: {autonomy!r}")
+        self.projects[project_id] = replace(self.projects[project_id], autonomy=autonomy)
+
     def is_system_admin(self, operator_id):
         return operator_id in self.system_admins
 

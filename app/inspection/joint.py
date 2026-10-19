@@ -10,6 +10,7 @@ repository; this decides whether they may.
 
 from __future__ import annotations
 
+import re
 from functools import cached_property
 
 from lib.notation import parse_photo_type
@@ -36,6 +37,25 @@ def normalise_photo_type(raw) -> str | None:
     # and the core parser only knows the spellings found on painted joints.
     parsed = parse_photo_type((raw or "").replace("_", " "))
     return parsed if parsed in PHOTO_TYPES else None
+
+
+def same_joint(painted: str, folder: str) -> bool:
+    """Whether the number painted on the steel names the folder's joint.
+
+    Spaces, dashes and case are how people write, not what they mean:
+    "PAR 117" on the photo is joint PAR-117. A letter suffix is a different
+    joint (PAR-101 is not PAR-101B), and a bare number matches the folder's
+    number ("117" for PAR-117), which is how inspectors often paint it.
+    """
+
+    def norm(text):
+        return re.sub(r"[^A-Z0-9]", "", (text or "").upper())
+
+    a, b = norm(painted), norm(folder)
+    if a == b:
+        return True
+    digits = re.sub(r"^[A-Z]+", "", b)
+    return a.isdigit() and a == digits
 
 
 class JointNotFound(Exception):

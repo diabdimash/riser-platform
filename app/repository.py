@@ -213,6 +213,18 @@ class Repository(Protocol):
         """
         ...
 
+    def project_members(self, project_id: str) -> list:
+        """``[{"operator_id", "email", "role"}]`` for everyone in the project."""
+        ...
+
+    def remove_member(self, project_id: str, operator_id: str) -> None: ...
+
+    def project_for_folder(self, drive_folder_id: str) -> Project | None:
+        """The project whose Drive folder this is, archived or not."""
+        ...
+
+    def set_project_autonomy(self, project_id: str, autonomy: str) -> None: ...
+
     def add_member(self, project_id: str, operator_id: str, role: str) -> None:
         """Make the operator a member with this role, or change their role.
 

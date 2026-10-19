@@ -63,26 +63,11 @@ def cmd_migrate(args) -> int:
 
 
 def cmd_create_project(args) -> int:
-    from lib.riser_model import get_riser_model
+    from .projects import record_project
 
-    model = get_riser_model(args.model).name  # refuses unknown models
-    repo = _repo()
-    with repo.transaction():
-        project = repo.create_project(
-            args.name, model, autonomy=args.autonomy, drive_folder_id=args.drive_folder
-        )
-        repo.add_audit(
-            event="project.created",
-            actor="system",
-            project_id=project.id,
-            detail={
-                "name": args.name,
-                "riser_model": model,
-                "autonomy": args.autonomy,
-                "drive_folder_id": args.drive_folder,
-                "via": "admin",
-            },
-        )
+    project = record_project(
+        _repo(), args.name, args.model, args.drive_folder, args.autonomy, None, via="admin"
+    )
     print(project.id)
     return 0
 
@@ -100,21 +85,10 @@ def cmd_add_member(args) -> int:
             file=sys.stderr,
         )
         return 1
+    from .projects import record_role
+
     previous = repo.member_role(args.project, operator_id)
-    with repo.transaction():
-        repo.add_member(args.project, operator_id, args.role)
-        repo.add_audit(
-            event="project.member_added",
-            actor="system",
-            project_id=args.project,
-            detail={
-                "operator_id": operator_id,
-                "email": args.email,
-                "role": args.role,
-                "previous_role": previous,
-                "via": "admin",
-            },
-        )
+    record_role(repo, args.project, operator_id, args.role, previous, None, args.email, via="admin")
     print(f"{args.email} ({operator_id}) is now {args.role} on project {args.project}.")
     return 0
 

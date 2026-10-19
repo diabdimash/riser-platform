@@ -67,6 +67,7 @@ CORE = [
     APP / "merit.py",
     APP / "drive_sync.py",
     APP / "access.py",
+    APP / "projects.py",
 ]
 ROLE_NAMES = ("viewer", "editor", "reviewer", "admin")
 
@@ -137,6 +138,11 @@ def _required_roles(node):
     return roles
 
 
+def _checks_system_admin(node):
+    """Creating a project needs a company-wide role, not a project one."""
+    return "is_system_admin(" in ast.unparse(node)
+
+
 def test_every_operator_facing_function_names_its_minimum_role():
     """No default to forget: each says which role it needs, as a literal."""
     missing = [
@@ -153,8 +159,12 @@ def test_every_operator_facing_function_names_its_minimum_role():
             "extract_photo",
             "read_photo",
             "generate_sheets",
+            # The writes behind a checked change; also used by the CLI.
+            "record_project",
+            "record_role",
         )
         and not _required_roles(node)
+        and not _checks_system_admin(node)
     ]
     assert not missing, f"no role check in: {missing}"
 
@@ -171,6 +181,9 @@ def test_changes_need_more_than_a_viewer():
         "set_project_merit_site",
         "set_joint_serial",
         "start_merit_upload",
+        "add_member",
+        "remove_member",
+        "set_project_autonomy",
     )
     lax = [
         n

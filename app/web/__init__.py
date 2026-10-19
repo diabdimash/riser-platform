@@ -16,11 +16,14 @@ from fastapi.staticfiles import StaticFiles
 from .merit import router as merit_router
 from .pages import LoginRequired, PageForbidden, PageNotFound, page, public_base_url, router
 from .review import router as review_router
+from .settings import router as settings_router
 
 STATIC = Path(__file__).parent / "static"
 
 
 def install(app) -> None:
+    # First: its /projects/new would otherwise be read as a project id.
+    app.include_router(settings_router)
     app.include_router(router)
     app.include_router(review_router)
     app.include_router(merit_router)

@@ -289,6 +289,7 @@ CHECKED = [
     APP / "worker" / "processing.py",
     APP / "merit.py",
     APP / "drive_sync.py",
+    APP / "projects.py",
     APP / "admin.py",
 ]
 MUTATORS = (
@@ -304,6 +305,8 @@ MUTATORS = (
     "finish_merit_upload",
     "create_project",
     "add_member",
+    "remove_member",
+    "set_project_autonomy",
 )
 
 

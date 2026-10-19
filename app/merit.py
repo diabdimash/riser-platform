@@ -38,7 +38,7 @@ from lib.merit.payload import RISER_TYPE_FOR_MODEL, build_merit_payload
 from lib.riser_model import get_riser_model
 from lib.writer import read_filled_sheet
 
-from .access import ProjectNotFound, checked_access, require_role
+from .access import ProjectNotFound, require_role
 from .inspection.joint import INSPECTION_SHEETS, JointRecord
 from .inspection.review import review_queue
 from .repository import Repository, UploadInProgress
@@ -93,59 +93,6 @@ class UploadFailed(Exception):
         super().__init__(message)
         self.upload_id = upload_id
         self.inspection_id = inspection_id
-
-
-# ---------------------------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------------------------
-
-
-def set_merit_site(repo: Repository, project_id: str, site_id: str, operator_id: str) -> None:
-    project, _ = checked_access(repo, project_id, operator_id, "admin")
-    site_id = (site_id or "").strip()
-    if not site_id:
-        raise ValueError("A Merit site id is required.")
-
-    with repo.transaction():
-        repo.set_project_merit_site(project_id, site_id)
-        repo.add_audit(
-            event="project.merit_site_set",
-            actor="operator",
-            project_id=project_id,
-            operator_id=operator_id,
-            detail={"site_id": site_id, "previous": project.merit_site_id},
-        )
-
-
-def set_serials(repo: Repository, project_id: str, serials: dict, operator_id: str) -> int:
-    """Import the project's joint dictionary: short number -> serial number.
-
-    Merit matches joints on serial, and the vision model only ever reads the
-    short number, so this is what connects the two. Joints not seen yet are
-    created, which lets the dictionary be loaded before any photographs.
-    """
-    require_role(repo, project_id, operator_id, "admin")
-    clean = {}
-    for short, serial in (serials or {}).items():
-        short, serial = str(short).strip(), str(serial or "").strip()
-        if not short or not serial:
-            raise ValueError(f"Blank short or serial number: {short!r} -> {serial!r}")
-        clean[short] = serial
-    if not clean:
-        raise ValueError("No serial numbers given.")
-
-    with repo.transaction():
-        for short, serial in clean.items():
-            joint = repo.get_or_create_joint(project_id, short)
-            repo.set_joint_serial(joint.id, serial)
-        repo.add_audit(
-            event="project.serials_imported",
-            actor="operator",
-            project_id=project_id,
-            operator_id=operator_id,
-            detail={"count": len(clean), "serials": clean},
-        )
-    return len(clean)
 
 
 # ---------------------------------------------------------------------------

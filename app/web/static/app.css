@@ -403,6 +403,31 @@ table.findings { width: 100%; border-collapse: collapse; background: var(--surfa
 .gate form { margin: 0; }
 .bad { color: var(--bad); }
 .uploads-group { margin-bottom: 28px; }
+
+/* Settings and New project */
+.settings-section {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 18px 20px; margin-bottom: 18px; max-width: 860px;
+}
+.settings-section h2 { margin: 0 0 6px; }
+.settings-form { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
+.settings-form fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.settings-form legend, .field > span:first-child { font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+.field { display: flex; flex-direction: column; gap: 3px; width: 100%; max-width: 560px; }
+.field input, .field select, .add-member input, .add-member select {
+  padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); font: inherit;
+}
+.choice { display: flex; flex-direction: row; gap: 8px; align-items: flex-start; font-weight: 400; }
+.choice input { margin-top: 3px; }
+.choice > span { display: flex; flex-direction: column; }
+.form-actions { display: flex; gap: 8px; }
+.upload-form, .add-member { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.add-member input[type=email] { min-width: 280px; }
+#members .inline-form select { width: auto; min-width: 140px; }
+.import-plan { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.import-plan h3 { margin: 0 0 6px; font-size: 14px; }
+.plan-list { margin: 0 0 12px; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.plain.compact td { padding: 2px 8px 2px 0; }
 .uploads-group h2 { display: flex; align-items: center; gap: 8px; }
 .uploads-group .none { padding: 10px 0; border-top: 1px solid var(--line); }
 .uploads-group .count {

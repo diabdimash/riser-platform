@@ -37,7 +37,7 @@ from ..access import (
     role_allows,
 )
 from ..deps import get_authenticator, get_drive, get_extractor, get_repository
-from ..inspection.joint import JOINT_STATUSES, PHOTO_TYPES, needs_attention
+from ..inspection.joint import JOINT_STATUSES, PHOTO_TYPES, needs_attention, same_joint
 from ..inspection.review import review_queue
 from ..repository import Repository
 from ..worker import processing
@@ -191,25 +191,6 @@ def joint_url(project_id: str, short_number: str, **query) -> str:
     url = f"/projects/{project_id}/joints/{quote(short_number, safe='')}"
     query = {k: v for k, v in query.items() if v}
     return f"{url}?{urlencode(query)}" if query else url
-
-
-def same_joint(painted: str, folder: str) -> bool:
-    """Whether the number painted on the steel names the folder's joint.
-
-    Spaces, dashes and case are how people write, not what they mean:
-    "PAR 117" on the photo is joint PAR-117. A letter suffix is a different
-    joint (PAR-101 is not PAR-101B), and a bare number matches the folder's
-    number ("117" for PAR-117), which is how inspectors often paint it.
-    """
-
-    def norm(text):
-        return re.sub(r"[^A-Z0-9]", "", (text or "").upper())
-
-    a, b = norm(painted), norm(folder)
-    if a == b:
-        return True
-    digits = re.sub(r"^[A-Z]+", "", b)
-    return a.isdigit() and a == digits
 
 
 def when(value) -> str:

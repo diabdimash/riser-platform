@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}New project{% endblock %}
+{% block crumbs %}<a href="/projects">Projects</a><span class="sep">/</span><span>New project</span>{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>New project</h1>
+    <p class="muted">One rig's inspection: a Drive folder holding a folder per joint.</p>
+  </div>
+</div>
+
+{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+<section class="settings-section">
+  <form method="post" action="/projects/new" class="settings-form">
+    <label class="field">
+      <span>Name</span>
+      <input type="text" name="name" value="{{ form.name or '' }}" required placeholder="e.g. Corcovado 2026">
+    </label>
+    <label class="field">
+      <span>Riser model</span>
+      <select name="riser_model" required>
+        {% for m in models %}<option value="{{ m }}"{% if form.riser_model == m %} selected{% endif %}>{{ m }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="field">
+      <span>Drive folder</span>
+      <input type="text" name="folder" value="{{ form.folder or '' }}" required
+             placeholder="Paste the folder's link from Google Drive">
+      <span class="muted small">The folder with one subfolder per joint. It must be shared with this server's Drive account; it is checked before the project is created.</span>
+    </label>
+    <fieldset>
+      <legend>Approval</legend>
+      {% for a in AUTONOMY %}
+      <label class="choice">
+        <input type="radio" name="autonomy" value="{{ a }}"{% if (form.autonomy or "assisted") == a %} checked{% endif %}>
+        <span><strong>{{ a | capitalize }}</strong></span>
+      </label>
+      {% endfor %}
+    </fieldset>
+    <div class="form-actions">
+      <button class="button button-primary" type="submit" data-busy="Checking the folder…">Create project</button>
+      <a class="button" href="/projects">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}Settings · {{ project.name }}{% endblock %}
+{% block crumbs %}<a href="/projects">Projects</a><span class="sep">/</span><a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>Settings</span>{% endblock %}
+{% block content %}
+{% set base = "/projects/" ~ project.id ~ "/settings" %}
+<div class="page-head">
+  <div>
+    <h1>Settings</h1>
+    <p class="muted">{{ project.name }} · {{ project.riser_model }} · Drive folder <span class="mono">{{ project.drive_folder_id }}</span></p>
+  </div>
+</div>
+
+{% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+<section class="settings-section">
+  <h2>Project</h2>
+  <form method="post" action="{{ base }}" class="settings-form">
+    <fieldset>
+      <legend>Approval</legend>
+      {% for a in AUTONOMY %}
+      <label class="choice">
+        <input type="radio" name="autonomy" value="{{ a }}"{% if project.autonomy == a %} checked{% endif %}>
+        <span><strong>{{ a | capitalize }}</strong>
+          <span class="muted small">{% if a == "assisted" %}A reviewer approves every joint before it goes to Merit.{% else %}Joints with no warnings are approved by the system; the rest wait for a reviewer.{% endif %}</span></span>
+      </label>
+      {% endfor %}
+    </fieldset>
+    <label class="field">
+      <span>Merit site id</span>
+      <input type="text" name="merit_site_id" value="{{ project.merit_site_id or '' }}" class="mono"
+             placeholder="From Merit: Sites, open the site, copy the id from its address">
+    </label>
+    <button class="button button-primary" type="submit" data-busy="Saving…">Save</button>
+  </form>
+</section>
+
+<section class="settings-section" id="dictionary">
+  <h2>Joint dictionary</h2>
+  <p class="muted small">Each joint's serial number, which Merit matches on. Upload the project's config file
+    (the <span class="mono">_config.xlsx</span> the desktop app used): you will see what it changes before anything is saved.</p>
+
+  {% if plan %}
+  <div class="import-plan">
+    <h3>From {{ filename }}</h3>
+    {% if plan.model_mismatch %}<p class="alert">This file is for a {{ plan.model_mismatch }} project; this project is {{ project.riser_model }}. Check it is the right file.</p>{% endif %}
+    <ul class="plan-list">
+      <li><strong>{{ plan.serials | length }}</strong> serial number{{ "s" if plan.serials | length != 1 }} in the file</li>
+      {% if plan.unchanged %}<li>{{ plan.unchanged }} already as in the file</li>{% endif %}
+      {% if plan.changed %}<li><strong>{{ plan.changed | length }}</strong> will change:
+        <table class="plain compact"><tbody>
+          {% for short, now, new in plan.changed %}<tr><td>{{ short }}</td><td class="mono muted">{{ now or "none" }}</td><td>→</td><td class="mono">{{ new }}</td></tr>{% endfor %}
+        </tbody></table></li>{% endif %}
+      {% if plan.new_joints %}<li><strong>{{ plan.new_joints | length }}</strong> not photographed yet, added now and matched when their photos arrive:
+        <span class="small">{{ plan.new_joints | join(", ") }}</span></li>{% endif %}
+    </ul>
+    <form method="post" action="{{ base }}/dictionary/import">
+      {% for short, serial in plan.serials.items() %}<input type="hidden" name="{{ SERIAL_FIELD }}{{ short }}" value="{{ serial }}">{% endfor %}
+      {% if plan.merit_site_id %}
+      <input type="hidden" name="merit_site_id" value="{{ plan.merit_site_id }}">
+      <label class="choice">
+        <input type="checkbox" name="take_site" value="1"{% if not project.merit_site_id %} checked{% endif %}>
+        <span>Also set the Merit site to <span class="mono">{{ plan.merit_site_id }}</span>
+          {% if project.merit_site_id %}<span class="warn small">(now {{ project.merit_site_id }})</span>{% endif %}</span>
+      </label>
+      {% endif %}
+      <div class="form-actions">
+        <button class="button button-primary" type="submit" data-busy="Saving…">Save these serial numbers</button>
+        <a class="button" href="{{ base }}#dictionary">Cancel</a>
+      </div>
+    </form>
+  </div>
+  {% else %}
+  <form method="post" action="{{ base }}/dictionary" enctype="multipart/form-data" class="upload-form">
+    <input type="file" name="file" accept=".xlsx" required>
+    <button class="button" type="submit" data-busy="Reading…">Read file</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="settings-section" id="members">
+  <h2>Members</h2>
+  <p class="muted small">Viewers see everything and change nothing. Editors correct findings. Reviewers also approve and upload to Merit. Project admins also change these settings.</p>
+  <table class="plain">
+    <thead><tr><th>Person</th><th>Role</th><th></th></tr></thead>
+    <tbody>
+      {% for m in members %}
+      <tr>
+        <td>{{ m.email or m.operator_id }}{% if m.operator_id == operator.id %} <span class="muted small">(you)</span>{% endif %}</td>
+        <td>
+          {% if m.email %}
+          <form method="post" action="{{ base }}/members" class="inline-form">
+            <input type="hidden" name="email" value="{{ m.email }}">
+            <select name="role" aria-label="Role of {{ m.email }}">
+              {% for r in ROLES %}<option value="{{ r }}"{% if r == m.role %} selected{% endif %}>{{ ROLE_LABELS[r] }}</option>{% endfor %}
+            </select>
+            <button class="button button-small" type="submit">Change</button>
+          </form>
+          {% else %}{{ ROLE_LABELS[m.role] }}{% endif %}
+        </td>
+        <td class="row-end">
+          <form method="post" action="{{ base }}/members/remove" class="inline-form"
+                data-confirm="Remove {{ m.email or 'this person' }} from {{ project.name }}?">
+            <input type="hidden" name="member_id" value="{{ m.operator_id }}">
+            <button class="button button-small" type="submit">Remove</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <form method="post" action="{{ base }}/members" class="add-member">
+    <input type="email" name="email" placeholder="name@mertonriser.com" aria-label="Email" required>
+    <select name="role" aria-label="Role">
+      {% for r in ROLES %}<option value="{{ r }}"{% if r == "editor" %} selected{% endif %}>{{ ROLE_LABELS[r] }}</option>{% endfor %}
+    </select>
+    <button class="button button-primary" type="submit">Add</button>
+  </form>
+  <p class="muted small">They need to have signed in once before they can be added.</p>
+</section>
+{% endblock %}

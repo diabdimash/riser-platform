@@ -24,9 +24,9 @@ from app.merit import (
     UploadFailed,
     UploadRefused,
     approve_joint,
-    set_serials,
     upload_joint,
 )
+from app.projects import set_serials
 from app.repository import UploadInProgress
 from app.worker.run import run_project
 from lib.merit.client import MeritAPIError

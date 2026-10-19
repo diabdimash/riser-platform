@@ -34,7 +34,7 @@ from fastapi.responses import StreamingResponse
 from lib.merit.client import MeritAPIError
 from lib.vision import VisionExtractorError
 
-from . import access, merit
+from . import access, merit, projects
 from .access import Operator
 from .deps import current_operator, get_drive, get_extractor, get_merit, get_repository
 from .drive_sync import reconcile_project
@@ -372,7 +372,7 @@ def set_merit_site(
     operator: Operator = Depends(current_operator),
 ):
     try:
-        merit.set_merit_site(repo, project_id, site_id, operator.id)
+        projects.set_merit_site(repo, project_id, site_id, operator.id)
     except (access.AccessDenied, access.ProjectNotFound) as e:
         raise _guard(e) from e
     except ValueError as e:
@@ -389,7 +389,7 @@ def set_serials(
 ):
     """Import the joint dictionary: ``{short number: serial number}``."""
     try:
-        count = merit.set_serials(repo, project_id, serials, operator.id)
+        count = projects.set_serials(repo, project_id, serials, operator.id)
     except (access.AccessDenied, access.ProjectNotFound) as e:
         raise _guard(e) from e
     except ValueError as e:

@@ -191,6 +191,35 @@ class PostgresRepository:
                 (project_id, operator_id, role),
             )
 
+    def project_members(self, project_id: str) -> list:
+        with self._conn() as con:
+            rows = con.execute(
+                "select m.operator_id, u.email, m.role::text from project_member m "
+                "left join auth.users u on u.id = m.operator_id where m.project_id = %s",
+                (project_id,),
+            ).fetchall()
+        return [{"operator_id": str(r[0]), "email": r[1], "role": r[2]} for r in rows]
+
+    def remove_member(self, project_id: str, operator_id: str) -> None:
+        with self._conn() as con:
+            con.execute(
+                "delete from project_member where project_id = %s and operator_id = %s",
+                (project_id, operator_id),
+            )
+
+    def project_for_folder(self, drive_folder_id: str) -> Project | None:
+        with self._conn() as con:
+            row = con.execute(
+                "select id from project where drive_folder_id = %s", (drive_folder_id,)
+            ).fetchone()
+        return self.get_project(str(row[0])) if row else None
+
+    def set_project_autonomy(self, project_id: str, autonomy: str) -> None:
+        with self._conn() as con:
+            con.execute(
+                "update project set autonomy = %s::autonomy where id = %s", (autonomy, project_id)
+            )
+
     def is_system_admin(self, operator_id: str) -> bool:
         with self._conn() as con:
             row = con.execute(
