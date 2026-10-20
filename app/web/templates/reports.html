@@ -65,7 +65,7 @@
           <a href="{{ joint_url(project.id, g.joint, type=g.photo_type) }}" data-prerender tabindex="-1">
             <img class="alert-thumb" src="/projects/{{ project.id }}/photos/{{ g.photo_id }}?size=thumb" alt="{{ g.photo_type }} photo of {{ g.joint }}" loading="lazy"></a>
         </div>
-        <table class="plain alert-rows">
+        <table class="alert-rows">
           {% for a in g.alerts %}
           <tr>
             <td class="muted small nowrap">{{ a.photo_type }}</td>

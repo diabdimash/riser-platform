@@ -173,6 +173,14 @@ a:hover { text-decoration: underline; }
 .header-actions form { margin: 0; }
 
 .page { padding: 20px 24px 40px; }
+/* Every page but the review (which lays out its own columns) keeps its
+   content in a centred band: 34px from the edges on laptops, and on wide
+   screens no wider than 1640px, the header's ends lined up with it. */
+.main-card:not(:has(.review)) .page,
+.main-card:not(:has(.review)) .page-header {
+  padding-left: max(34px, calc((100% - 1640px) / 2));
+  padding-right: max(34px, calc((100% - 1640px) / 2));
+}
 .page-bare { max-width: 440px; margin: 0 auto; padding: 72px 16px; }
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .page-head form { margin: 0; }
@@ -445,10 +453,14 @@ table.projects td { padding-top: 12px; padding-bottom: 12px; }
 /* The bulk bar: there only while joints are ticked, and stays in view. */
 .bulk-bar {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; padding: 8px 10px 8px 14px;
-  background: var(--accent-faint); border: 1px solid var(--accent); border-radius: var(--radius);
-  position: sticky; top: calc(var(--header) + 8px); z-index: 3; box-shadow: var(--shadow);
+  background: #f5f8ff; border: 1px solid #dbe4ff; border-radius: var(--radius);
+  position: sticky; top: calc(var(--header) + 8px); z-index: 3; box-shadow: 0 2px 6px rgba(30, 58, 138, .06);
 }
-.bulk-count { margin-right: 6px; color: var(--accent-text); }
+.bulk-count { margin-right: 6px; color: var(--text); font-weight: 600; }
+.bulk-bar [data-bulk-clear] {
+  background: none; border: 0; padding: 0 4px; height: auto; color: var(--accent-text); font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.bulk-bar [data-bulk-clear]:hover { text-decoration: underline; }
 .bulk-bar [data-bulk-clear] { margin-left: auto; }
 .refresh-note { margin-left: auto; font-size: 12px; }
 
@@ -456,21 +468,21 @@ table.projects td { padding-top: 12px; padding-bottom: 12px; }
 .joints th { position: sticky; top: var(--header); z-index: 2; }
 /* Wide screens: the columns keep sensible widths instead of one column
    taking every spare pixel; the table stops growing at a readable width. */
-table.joints { table-layout: fixed; min-width: 1200px; }
+table.joints { table-layout: fixed; min-width: 1080px; }
 .joints td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.joints .col-check { width: 44px; }
-.joints .col-joint { width: 150px; }
-.joints .col-serial { width: 200px; }
-.joints .col-signed { width: 120px; }
-.joints .col-changed { width: 130px; }
-.joints .col-status { width: 150px; }
-.joints .col-sides { width: 76px; }
-.joints .col-num { width: 88px; }
+.joints .col-check { width: 40px; }
+.joints .col-joint { width: 128px; }
+.joints .col-serial { width: 160px; }
+.joints .col-signed { width: 104px; }
+.joints .col-changed { width: 116px; }
+.joints .col-status { width: 146px; }
+.joints .col-sides { width: 70px; }
+.joints .col-num { width: 78px; }
 .joints th.check, .joints td.check { padding-right: 0; }
 .check input { width: 15px; height: 15px; margin: 0; vertical-align: middle; cursor: pointer; }
 .joints tr:has([data-bulk-item]:checked) { background: var(--accent-faint); }
 /* Every status pill the same width, so the column reads as one. */
-.joints .pill { width: 126px; justify-content: flex-start; }
+.joints .pill { width: 118px; justify-content: flex-start; }
 .joints .joint { font-weight: 600; white-space: nowrap; }
 .joints .joint a { color: var(--text); font-weight: 600; }
 .joints .joint a:hover { color: var(--accent-text); }
@@ -863,7 +875,7 @@ table.findings { border: 1px solid var(--line); border-radius: var(--radius); ov
 .alert-thumb { width: 56px; height: 42px; object-fit: cover; border-radius: 4px; display: block; }
 
 /* ======================= reports ======================= */
-.report { display: flex; flex-direction: column; gap: 18px; max-width: 1640px; }
+.report { display: flex; flex-direction: column; gap: 18px; }
 .report-day { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
 .report-day h1 { margin: 0; font-size: 20px; font-weight: 600; }
 .report-day p { margin: 2px 0 0; }
@@ -896,10 +908,16 @@ table.findings { border: 1px solid var(--line); border-radius: var(--radius); ov
 .report-card-head + .alert-group { border-top: 0; }
 .alert-joint { width: 96px; flex: none; display: flex; flex-direction: column; gap: 4px; font-weight: 600; }
 .alert-joint .alert-thumb { width: 96px; height: 64px; margin-top: 2px; }
-.alert-rows { flex: 1; min-width: 0; }
-.alert-rows td { padding: 6px 8px; vertical-align: top; }
-.alert-rows td:first-child { padding-left: 0; width: 56px; }
-.alert-component { font-weight: 500; width: 150px; }
+/* The joint's findings at 4 or 5: plain rows, no box of their own. */
+.alert-rows { flex: 1; min-width: 0; width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.alert-rows td { padding: 6px 8px; vertical-align: top; border-bottom: 1px solid var(--line-soft); }
+.alert-rows tr:last-child td { border-bottom: 0; }
+.alert-rows tr:first-child td { padding-top: 0; }
+.alert-rows td:first-child { padding-left: 0; width: 52px; padding-top: 7px; }
+.alert-rows tr:first-child td:first-child { padding-top: 1px; }
+.alert-rows .cond { min-width: 20px; padding: 0 5px; }
+.alert-component { font-weight: 500; width: 170px; }
+.alert-rows .small.muted { margin-top: 1px; }
 
 .today-counts { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 10px 14px; border-bottom: 1px solid var(--line-soft); font-size: 12.5px; }
 .today-list { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow-y: auto; }

@@ -284,3 +284,33 @@ def test_history_tells_the_replacement_and_the_new_reading(client, repo, drive, 
     text = _as(client, "viewer").get(_url(project, "?tab=history")).text
     assert "read the new BOX photo" in text
     assert "Compared with version 1, from the earlier photo." in text
+
+
+def test_a_joint_in_merit_is_not_read_again_by_the_automatic_pass(repo, drive, project):
+    joint = _record(repo, project).joint
+    upload = repo.start_merit_upload(joint.id, "riser-1", [])
+    repo.finish_merit_upload(upload.id, "saved")
+    before = len(repo.extraction_history(joint.id))
+    sheets = len(repo.sheets_for(joint.id))
+    _replace(repo, drive, project)
+
+    run_project(repo, drive, ByWidth({"BOX": reading("BOX", condition=4)}), project.id)
+
+    # Its record is locked: the replacement is shown, nothing is rewritten.
+    assert len(repo.extraction_history(joint.id)) == before
+    assert len(repo.sheets_for(joint.id)) == sheets
+    assert _record(repo, project).replaced_types == ["BOX"]
+
+
+def test_a_locked_joints_photos_do_not_use_up_a_pass(repo, drive, project):
+    joint = _record(repo, project).joint
+    upload = repo.start_merit_upload(joint.id, "riser-1", [])
+    repo.finish_merit_upload(upload.id, "saved")
+    _replace(repo, drive, project)
+    other = photograph(drive, project, short="J18", types=("BOX",))
+
+    run = run_project(repo, drive, ByWidth(), project.id, max_extractions=1)
+
+    assert run.extracted == 1 and other
+    j18 = repo.find_joint(project.id, "J18")
+    assert repo.extraction_history(j18.id)

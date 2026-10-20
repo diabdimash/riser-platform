@@ -74,7 +74,7 @@
 {# Appears with the first joint ticked. Each action says what it does to how
    many before it runs; joints it cannot apply to are skipped and named. #}
 <form id="bulk" method="post" action="/projects/{{ project.id }}/bulk/rebuild" class="bulk-bar" data-bulk-bar hidden>
-  <span class="bulk-count"><strong data-bulk-count>0</strong> selected</span>
+  <span class="bulk-count"><span data-bulk-count>0</span> selected</span>
   {% if not project.completed_at %}
   <button class="button button-small" formaction="/projects/{{ project.id }}/bulk/read" type="submit" data-busy="Starting…"
           data-confirm="Read the new photos of the selected joints with the vision model, then build their sheets? Each photo read is one request.">Read new photos</button>
@@ -89,7 +89,7 @@
           data-confirm="Upload the selected joints to Merit? Each creates an inspection the client can see. Joints not approved, or already uploaded, are skipped.">Upload to Merit</button>
   {% endif %}
   {% endif %}
-  <button class="button button-ghost button-small" type="button" data-bulk-clear>Clear selection</button>
+  <button type="button" data-bulk-clear>Clear</button>
 </form>
 {% endif %}
 

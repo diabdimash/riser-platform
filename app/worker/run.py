@@ -120,11 +120,22 @@ def run_project(
 
 
 def _extract_pending(repo, drive, extractor, project, run, max_extractions) -> None:
-    """Read every photo owed a reading, up to this pass's limit."""
-    pending = repo.pending_extraction(project.id)
+    """Read every photo owed a reading, up to this pass's limit.
+
+    Not the photos of a joint in Merit: its record is locked, and a photo
+    replaced after the upload stays marked replaced for a person to see,
+    rather than changing what was sent. Left out before the limit is taken,
+    so such photos can never use up a pass's share.
+    """
+    joints_by_id = {j.id: j for j in repo.list_joints(project.id)}
+    locked = {jid for jid, j in joints_by_id.items() if JointRecord(repo, j).locked}
+    pending = [
+        pid
+        for pid in repo.pending_extraction(project.id)
+        if (photo := repo.get_photo(pid)) is not None and photo.joint_id not in locked
+    ]
     if max_extractions is not None:
         pending = pending[:max_extractions]
-    joints_by_id = {j.id: j for j in repo.list_joints(project.id)}
     for photo_id in pending:
         try:
             _extract_one(repo, drive, extractor, project, joints_by_id, photo_id)
@@ -142,8 +153,9 @@ def _build_and_gate(repo, drive, project, joint, run) -> None:
     """Build a complete joint's out-of-date sheets; in an Autonomous project,
     approve them if nothing warns, or flag the joint for a person."""
     record = JointRecord(repo, joint)
-    if not record.needs_sheets():
-        return  # not every type read yet, or the sheets already match the findings
+    if record.locked or not record.needs_sheets():
+        # In Merit; or not every type read yet, or the sheets already match.
+        return
     try:
         outcome = generate_sheets(repo, project.id, joint.short_number, drive=drive)
     except Exception as e:
