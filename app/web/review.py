@@ -45,7 +45,7 @@ from .pages import (
     same_origin,
     web_operator,
 )
-from .xlsx_grid import xlsx_grid_html
+from .sheet_view import sheet_view_html
 
 router = APIRouter(include_in_schema=False)
 
@@ -346,8 +346,15 @@ def sheet_preview(
 ):
     require_page_role(repo, project_id, operator, "viewer")
     sheet = _current_sheet(repo, project_id, short_number, sheet_type)
+    project = repo.get_project(project_id)
+    if project is None:
+        raise PageNotFound()
+
+    def draw(content):
+        return sheet_view_html(content, project.riser_model, sheet_type)
+
     try:
-        grid, intact = images.sheet_grid(drive, sheet, xlsx_grid_html)
+        grid, intact = images.sheet_grid(drive, sheet, draw, kind="view")
     except Exception:
         return HTMLResponse(
             '<p class="alert">The sheet could not be fetched from '

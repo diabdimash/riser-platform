@@ -1,4 +1,5 @@
 {% set active_page = "joints" %}
+{% set compact_sidebar = true %}
 {% set base = joint_url(project.id, joint.short_number) %}
 {% extends "base.html" %}
 {% from "_gate_action.html" import gate_action with context %}
@@ -49,6 +50,7 @@
   </aside>
 
   <section class="work">
+   <div class="work-inner">
     {# One line: what the joint is waiting for, and whether Drive agrees. #}
     <div class="status-line">
       <div class="next-step"><strong>Next step</strong> <span>{{ next_step }}</span></div>
@@ -72,68 +74,110 @@
     </form>
     {% endif %}
 
-    {# The selected photo's findings on the left, the photos on the right
-       (every photo once, as tabs over the viewer), the sheets below. #}
-    {% if not slots %}
-    <div class="empty"><p>No photos in this joint's Drive folder yet.</p></div>
-    {% else %}
-    <div class="review-grid">
-    {{ review.strip(slots, selected) }}
-    {% for s in slots %}
-    <div class="workspace" data-type-panel="{{ s.key }}"{% if s.key != selected %} hidden{% endif %}>
-      {% call review.viewer(s, loop.index, slots | length, eager=s.key == selected) %}
-        {% if can_edit and s.photo and s.photo.drive_file_id %}
-        <form method="post" action="{{ base }}/photos/{{ s.photo.id }}/reread" data-reread
-              data-confirm="{% if s.extraction %}Read this photo again with the vision model?&#10;&#10;The new reading replaces the current one, including any corrections. Everything before stays in History and can be restored.{% else %}Read this photo with the vision model now?{% endif %}">
-          <input type="hidden" name="rotation" value="0" data-rotation>
-          <input type="hidden" name="shown_type" value="{{ s.photo_type or '' }}">
-          <button class="button button-small" type="submit" data-busy="Reading… (about 10 seconds)">{{ "Read again" if s.extraction or s.read else "Read this photo" }}</button>
-        </form>
-        {% endif %}
-        {% if can_edit and slots | length > 1 %}
-        <form method="post" action="{{ base }}/read-all"
-              data-confirm="Read all {{ slots | length }} photos of this joint again with the vision model? Each photo is one request.&#10;&#10;The new readings replace the current ones, including any corrections. Everything before stays in History and can be restored.">
-          <input type="hidden" name="shown_type" value="{{ selected }}" data-shown-type>
-          <button class="button button-ghost button-small" type="submit" data-busy="Reading {{ slots | length }} photos…" title="Read all {{ slots | length }} photos again">Read all</button>
-        </form>
-        {% endif %}
-      {% endcall %}
-
-      <div class="record-col"{% if s.prefix %} data-record="{{ s.prefix }}" data-preview-url="{{ s.preview_url }}"{% endif %}>
-        {% if s.state == "read" %}
-          {% if can_edit %}<input type="hidden" name="{{ s.prefix }}::expected" value="{{ s.extraction.id }}" form="joint-form">{% endif %}
-          {{ review.record(s, "joint-form", can_edit, inspectors, joint_short=joint.short_number,
-                           version_note="Version " ~ s.extraction.version ~ " · " ~ ("corrected" if s.extraction.source == "operator" else "as read by the vision model")) }}
-        {% elif s.state == "unread" %}
-          <div class="empty empty-compact">
-            <p>This photo has not been read yet.</p>
-            <p class="muted small">The next automatic pass reads it, or use Read this photo.</p>
-          </div>
+    {# The photos on the left, the selected photo's findings on the right,
+       the sheets below (on big screens, below the findings). Each photo has
+       a part in each panel; picking a photo shows its parts together. #}
+    <div class="review-layout">
+      <section class="photo-panel" aria-label="Photos">
+        {% if not slots %}
+        <div class="viewer viewer-empty"><p>No photos in this joint's Drive folder yet.</p></div>
         {% else %}
-          <div class="empty empty-compact">
-            {% if not s.read %}
-            <p>This photo has not been read yet.</p>
-            <p class="muted small">Read it, and its type is usually found from the photo.</p>
-            {% elif s.photo_type %}
-            <p>A second {{ s.photo_type }} photo.</p>
-            <p class="muted small">Only one photo of each type goes on the sheets. If this one is another type, set it here.</p>
-            {% else %}
-            <p>The type of this photo is not known.</p>
-            <p class="muted small">Set its type and it takes that place in the joint.</p>
-            {% endif %}
-            {% if can_edit and s.read %}
-            <form method="post" action="{{ base }}/photos/{{ s.photo.id }}/type" class="inline-form">
-              <select name="photo_type" aria-label="Type of {{ s.filename }}">{% for t in PHOTO_TYPES %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select>
-              <button class="button button-small" type="submit" data-busy="Saving…">Set type</button>
+        {{ review.strip(slots, selected) }}
+        {% for s in slots %}
+        <div class="photo-slot" {% if s.key != selected %}hidden {% endif %}data-type-panel="{{ s.key }}">
+          {% call review.viewer(s, loop.index, slots | length, eager=s.key == selected) %}
+            {% if can_edit and s.photo and s.photo.drive_file_id %}
+            <form method="post" action="{{ base }}/photos/{{ s.photo.id }}/reread" data-reread
+                  data-confirm="{% if s.extraction %}Read this photo again with the vision model?&#10;&#10;The new reading replaces the current one, including any corrections. Everything before stays in History and can be restored.{% else %}Read this photo with the vision model now?{% endif %}">
+              <input type="hidden" name="rotation" value="0" data-rotation>
+              <input type="hidden" name="shown_type" value="{{ s.photo_type or '' }}">
+              <button class="dark-button" type="submit" data-busy="Reading… (about 10 seconds)">{{ "Read again" if s.extraction or s.read else "Read this photo" }}</button>
             </form>
             {% endif %}
-          </div>
+            {% if can_edit and slots | length > 1 %}
+            <form method="post" action="{{ base }}/read-all"
+                  data-confirm="Read all {{ slots | length }} photos of this joint again with the vision model? Each photo is one request.&#10;&#10;The new readings replace the current ones, including any corrections. Everything before stays in History and can be restored.">
+              <input type="hidden" name="shown_type" value="{{ selected }}" data-shown-type>
+              <button class="dark-button is-quiet" type="submit" data-busy="Reading {{ slots | length }} photos…">Read all {{ slots | length }}</button>
+            </form>
+            {% endif %}
+          {% endcall %}
+        </div>
+        {% endfor %}
         {% endif %}
-      </div>
+      </section>
+
+      <section class="findings-panel" aria-label="Findings">
+        {% if not slots %}
+        <div class="empty empty-compact"><p>Nothing to review until photos are in the joint's Drive folder.</p></div>
+        {% endif %}
+        {% for s in slots %}
+        <div class="record-col"{% if s.prefix %} data-record="{{ s.prefix }}" data-preview-url="{{ s.preview_url }}"{% endif %} {% if s.key != selected %}hidden {% endif %}data-type-panel="{{ s.key }}">
+          {% if s.state == "read" %}
+            {% if can_edit %}<input type="hidden" name="{{ s.prefix }}::expected" value="{{ s.extraction.id }}" form="joint-form">{% endif %}
+            {{ review.record(s, "joint-form", can_edit, inspectors, joint_short=joint.short_number,
+                             version_note="Version " ~ s.extraction.version ~ " · " ~ ("corrected" if s.extraction.source == "operator" else "as read by the vision model")) }}
+          {% elif s.state == "unread" %}
+            <div class="empty empty-compact">
+              <p>This photo has not been read yet.</p>
+              <p class="muted small">The next automatic pass reads it, or use Read this photo.</p>
+            </div>
+          {% else %}
+            <div class="empty empty-compact">
+              {% if not s.read %}
+              <p>This photo has not been read yet.</p>
+              <p class="muted small">Read it, and its type is usually found from the photo.</p>
+              {% elif s.photo_type %}
+              <p>A second {{ s.photo_type }} photo.</p>
+              <p class="muted small">Only one photo of each type goes on the sheets. If this one is another type, set it here.</p>
+              {% else %}
+              <p>The type of this photo is not known.</p>
+              <p class="muted small">Set its type and it takes that place in the joint.</p>
+              {% endif %}
+              {% if can_edit and s.read %}
+              <form method="post" action="{{ base }}/photos/{{ s.photo.id }}/type" class="inline-form">
+                <select name="photo_type" aria-label="Type of {{ s.filename }}">{% for t in PHOTO_TYPES %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select>
+                <button class="button button-small" type="submit" data-busy="Saving…">Set type</button>
+              </form>
+              {% endif %}
+            </div>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </section>
+
+      {# ======================= sheets ======================= #}
+      <section class="sheets card" aria-label="Sheets">
+        <div class="card-head">
+          <h2>Sheets</h2>
+          {% if sheets %}
+          <div class="seg" role="tablist" aria-label="Sheet">
+            {% for t in SHEETS %}{% if t in sheets %}
+            <button type="button" role="tab" class="seg-tab{% if loop.first %} is-active{% endif %}" data-sheet-tab="{{ t }}">{{ t | replace("_", " ") }}{% if sheets[t].approved_at %} <span class="tag tag-good">approved</span>{% endif %}</button>
+            {% endif %}{% endfor %}
+          </div>
+          {% endif %}
+          <span class="spacer"></span>
+          {% if can_edit and row.photo_types | length == 4 %}
+          <form method="post" action="{{ base }}/rebuild">
+            <input type="hidden" name="shown_type" value="{{ selected }}" data-shown-type>
+            <button class="button button-small" type="submit" data-busy="Rebuilding…" title="Build the sheets again from the current findings">Rebuild</button>
+          </form>
+          {% endif %}
+        </div>
+        {% if sheets_stale %}<p class="alert card-alert">These sheets were built from earlier findings. Rebuild them so they match the findings{% if can_approve %}, then approve{% endif %}.</p>{% endif %}
+        <div class="card-gate">{% include "_gate.html" %}</div>
+        {% if not sheets %}
+        <div class="card-body"><div class="empty empty-compact"><p>Sheets are built once all four photo types are read.</p></div></div>
+        {% else %}
+        {% for t in SHEETS %}{% if t in sheets %}
+        <div class="sheet-panel" data-sheet-panel="{{ t }}" data-load-url="{{ base }}/sheets/{{ t }}"{% if not loop.first %} hidden{% endif %}>
+          <div class="sheet-loading"><span class="spinner" aria-hidden="true"></span> Reading the {{ t | replace("_", " ") }} sheet from Drive…</div>
+        </div>
+        {% endif %}{% endfor %}
+        {% endif %}
+      </section>
     </div>
-    {% endfor %}
-    </div>
-    {% endif %}
 
     {% if can_edit %}
     <div class="save-bar" data-save-bar>
@@ -143,45 +187,10 @@
     </div>
     {% endif %}
 
-    {# ======================= sheets ======================= #}
-    <section class="sheets card">
-      <div class="card-head">
-        <h2>Sheets</h2>
-        {% if sheets %}
-        <div class="seg" role="tablist" aria-label="Sheet">
-          {% for t in SHEETS %}{% if t in sheets %}
-          <button type="button" role="tab" class="seg-tab{% if loop.first %} is-active{% endif %}" data-sheet-tab="{{ t }}">{{ t | replace("_", " ") }}{% if sheets[t].approved_at %} <span class="tag tag-good">approved</span>{% endif %}</button>
-          {% endif %}{% endfor %}
-        </div>
-        {% endif %}
-        <span class="spacer"></span>
-        {% if can_edit and row.photo_types | length == 4 %}
-        <form method="post" action="{{ base }}/rebuild">
-          <input type="hidden" name="shown_type" value="{{ selected }}" data-shown-type>
-          <button class="button button-small" type="submit" data-busy="Rebuilding…" title="Build the sheets again from the current findings">Rebuild sheets</button>
-        </form>
-        {% endif %}
-      </div>
-      <div class="card-body">
-        {% if sheets_stale %}<p class="alert">These sheets were built from earlier findings. Rebuild them so they match what is shown above{% if can_approve %}, then approve{% endif %}.</p>{% endif %}
-        {% include "_gate.html" %}
-        {% if not sheets %}
-        <div class="empty empty-compact"><p>Sheets are built once all four photo types are read.</p></div>
-        {% else %}
-        <div class="sheet-stage">
-          {% for t in SHEETS %}{% if t in sheets %}
-          <div class="sheet-panel" data-sheet-panel="{{ t }}" data-load-url="{{ base }}/sheets/{{ t }}"{% if not loop.first %} hidden{% endif %}>
-            <div class="sheet-loading"><span class="spinner" aria-hidden="true"></span> Loading the {{ t | replace("_", " ") }} sheet from Drive…</div>
-          </div>
-          {% endif %}{% endfor %}
-        </div>
-        {% endif %}
-      </div>
-    </section>
-
     {% else %}
     {% include "_history.html" %}
     {% endif %}
+   </div>
   </section>
 </div>
 {% endblock %}

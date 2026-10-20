@@ -8,7 +8,9 @@
   <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
   {# The sidebar as it was left, before anything is drawn: no flash of the
      other state. #}
-  <script>try { if (localStorage.getItem("sidebar") === "collapsed") document.documentElement.classList.add("sidebar-collapsed"); } catch (e) {}</script>
+  {# Pages that need the width (a joint's review) fold it to icons on
+     narrower screens too, unless the person chose to keep it open. #}
+  <script>try { var s = localStorage.getItem("sidebar"); if (s === "collapsed" || ({{ "true" if compact_sidebar else "false" }} && s !== "open" && window.innerWidth < 1600)) document.documentElement.classList.add("sidebar-collapsed"); } catch (e) {}</script>
   {# app.js first: the pages' own scripts use what it sets up. #}
   <script src="/static/app.js?v={{ asset_version }}" defer></script>
   {% block scripts %}{% endblock %}

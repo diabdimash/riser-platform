@@ -28,7 +28,7 @@ from ..inspection.findings import preview_lines
 from ..inspection.joint import PHOTO_TYPES, normalise_photo_type
 from ..repository import Repository
 from .pages import PageNotFound, page, require_page_role, same_origin, web_operator
-from .xlsx_grid import xlsx_grid_html
+from .sheet_view import sheet_view_html
 
 router = APIRouter(include_in_schema=False)
 
@@ -248,7 +248,7 @@ async def sheets(
         {
             "type": sheet_type,
             "filename": filename,
-            "grid": xlsx_grid_html(content),
+            "grid": sheet_view_html(content, project.riser_model, sheet_type),
             "href": f"data:{XLSX};base64," + base64.b64encode(content).decode("ascii"),
         }
         for sheet_type, filename, content in built.files

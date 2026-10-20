@@ -1,55 +1,54 @@
 {# The photo review, shared by a joint's page and test mode so the two look
-   and work the same: the selected photo's details and findings on the left,
-   the photos on the right (every photo once, as tabs over the viewer).
+   and work the same: the photos on the left (thumbnails across the top, the
+   selected photo below), the selected photo's details and findings on the
+   right.
 
    Each photo is a "slot" (built in the route): key, label, state, caption
    (kind, text), thumb, full, filename, prefix (the form field prefix, or
    none), photo_type, details, rows, warnings, preview_url. Only photos that
    exist have a slot. #}
 
+{# Every photo once, numbered, across the top of the photo panel. #}
 {% macro strip(slots, selected) %}
 <div class="filmstrip" role="tablist" aria-label="Photos">
   {% for s in slots %}
   <button type="button" role="tab" class="film film-{{ s.state }}{% if s.key == selected %} is-active{% endif %}"
-          data-type-tab="{{ s.key }}" aria-selected="{{ 'true' if s.key == selected else 'false' }}" title="{{ s.filename }}: {{ s.caption[1] }}">
-    <span class="film-picture">{% if s.thumb %}<img src="{{ s.thumb }}" alt="">{% endif %}</span>
-    <span class="film-label">{{ s.label }}</span>
-    {% if s.caption[0] == "warn" %}<span class="film-badge" title="{{ s.caption[1] }}">{{ s.caption[1].split(" ")[0] }}</span>
-    {% elif s.caption[0] == "off" %}<span class="film-note">{{ s.caption[1] }}</span>{% endif %}
-    {% if s.prefix is not none %}<span class="unsaved-dot" data-unsaved="{{ s.prefix }}" hidden title="Unsaved changes">●</span>{% endif %}
+          data-type-tab="{{ s.key }}" aria-selected="{{ 'true' if s.key == selected else 'false' }}"
+          title="{{ s.filename }}: {{ s.caption[1] }}" aria-label="{{ s.label }} photo, {{ s.caption[1] }}">
+    {% if s.thumb %}<img src="{{ s.thumb }}" alt="">{% endif %}
+    <span class="film-number">{{ "%02d" | format(loop.index) }}</span>
+    {% if s.caption[0] == "warn" %}<span class="film-dot" aria-hidden="true"></span>{% endif %}
+    {% if s.caption[0] == "off" %}<span class="film-note">{{ s.caption[1] }}</span>{% endif %}
+    <span class="film-label">{{ s.label }}{% if s.prefix is not none %} <span class="unsaved-dot" data-unsaved="{{ s.prefix }}" hidden title="Unsaved changes">●</span>{% endif %}</span>
   </button>
   {% endfor %}
 </div>
 {% endmacro %}
 
-{# The selected photo, zoomable. Whatever the page puts in the call goes under it. #}
+{# The selected photo, zoomable. Whatever the page puts in the call goes in
+   the row under it. #}
 {% macro viewer(s, index, count, eager=false) %}
-<div class="photo-col">
-  {% if s.full %}
-  <div class="viewer" data-viewer title="Scroll to zoom, drag to move. Rotate a sideways photo before reading it again: it is read the way you see it.">
-    <img src="{{ s.full }}" alt="{{ s.label }} photo" draggable="false"{% if not eager %} loading="lazy"{% endif %}>
-    <div class="viewer-tools" role="toolbar" aria-label="Photo tools">
-      <button type="button" data-zoom="left" title="Rotate left">⟲</button>
-      <button type="button" data-zoom="right" title="Rotate right">⟳</button>
-      <span class="tool-gap"></span>
-      <button type="button" data-zoom="out" title="Zoom out">−</button>
-      <button type="button" data-zoom="in" title="Zoom in">+</button>
-      <button type="button" data-zoom="reset" title="Fit to frame">Fit</button>
-      <button type="button" data-zoom="full" title="Full screen">⛶</button>
-    </div>
-    {% if count > 1 %}
-    <button type="button" class="step step-prev" data-step="-1" title="Previous photo" aria-label="Previous photo">‹</button>
-    <button type="button" class="step step-next" data-step="1" title="Next photo" aria-label="Next photo">›</button>
-    {% endif %}
-    <span class="counter">{{ index }} / {{ count }} · {{ s.label }}</span>
+{% if s.full %}
+<div class="viewer" data-viewer title="Scroll to zoom, drag to move, double-click to fit.">
+  <img src="{{ s.full }}" alt="{{ s.label }} photo" draggable="false"{% if not eager %} loading="lazy"{% endif %}>
+  <span class="counter">{{ "%02d" | format(index) }} / {{ "%02d" | format(count) }} · {{ s.label }}</span>
+  <div class="viewer-tools" role="toolbar" aria-label="Photo tools">
+    <button type="button" data-zoom="left" title="Rotate left" aria-label="Rotate left"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+    <button type="button" data-zoom="right" title="Rotate right" aria-label="Rotate right"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>
+    <button type="button" data-zoom="full" title="Full screen" aria-label="Full screen"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button>
   </div>
-  {% else %}
-  <div class="viewer viewer-empty"><p>{{ s.empty_text or "This photo is not in Drive any more." }}</p></div>
+  {% if count > 1 %}
+  <button type="button" class="step step-prev" data-step="-1" title="Previous photo" aria-label="Previous photo">‹</button>
+  <button type="button" class="step step-next" data-step="1" title="Next photo" aria-label="Next photo">›</button>
   {% endif %}
-  <div class="photo-foot">
-    <span class="muted small mono" title="File name">{{ s.filename or "" }}</span>
-    {{ caller() if caller else "" }}
-  </div>
+</div>
+{% else %}
+<div class="viewer viewer-empty"><p>{{ s.empty_text or "This photo is not in Drive any more." }}</p></div>
+{% endif %}
+<div class="photo-foot">
+  <span class="mono" title="File name">{{ s.filename or "" }}</span>
+  <span class="photo-hint">scroll to zoom, drag to move</span>
+  {{ caller() if caller else "" }}
 </div>
 {% endmacro %}
 
@@ -62,9 +61,9 @@
     <input type="text" name="{{ prefix }}::lines" form="{{ form_id }}" value="{{ f.raw_text if f else '' }}"
            placeholder="e.g. K-3# PIT SG IW A" aria-label="Marking" autocomplete="off" spellcheck="false">
     {% else %}<span class="mono">{{ f.raw_text if f else '' }}</span>{% endif %}
+    {# What the sheet will say, under the marking it comes from. #}
+    <div class="notes" data-cell="notes">{% if f %}{% for line in (f.notes or "").splitlines() if line %}<span class="note-line">{{ line }}</span>{% endfor %}{% for w in f.warnings %}<span class="row-warn">{{ w }}</span>{% endfor %}{% endif %}</div>
   </td>
-  {# What the sheet will say: one line per condition, beside the marking it comes from. #}
-  <td class="notes" data-cell="notes">{% if f %}{% for line in (f.notes or "").splitlines() if line %}<span class="note-line">{{ line }}</span>{% endfor %}{% for w in f.warnings %}<span class="row-warn">{{ w }}</span>{% endfor %}{% endif %}</td>
   {% if can_edit %}<td class="row-actions"><button type="button" class="icon-button" data-remove-row title="Remove this finding" aria-label="Remove this finding">×</button></td>{% endif %}
 </tr>
 {% endmacro %}
@@ -75,13 +74,8 @@
 {% macro record(s, form_id, can_edit, inspectors, joint_short=none, allow_unknown=false, version_note=none) %}
 {% set p = s.prefix ~ "::" %}
 {% set d = s.details or {} %}
-<div class="record-head">
-  <strong>{{ s.label }} photo</strong>
-  {% if version_note %}<span class="muted small">{{ version_note }}</span>{% endif %}
-  <span class="spacer"></span>
-  {% if s.filename %}<span class="muted small mono">{{ s.filename }}</span>{% endif %}
-</div>
-<fieldset class="details" aria-label="Photo details"{% if not can_edit %} disabled{% endif %}>
+<fieldset class="details"{% if not can_edit %} disabled{% endif %}>
+  <legend>Photo details{% if version_note %} <span class="muted small">{{ version_note }}</span>{% endif %}</legend>
   <label>Type
     <select name="{{ p }}new_type" form="{{ form_id }}">
       {% if allow_unknown %}<option value=""{% if not s.photo_type %} selected{% endif %}>Not known: leave out</option>{% endif %}
@@ -109,22 +103,20 @@
   </label>
 </fieldset>
 
-{% if s.warnings %}
-<div class="warnings" role="note">
-  <strong>{{ s.warnings | length }} warning{{ "s" if s.warnings | length != 1 }} to check against the photo</strong>
-  <ul>{% for w in s.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
-</div>
-{% endif %}
+{# Warnings about the photo as a whole. Each finding's own warnings are
+   under that finding. #}
+{% for w in s.warnings %}
+<p class="photo-warning" role="note"><span aria-hidden="true">●</span> <span><strong>About this photo:</strong> {{ w }}</span></p>
+{% endfor %}
 
 <table class="findings">
-  <colgroup><col class="c-comp"><col class="c-cond"><col class="c-marking"><col>{% if can_edit %}<col class="c-remove">{% endif %}</colgroup>
-  <thead><tr><th>Component</th><th class="num">Cond.</th><th>Marking</th><th>On the sheet</th>{% if can_edit %}<th><span class="sr-only">Remove</span></th>{% endif %}</tr></thead>
+  <thead><tr><th>Component</th><th class="num">Cond.</th><th>Marking, and what the sheet says</th>{% if can_edit %}<th><span class="sr-only">Remove</span></th>{% endif %}</tr></thead>
   <tbody data-rows>
     {% for f in s.rows %}{{ finding_row(f, s.prefix, form_id, can_edit) }}{% endfor %}
   </tbody>
 </table>
 {% if can_edit %}
 <template data-row-template>{{ finding_row(none, s.prefix, form_id, can_edit) }}</template>
-<div class="add-row"><button type="button" class="button button-small" data-add-row>+ Add finding</button></div>
+<button type="button" class="button button-small add-row" data-add-row>+ Add finding</button>
 {% endif %}
 {% endmacro %}

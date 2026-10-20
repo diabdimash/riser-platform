@@ -179,7 +179,7 @@ def test_the_page_reads_shows_and_downloads(client, repo, project):
 
     # The sheets come back in the page: shown, and each one downloadable.
     assert built.status_code == 200
-    assert 'data-sheet-tab="BOX"' in built.text and 'class="excel-grid"' in built.text
+    assert 'data-sheet-tab="BOX"' in built.text and 'class="sheet-view"' in built.text
     assert 'download="test_J1.zip"' in built.text and 'download="BOX_J1.xlsx"' in built.text
     assert "Build sheets again" in built.text and "PIT" in built.text  # the line, explained
     archive = built.text.split('href="data:application/zip;base64,')[1].split('"')[0]

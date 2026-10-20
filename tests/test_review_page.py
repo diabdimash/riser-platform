@@ -180,7 +180,9 @@ def test_the_sheet_preview_renders_the_filed_sheet(client, project):
     r = _as(client, "viewer").get(_url(project, "/sheets/BOX"))
 
     assert r.status_code == 200
-    assert 'class="excel-grid"' in r.text
+    # Every section of the template, read from the filed file itself.
+    assert 'class="sheet-view"' in r.text and r.text.count('class="sv-section"') >= 5
+    assert "Choke Line (Box)" in r.text and "Serial No. / Joint No." in r.text
     assert "edited in Drive" not in r.text
 
 
@@ -838,7 +840,7 @@ def test_a_type_with_no_photo_has_no_slot(client, repo, drive):
 
     page = _as(client, "viewer").get(f"/projects/{p.id}/joints/{SHORT}").text
 
-    strip = page.split('class="filmstrip"')[1].split('class="workspace"')[0]
+    strip = page.split('class="filmstrip"')[1].split('class="photo-slot"')[0]
     assert strip.count('role="tab"') == 2 and "RH PIN" not in strip
     assert 'data-type-panel="RH PIN"' not in page
     assert "none is marked RH BOX, RH PIN" in page  # the next step says what is missing
@@ -862,5 +864,16 @@ def test_read_all_reads_every_photo_of_the_joint_again(client, repo, project):
 
 def test_each_condition_on_the_sheet_is_its_own_line(client, repo, project):
     page = _as(client, "viewer").get(_url(project)).text
-    notes = page.split('data-cell="notes">')[1].split("</td>")[0]
+    notes = page.split('data-cell="notes">')[1].split("</div>")[0]
     assert '<span class="note-line">' in notes and "\n" not in notes
+
+
+def test_the_sheet_shows_every_section_with_its_zones(client, project):
+    from lib.riser_model import get_riser_model
+
+    r = _as(client, "viewer").get(_url(project, "/sheets/BOX"))
+
+    sections = get_riser_model(project.riser_model).config("Box")["components"].values()
+    for section in sections:
+        assert section["name"] in r.text
+    assert r.text.count('class="sv-zone') >= 10  # each zone of each part, read from the file

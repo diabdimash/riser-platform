@@ -1,0 +1,34 @@
+{# A built sheet, every field of it, compactly: the header line, then each
+   section with its condition, its notes (one line per condition) and the
+   condition written into each zone. Read from the file itself. #}
+<div class="sheet-view">
+  <div class="sv-head">
+    <strong>{{ view.title }}</strong>
+    {% if view.doc %}<span class="muted small">{{ view.doc }}</span>{% endif %}
+    <span><span class="muted">Serial No. / Joint No.</span> <b class="mono">{{ view.serial or "—" }}</b></span>
+    <span><span class="muted">RFID Tag No.</span> <b>{{ view.rfid or "—" }}</b></span>
+  </div>
+  <div class="sv-sections">
+    {% for s in view.sections %}
+    <section class="sv-section">
+      <div class="sv-title">
+        <span class="sv-name">{{ s.name }}</span>
+        <span class="sv-label">Condition</span>
+        {% if s.condition is number %}<span class="cond cond-{{ s.condition }}">{{ s.condition }}</span>
+        {% else %}<span class="sv-empty">{{ s.condition or "—" }}</span>{% endif %}
+      </div>
+      <div class="sv-notes">
+        {% for line in s.notes %}<span class="note-line">{{ line }}</span>{% else %}<span class="sv-empty">No notes</span>{% endfor %}
+      </div>
+      {% for g in s.grids %}
+      <div class="sv-zones">
+        <span class="sv-label">{{ g.label }}</span>
+        {% for c in g.cells %}
+        <span class="sv-zone{% if c.value is number %} cond-{{ c.value }}{% endif %}" title="Zone {{ c.zone }}: {{ c.value if c.value is not none else 'empty' }}"><i>{{ c.zone }}</i>{{ c.value if c.value is not none else "–" }}</span>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </section>
+    {% endfor %}
+  </div>
+</div>

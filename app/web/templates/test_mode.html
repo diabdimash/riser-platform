@@ -1,9 +1,12 @@
 {% set active_page = "test" %}
+{% set compact_sidebar = true %}
 {% extends "base.html" %}
 {% import "_photo_review.html" as review with context %}
 {% block title %}Test mode · {{ project.name }}{% endblock %}
 {% block scripts %}<script src="/static/review.js?v={{ asset_version }}" defer></script>{% endblock %}
-{% block crumbs %}<a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span>Test mode</span>{% endblock %}
+{% block crumbs %}<a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><span class="here">Test mode{% if photo_count %}: {{ label }}{% endif %}</span>
+  <span class="pill">Not saved</span>
+  <span class="crumb-meta">{% if photo_count %}{{ photo_count }} photo{{ "s" if photo_count != 1 }} read · {% endif %}{{ project.riser_model }} sheets</span>{% endblock %}
 {% block actions %}
   {% if photo_count %}
   <button class="button{% if not sheets %} button-primary{% endif %}" type="submit" form="test-form" data-busy="Building…">{{ "Build sheets again" if sheets else "Build sheets" }}</button>
@@ -45,19 +48,12 @@
   </aside>
 
   <section class="work">
-    <header class="joint-bar">
-      <div class="joint-nav">
-        <div>
-          <h1>{{ label if photo_count else "Test mode" }} <span class="pill">Not saved</span></h1>
-          <p class="muted small">{% if photo_count %}{{ photo_count }} photo{{ "s" if photo_count != 1 }} read · {% endif %}{{ project.riser_model }} sheets</p>
-        </div>
-      </div>
-    </header>
+   <div class="work-inner">
     <div class="status-line">
       <div class="next-step"><strong>Next step</strong>
         <span>{% if not photo_count %}Choose up to {{ MAX_PHOTOS }} photos of one joint and read them.
         {% elif not sheets %}Check each photo against what was read, correct it, then build the sheets.
-        {% else %}Check the sheets below. Change anything above and build them again, or download them.{% endif %}</span>
+        {% else %}Check the sheets. Change anything and build them again, or download them.{% endif %}</span>
       </div>
     </div>
     {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
@@ -67,63 +63,64 @@
       <input type="hidden" name="shown" value="{{ selected }}" data-shown-type>
     </form>
 
-    {% if not slots %}
-    {# Before anything is read: the frame the photos will fill. #}
-    <div class="review-grid">
-      <div class="photo-col"><div class="viewer viewer-empty"><p>Choose this joint's photos and read them: they appear here.</p></div></div>
-      <div class="record-col">
+    <div class="review-layout">
+      <section class="photo-panel" aria-label="Photos">
+        {% if not slots %}
+        <div class="viewer viewer-empty"><p>Choose this joint's photos and read them: they appear here.</p></div>
+        {% else %}
+        {{ review.strip(slots, selected) }}
+        {% for s in slots %}
+        <div class="photo-slot" {% if s.key != selected %}hidden {% endif %}data-type-panel="{{ s.key }}">
+          <input type="hidden" name="{{ s.prefix }}::reading" value="{{ s.photo.reading | tojson | forceescape }}" form="test-form">
+          <input type="hidden" name="{{ s.prefix }}::picture" value="{{ s.photo.picture }}" form="test-form">
+          <input type="hidden" name="{{ s.prefix }}::thumbnail" value="{{ s.photo.thumbnail }}" form="test-form">
+          <input type="hidden" name="{{ s.prefix }}::filename" value="{{ s.filename }}" form="test-form">
+          {{ review.viewer(s, loop.index, photo_count, eager=true) }}
+        </div>
+        {% endfor %}
+        {% endif %}
+      </section>
+
+      <section class="findings-panel" aria-label="Findings">
+        {% if not slots %}
         <div class="empty empty-compact">
           <p>Nothing read yet.</p>
           <p class="muted small">You see what the vision model read here, correct it, and build the sheets it would make, without creating a joint.</p>
         </div>
-      </div>
-    </div>
-    {% else %}
-    <div class="review-grid">
-    {{ review.strip(slots, selected) }}
-    {% for s in slots %}
-    <div class="workspace" data-type-panel="{{ s.key }}"{% if s.key != selected %} hidden{% endif %}>
-      <input type="hidden" name="{{ s.prefix }}::reading" value="{{ s.photo.reading | tojson | forceescape }}" form="test-form">
-      <input type="hidden" name="{{ s.prefix }}::picture" value="{{ s.photo.picture }}" form="test-form">
-      <input type="hidden" name="{{ s.prefix }}::thumbnail" value="{{ s.photo.thumbnail }}" form="test-form">
-      <input type="hidden" name="{{ s.prefix }}::filename" value="{{ s.filename }}" form="test-form">
-      {{ review.viewer(s, loop.index, photo_count, eager=true) }}
-      <div class="record-col" data-record="{{ s.prefix }}" data-preview-url="{{ s.preview_url }}">
-        {{ review.record(s, "test-form", true, inspectors, allow_unknown=true, version_note="as read by the vision model") }}
-      </div>
-    </div>
-    {% endfor %}
-    </div>
-    {% endif %}
-
-    {% if sheets %}
-    <section class="sheets card">
-      <div class="card-head">
-        <h2>Sheets</h2>
-        <div class="seg" role="tablist" aria-label="Sheet">
-          {% for s in sheets %}<button type="button" role="tab" class="seg-tab{% if loop.first %} is-active{% endif %}" data-sheet-tab="{{ s.type }}">{{ s.type | replace("_", " ") }}</button>{% endfor %}
-        </div>
-      </div>
-      <div class="card-body">
-      {% for n in notes %}<p class="small warn">{{ n }}</p>{% endfor %}
-      <div class="sheet-stage">
-        {% for s in sheets %}
-        {# Already here: data-loaded keeps the page's script from fetching it. #}
-        <div class="sheet-panel is-ready" data-sheet-panel="{{ s.type }}" data-loaded="1"{% if not loop.first %} hidden{% endif %}>
-          <div class="sheet-meta">
-            <span class="muted small mono">{{ s.filename }}</span>
-            <span class="sheet-tools">
-              <button type="button" class="button button-small" data-fit-toggle title="Switch between fitting the sheet to the page and its actual size">Actual size</button>
-              <a class="button button-small" href="{{ s.href }}" download="{{ s.filename }}">Download .xlsx</a>
-            </span>
-          </div>
-          {{ s.grid | safe }}
+        {% endif %}
+        {% for s in slots %}
+        <div class="record-col" data-record="{{ s.prefix }}" data-preview-url="{{ s.preview_url }}" {% if s.key != selected %}hidden {% endif %}data-type-panel="{{ s.key }}">
+          {{ review.record(s, "test-form", true, inspectors, allow_unknown=true, version_note="as read by the vision model") }}
         </div>
         {% endfor %}
-      </div>
-      </div>
-    </section>
-    {% endif %}
+      </section>
+
+      <section class="sheets card" aria-label="Sheets">
+        <div class="card-head">
+          <h2>Sheets</h2>
+          {% if sheets %}
+          <div class="seg" role="tablist" aria-label="Sheet">
+            {% for s in sheets %}<button type="button" role="tab" class="seg-tab{% if loop.first %} is-active{% endif %}" data-sheet-tab="{{ s.type }}">{{ s.type | replace("_", " ") }}</button>{% endfor %}
+          </div>
+          {% endif %}
+        </div>
+        {% for n in notes or [] %}<p class="small warn card-alert">{{ n }}</p>{% endfor %}
+        {% if not sheets %}
+        <div class="card-body"><div class="empty empty-compact"><p>{{ "Build the sheets to see them here." if photo_count else "The sheets appear here once photos are read and built." }}</p></div></div>
+        {% endif %}
+        {% for s in sheets or [] %}
+        {# Already here: data-loaded keeps the page's script from fetching it. #}
+        <div class="sheet-panel is-ready" data-sheet-panel="{{ s.type }}" data-loaded="1"{% if not loop.first %} hidden{% endif %}>
+          {{ s.grid | safe }}
+          <div class="sheet-foot">
+            <span class="mono">{{ s.filename }}</span>
+            <a class="button button-small" href="{{ s.href }}" download="{{ s.filename }}">Download .xlsx</a>
+          </div>
+        </div>
+        {% endfor %}
+      </section>
+    </div>
+   </div>
   </section>
 </div>
 {% endblock %}

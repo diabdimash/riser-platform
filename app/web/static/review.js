@@ -352,37 +352,6 @@
       });
   });
 
-  // ---- sheets fit the page ---------------------------------------------------------
-  // Each template has its own column widths, so drawn at actual size the
-  // sheets come out different widths. Fitted, they all fill the panel;
-  // "Actual size" is a click away for small print. The choice is remembered.
-  var fit = true;
-  try { fit = localStorage.getItem("sheet-fit") !== "actual"; } catch (e) { /* private window */ }
-  function fitSheet(panel) {
-    var wrap = panel && $(".excel-grid-wrap", panel);
-    var table = wrap && $("table", wrap);
-    if (!table || panel.hidden) return;
-    table.style.zoom = "1";
-    var natural = table.scrollWidth;
-    var room = wrap.clientWidth - 2;
-    table.style.zoom = fit && natural > 0 ? String(Math.min(1.6, room / natural)) : "1";
-    var toggle = $("[data-fit-toggle]", panel);
-    if (toggle) toggle.textContent = fit ? "Actual size" : "Fit to page";
-  }
-  function fitAll() { $all("[data-sheet-panel]").forEach(fitSheet); }
-  document.addEventListener("click", function (e) {
-    var toggle = e.target.closest("[data-fit-toggle]");
-    if (!toggle) return;
-    fit = !fit;
-    try { localStorage.setItem("sheet-fit", fit ? "fit" : "actual"); } catch (err) { /* ignore */ }
-    fitAll();
-  });
-  var resizeTimer = null;
-  window.addEventListener("resize", function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(fitAll, 120); });
-  // Fit each sheet as it arrives and whenever its tab is shown.
-  new MutationObserver(function () { fitAll(); }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden", "class"] });
-  fitAll();  // sheets drawn with the page (test mode) are there already
-
   // ---- joint list filter -------------------------------------------------------
   var filter = $("[data-rail-filter]");
   if (filter) {

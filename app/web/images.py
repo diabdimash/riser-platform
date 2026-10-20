@@ -113,7 +113,7 @@ def sheet_bytes(drive, sheet):
     return content, intact
 
 
-def sheet_grid(drive, sheet, render):
+def sheet_grid(drive, sheet, render, kind: str = "grid"):
     """The sheet drawn as HTML, and whether it is still what was filed.
 
     Drawing a sheet takes most of a second; keyed by the sheet's recorded
@@ -125,7 +125,7 @@ def sheet_grid(drive, sheet, render):
     what the record says was filed, and the upload to Merit fetches the file
     from Drive and checks its hash itself, every time (ADR-0012).
     """
-    key = ("grid", sheet.id, sheet.content_hash)
+    key = (kind, sheet.id, sheet.content_hash)
     cached = CACHE.get(key)
     if cached is not None:
         return cached.decode("utf-8"), True
