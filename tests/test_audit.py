@@ -104,7 +104,7 @@ def _seed(client, project, condition=3):
 # ---------------------------------------------------------------------------
 
 
-def test_the_history_answers_all_three_audit_questions(client, project):
+def test_the_history_answers_all_three_audit_questions(client, project, repo):
     _seed(client, project, condition=3)
 
     current = [
@@ -141,7 +141,11 @@ def test_the_history_answers_all_three_audit_questions(client, project):
     assert len(original) == 1
     assert original[0]["version"] == 1
     assert original[0]["has_raw_response"] is True
-    assert original[0]["vision_model"] == "test-vision-model"
+    # Which model read it is kept on the record (cost, audit), never shown.
+    assert "vision_model" not in original[0]
+    joint = repo.find_joint(project.id, SHORT)
+    kept = [e for e in repo.extraction_history(joint.id) if e.source == "vision_model"][0]
+    assert kept.vision_model == "test-vision-model"
 
     # 2. Every change since, and who made it.
     edits = [v for v in h["findings_versions"] if v["source"] == "operator"]

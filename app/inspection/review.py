@@ -130,7 +130,6 @@ def joint_history(repo: Repository, project_id: str, short_number: str, operator
                 "version": rec.version,
                 "source": rec.source,
                 "operator_id": rec.operator_id,
-                "vision_model": rec.vision_model,
                 "finding_count": len(rec.findings.get("findings") or []),
                 "recorded_at": _iso(rec.created_at),
                 # Only the model's own rows carry it; an operator edit is a

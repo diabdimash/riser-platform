@@ -91,7 +91,6 @@ def _version_entry(rec, before, spec, emails, is_current, restored) -> dict:
         entry.update(
             who="Vision model",
             what=f"read the {ptype} photo",
-            tag=(rec.vision_model or "", "plain") if rec.vision_model else None,
             note=f"{_count(len(findings), 'finding')} · {_count(len(warnings), 'warning')}",
             changes=[_change("+", _name(f, spec), f.get("raw_text") or "") for f in findings],
         )
