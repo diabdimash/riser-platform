@@ -79,7 +79,6 @@
       </div>
     </div>
     {% else %}
-    <div class="strip-head"><h2>Photos <span class="count">{{ slots | length }}</span></h2></div>
     <div class="review-grid">
     {{ review.strip(slots, selected) }}
     {% for s in slots %}
@@ -98,12 +97,15 @@
     {% endif %}
 
     {% if sheets %}
-    <section class="sheets">
-      <div class="section-head"><h2>Sheets</h2></div>
+    <section class="sheets card">
+      <div class="card-head">
+        <h2>Sheets</h2>
+        <div class="seg" role="tablist" aria-label="Sheet">
+          {% for s in sheets %}<button type="button" role="tab" class="seg-tab{% if loop.first %} is-active{% endif %}" data-sheet-tab="{{ s.type }}">{{ s.type | replace("_", " ") }}</button>{% endfor %}
+        </div>
+      </div>
+      <div class="card-body">
       {% for n in notes %}<p class="small warn">{{ n }}</p>{% endfor %}
-      <nav class="tabs" role="tablist">
-        {% for s in sheets %}<button type="button" class="tab{% if loop.first %} is-active{% endif %}" data-sheet-tab="{{ s.type }}">{{ s.type | replace("_", " ") }}</button>{% endfor %}
-      </nav>
       <div class="sheet-stage">
         {% for s in sheets %}
         {# Already here: data-loaded keeps the page's script from fetching it. #}
@@ -118,6 +120,7 @@
           {{ s.grid | safe }}
         </div>
         {% endfor %}
+      </div>
       </div>
     </section>
     {% endif %}

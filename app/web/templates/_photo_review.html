@@ -1,6 +1,6 @@
 {# The photo review, shared by a joint's page and test mode so the two look
-   and work the same: every photo once in a strip across the top, the
-   selected one in the viewer, and its details and findings beside it.
+   and work the same: the selected photo's details and findings on the left,
+   the photos on the right (every photo once, as tabs over the viewer).
 
    Each photo is a "slot" (built in the route): key, label, state, caption
    (kind, text), thumb, full, filename, prefix (the form field prefix, or
@@ -11,12 +11,12 @@
 <div class="filmstrip" role="tablist" aria-label="Photos">
   {% for s in slots %}
   <button type="button" role="tab" class="film film-{{ s.state }}{% if s.key == selected %} is-active{% endif %}"
-          data-type-tab="{{ s.key }}" aria-selected="{{ 'true' if s.key == selected else 'false' }}" title="{{ s.filename }}">
+          data-type-tab="{{ s.key }}" aria-selected="{{ 'true' if s.key == selected else 'false' }}" title="{{ s.filename }}: {{ s.caption[1] }}">
     <span class="film-picture">{% if s.thumb %}<img src="{{ s.thumb }}" alt="">{% endif %}</span>
-    <span class="film-caption">
-      <span class="film-label">{{ s.label }}{% if s.prefix is not none %} <span class="unsaved-dot" data-unsaved="{{ s.prefix }}" hidden title="Unsaved changes">●</span>{% endif %}</span>
-      <span class="film-state is-{{ s.caption[0] }}">{{ s.caption[1] }}</span>
-    </span>
+    <span class="film-label">{{ s.label }}</span>
+    {% if s.caption[0] == "warn" %}<span class="film-badge" title="{{ s.caption[1] }}">{{ s.caption[1].split(" ")[0] }}</span>
+    {% elif s.caption[0] == "off" %}<span class="film-note">{{ s.caption[1] }}</span>{% endif %}
+    {% if s.prefix is not none %}<span class="unsaved-dot" data-unsaved="{{ s.prefix }}" hidden title="Unsaved changes">●</span>{% endif %}
   </button>
   {% endfor %}
 </div>
@@ -62,9 +62,9 @@
     <input type="text" name="{{ prefix }}::lines" form="{{ form_id }}" value="{{ f.raw_text if f else '' }}"
            placeholder="e.g. K-3# PIT SG IW A" aria-label="Marking" autocomplete="off" spellcheck="false">
     {% else %}<span class="mono">{{ f.raw_text if f else '' }}</span>{% endif %}
-    {# What the sheet will say, under the marking it comes from. #}
-    <div class="notes" data-cell="notes">{% if f %}{% for line in (f.notes or "").splitlines() if line %}<span class="note-line">{{ line }}</span>{% endfor %}{% for w in f.warnings %}<span class="row-warn">{{ w }}</span>{% endfor %}{% endif %}</div>
   </td>
+  {# What the sheet will say: one line per condition, beside the marking it comes from. #}
+  <td class="notes" data-cell="notes">{% if f %}{% for line in (f.notes or "").splitlines() if line %}<span class="note-line">{{ line }}</span>{% endfor %}{% for w in f.warnings %}<span class="row-warn">{{ w }}</span>{% endfor %}{% endif %}</td>
   {% if can_edit %}<td class="row-actions"><button type="button" class="icon-button" data-remove-row title="Remove this finding" aria-label="Remove this finding">×</button></td>{% endif %}
 </tr>
 {% endmacro %}
@@ -75,8 +75,13 @@
 {% macro record(s, form_id, can_edit, inspectors, joint_short=none, allow_unknown=false, version_note=none) %}
 {% set p = s.prefix ~ "::" %}
 {% set d = s.details or {} %}
-<fieldset class="details"{% if not can_edit %} disabled{% endif %}>
-  <legend>Photo details{% if version_note %} <span class="muted small">{{ version_note }}</span>{% endif %}</legend>
+<div class="record-head">
+  <strong>{{ s.label }} photo</strong>
+  {% if version_note %}<span class="muted small">{{ version_note }}</span>{% endif %}
+  <span class="spacer"></span>
+  {% if s.filename %}<span class="muted small mono">{{ s.filename }}</span>{% endif %}
+</div>
+<fieldset class="details" aria-label="Photo details"{% if not can_edit %} disabled{% endif %}>
   <label>Type
     <select name="{{ p }}new_type" form="{{ form_id }}">
       {% if allow_unknown %}<option value=""{% if not s.photo_type %} selected{% endif %}>Not known: leave out</option>{% endif %}
@@ -112,13 +117,14 @@
 {% endif %}
 
 <table class="findings">
-  <thead><tr><th>Component</th><th class="num">Cond.</th><th>Marking, and what the sheet says</th>{% if can_edit %}<th><span class="sr-only">Remove</span></th>{% endif %}</tr></thead>
+  <colgroup><col class="c-comp"><col class="c-cond"><col class="c-marking"><col>{% if can_edit %}<col class="c-remove">{% endif %}</colgroup>
+  <thead><tr><th>Component</th><th class="num">Cond.</th><th>Marking</th><th>On the sheet</th>{% if can_edit %}<th><span class="sr-only">Remove</span></th>{% endif %}</tr></thead>
   <tbody data-rows>
     {% for f in s.rows %}{{ finding_row(f, s.prefix, form_id, can_edit) }}{% endfor %}
   </tbody>
 </table>
 {% if can_edit %}
 <template data-row-template>{{ finding_row(none, s.prefix, form_id, can_edit) }}</template>
-<button type="button" class="button button-small add-row" data-add-row>+ Add finding</button>
+<div class="add-row"><button type="button" class="button button-small" data-add-row>+ Add finding</button></div>
 {% endif %}
 {% endmacro %}

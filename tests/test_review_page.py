@@ -862,5 +862,5 @@ def test_read_all_reads_every_photo_of_the_joint_again(client, repo, project):
 
 def test_each_condition_on_the_sheet_is_its_own_line(client, repo, project):
     page = _as(client, "viewer").get(_url(project)).text
-    notes = page.split('data-cell="notes">')[1].split("</div>")[0]
+    notes = page.split('data-cell="notes">')[1].split("</td>")[0]
     assert '<span class="note-line">' in notes and "\n" not in notes

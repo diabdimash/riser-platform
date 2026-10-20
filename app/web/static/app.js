@@ -140,21 +140,19 @@
       if (li) { li.scrollIntoView({ block: "nearest" }); button.setAttribute("aria-activedescendant", li.id); }
     }
     function place() {
-      // Fixed to the window, so a scrolling panel cannot clip it. Positions
-      // are read in screen pixels and set inside the page's zoom.
-      var zoom = parseFloat(getComputedStyle(document.body).zoom) || 1;
+      // Fixed to the window, so a scrolling panel cannot clip it.
       var r = button.getBoundingClientRect();
       var below = window.innerHeight - r.bottom, above = r.top;
-      menu.style.minWidth = r.width / zoom + "px";
-      menu.style.left = r.left / zoom + "px";
+      menu.style.minWidth = r.width + "px";
+      menu.style.left = r.left + "px";
       var height = Math.min(menu.scrollHeight, 296);
       if (below < height + 12 && above > below) {
         menu.style.top = "";
-        menu.style.bottom = (window.innerHeight - r.top) / zoom + 4 + "px";
+        menu.style.bottom = (window.innerHeight - r.top) + 4 + "px";
         menu.classList.add("is-above");
       } else {
         menu.style.bottom = "";
-        menu.style.top = r.bottom / zoom + 4 + "px";
+        menu.style.top = r.bottom + 4 + "px";
         menu.classList.remove("is-above");
       }
     }
