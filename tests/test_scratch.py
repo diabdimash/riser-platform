@@ -207,8 +207,8 @@ def test_a_line_that_cannot_be_read_brings_the_page_back_as_left(client, project
 def test_test_mode_looks_like_a_joint_page(client, project):
     base = f"/projects/{project.id}/test-mode"
     empty = _as(client, "op-editor").get(base).text
-    # Before anything is read: the same strip, each type an empty slot.
-    assert empty.count("film-missing") == 4 and 'class="viewer viewer-empty"' in empty
+    # Before anything is read: the frame the photos will fill.
+    assert 'class="viewer viewer-empty"' in empty and 'class="filmstrip"' not in empty
 
     page = client.post(
         f"{base}/read",
@@ -217,7 +217,7 @@ def test_test_mode_looks_like_a_joint_page(client, project):
     ).text
     assert 'class="filmstrip"' in page and 'name="0::new_type"' in page
     assert 'name="0::signature"' in page and "data-preview-url" in page
-    assert page.count("film-missing") == 2  # RH BOX and RH PIN were not among them
+    assert page.count('role="tab"') == 2  # one per photo read, none for the types not among them
 
 
 def test_the_details_as_corrected_go_on_the_sheets(client, project):

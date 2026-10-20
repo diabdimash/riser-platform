@@ -829,7 +829,7 @@ def test_every_photo_is_in_the_strip_once_and_an_unknown_one_says_so(client, rep
     assert "Other photos" not in page
 
 
-def test_a_type_with_no_photo_is_a_small_empty_slot(client, repo, drive):
+def test_a_type_with_no_photo_has_no_slot(client, repo, drive):
     root = drive.add_folder("Rig C")
     p = repo.create_project("Rig C", "HMF", drive_folder_id=root)
     repo.add_member(p.id, "op-viewer", "viewer")
@@ -838,6 +838,29 @@ def test_a_type_with_no_photo_is_a_small_empty_slot(client, repo, drive):
 
     page = _as(client, "viewer").get(f"/projects/{p.id}/joints/{SHORT}").text
 
-    strip = page.split('class="filmstrip"')[1].split("</div>")[0]
-    assert strip.count("film-missing") == 2 and "no photo" in strip
-    assert 'data-type-panel="RH PIN" hidden' in page
+    strip = page.split('class="filmstrip"')[1].split('class="workspace"')[0]
+    assert strip.count('role="tab"') == 2 and "RH PIN" not in strip
+    assert 'data-type-panel="RH PIN"' not in page
+    assert "none is marked RH BOX, RH PIN" in page  # the next step says what is missing
+
+
+def test_read_all_reads_every_photo_of_the_joint_again(client, repo, project):
+    from app.deps import get_extractor
+
+    app.dependency_overrides[get_extractor] = lambda: ByWidth()
+    joint = repo.find_joint(project.id, SHORT)
+    before = {t: r.version for t, r in repo.latest_extractions(joint.id).items()}
+
+    r = _as(client, "editor").post(_url(project, "/read-all"), headers=SAME_SITE)
+
+    after = repo.latest_extractions(joint.id)
+    assert r.status_code == 303 and "Read+4+photo" in r.headers["location"]
+    assert all(after[t].version == v + 1 for t, v in before.items())
+    viewer = _as(client, "viewer").post(_url(project, "/read-all"), headers=SAME_SITE)
+    assert viewer.status_code == 403
+
+
+def test_each_condition_on_the_sheet_is_its_own_line(client, repo, project):
+    page = _as(client, "viewer").get(_url(project)).text
+    notes = page.split('data-cell="notes">')[1].split("</div>")[0]
+    assert '<span class="note-line">' in notes and "\n" not in notes

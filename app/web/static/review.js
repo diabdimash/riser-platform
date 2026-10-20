@@ -35,7 +35,7 @@
     $all("[data-type-panel]").forEach(function (p) {
       p.hidden = p.getAttribute("data-type-panel") !== type;
     });
-    if (shownField) shownField.value = type;
+    $all("[data-shown-type]").forEach(function (f) { f.value = type; });
     var url = new URL(window.location.href);
     url.searchParams.set("type", type);
     url.searchParams.delete("notice");
@@ -264,7 +264,15 @@
             }
             setCell(row, "component", r.recognised ? r.component_name : "Unrecognised", r.recognised ? "" : "unknown");
             setCell(row, "condition", r.condition, r.condition !== null ? "cond cond-" + r.condition : "");
-            var notes = setCell(row, "notes", r.notes);
+            // One line per condition, as on the sheet.
+            var notes = setCell(row, "notes", "");
+            String(r.notes || "").split("\n").forEach(function (line) {
+              if (!line) return;
+              var span = document.createElement("span");
+              span.className = "note-line";
+              span.textContent = line;
+              notes.appendChild(span);
+            });
             (r.warnings || []).forEach(function (w) {
               var span = document.createElement("span");
               span.className = "row-warn";

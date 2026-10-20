@@ -56,7 +56,7 @@ def _page(request, repo, project_id, operator, status_code=200, photos=(), shown
         project=project,
         slots=slots,
         photo_count=len(photos),
-        selected=str(shown) if str(shown) in keys else keys[0],
+        selected=str(shown) if str(shown) in keys else (keys[0] if keys else None),
         inspectors=inspectors.list_active(),
         PHOTO_TYPES=PHOTO_TYPES,
         MAX_PHOTOS=scratch.MAX_PHOTOS,
@@ -78,27 +78,28 @@ def _photo(filename, photo_type, reading, lines, rows, picture, thumbnail) -> di
 
 
 def _slots(project_id: str, photos: list) -> list:
-    """The photos in the strip, as on a joint's page: each photo once, then a
-    small empty slot for each type none of them is."""
+    """The photos in the strip, as on a joint's page: each photo once."""
     slots = []
     for i, p in enumerate(photos):
         reading, rows = p["reading"], p["rows"]
         warnings = list(reading.get("warnings") or [])
         n = len(warnings) + sum(len(r["warnings"]) for r in rows)
         label = p["photo_type"] or "Unknown"
+        if n:
+            caption = ("warn", f"{n} warning{'s' if n != 1 else ''}")
+        else:
+            caption = ("ok", f"{len(rows)} finding{'s' if len(rows) != 1 else ''}")
         slots.append(
             {
                 "key": str(i),
                 "label": label,
-                "state": "read",
-                "mark": ("warn", str(n)) if n else ("ok", "✓"),
-                "title": f"{p['filename']}: {n} warning{'s' if n != 1 else ''}"
-                if n
-                else p["filename"],
+                "state": "read" if p["photo_type"] else "other",
+                "caption": caption if p["photo_type"] else ("off", "type unknown"),
                 "thumb": f"data:image/jpeg;base64,{p['thumbnail'] or p['picture']}"
                 if p["picture"]
                 else None,
                 "full": f"data:image/jpeg;base64,{p['picture']}" if p["picture"] else None,
+                "empty_text": "No picture.",
                 "filename": p["filename"],
                 "photo_type": p["photo_type"],
                 "prefix": str(i),
@@ -109,27 +110,6 @@ def _slots(project_id: str, photos: list) -> list:
                 "photo": p,
             }
         )
-    present = {p["photo_type"] for p in photos}
-    for ptype in PHOTO_TYPES:
-        if ptype not in present:
-            slots.append(
-                {
-                    "key": f"missing-{ptype}",
-                    "label": ptype,
-                    "state": "missing",
-                    "mark": None,
-                    "title": f"No {ptype} photo",
-                    "thumb": None,
-                    "full": None,
-                    "filename": None,
-                    "prefix": None,
-                    "rows": [],
-                    "warnings": [],
-                    "empty_text": f"No {ptype} photo read."
-                    if photos
-                    else "Choose this joint's photos and read them; they appear here.",
-                }
-            )
     return slots
 
 

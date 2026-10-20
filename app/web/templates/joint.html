@@ -80,13 +80,26 @@
     </form>
     {% endif %}
 
-    {# The photo, every photo of the joint once in the strip beside it, and
-       the selected one's record on the right. #}
+    {# Every photo of the joint once in the strip on top, the selected one
+       below it, and its record on the right. #}
+    {% if not slots %}
+    <div class="empty"><p>No photos in this joint's Drive folder yet.</p></div>
+    {% else %}
+    <div class="strip-head">
+      <h2>Photos <span class="count">{{ slots | length }}</span></h2>
+      {% if can_edit %}
+      <form method="post" action="{{ base }}/read-all"
+            data-confirm="Read all {{ slots | length }} photos of this joint again with the vision model? Each photo is one request.&#10;&#10;The new readings replace the current ones, including any corrections. Everything before stays in History and can be restored.">
+        <input type="hidden" name="shown_type" value="{{ selected }}" data-shown-type>
+        <button class="button button-small" type="submit" data-busy="Reading {{ slots | length }} photos… about 10 seconds each">Read all photos again</button>
+      </form>
+      {% endif %}
+    </div>
     <div class="review-grid">
     {{ review.strip(slots, selected) }}
     {% for s in slots %}
     <div class="workspace" data-type-panel="{{ s.key }}"{% if s.key != selected %} hidden{% endif %}>
-      {% call review.viewer(s, loop.index, slots | rejectattr("state", "equalto", "missing") | list | length, eager=s.key == selected) %}
+      {% call review.viewer(s, loop.index, slots | length, eager=s.key == selected) %}
         {% if can_edit and s.photo and s.photo.drive_file_id %}
         <form method="post" action="{{ base }}/photos/{{ s.photo.id }}/reread" data-reread
               data-confirm="{% if s.extraction %}Read this photo again with the vision model?&#10;&#10;The new reading replaces the current one, including any corrections. Everything before stays in History and can be restored.{% else %}Read this photo with the vision model now?{% endif %}">
@@ -102,11 +115,6 @@
           {% if can_edit %}<input type="hidden" name="{{ s.prefix }}::expected" value="{{ s.extraction.id }}" form="joint-form">{% endif %}
           {{ review.record(s, "joint-form", can_edit, inspectors, joint_short=joint.short_number,
                            version_note="Version " ~ s.extraction.version ~ " · " ~ ("corrected" if s.extraction.source == "operator" else "as read by the vision model")) }}
-        {% elif s.state == "missing" %}
-          <div class="empty empty-compact">
-            <p>No photo is marked {{ s.label }}.</p>
-            <p class="muted small">If a photo in the strip marked Unknown is {{ s.label }}, open it and set its type.</p>
-          </div>
         {% elif s.state == "unread" %}
           <div class="empty empty-compact">
             <p>This photo has not been read yet.</p>
@@ -136,6 +144,7 @@
     </div>
     {% endfor %}
     </div>
+    {% endif %}
 
     {% if can_edit %}
     <div class="save-bar" data-save-bar>

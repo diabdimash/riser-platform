@@ -1,21 +1,22 @@
 {# The photo review, shared by a joint's page and test mode so the two look
-   and work the same: a viewer, every photo once in a strip beside it, and
-   the selected photo's details and findings.
+   and work the same: every photo once in a strip across the top, the
+   selected one in the viewer, and its details and findings beside it.
 
-   Each photo is a "slot" (built in the route): key, label, state, thumb,
-   full, filename, mark, prefix (the form field prefix, or none), photo_type,
-   details, rows, warnings, preview_url. A type with no photo is a slot too,
-   state "missing", so a missing type is visible without pretending to be a
-   photo. #}
+   Each photo is a "slot" (built in the route): key, label, state, caption
+   (kind, text), thumb, full, filename, prefix (the form field prefix, or
+   none), photo_type, details, rows, warnings, preview_url. Only photos that
+   exist have a slot. #}
 
 {% macro strip(slots, selected) %}
-<div class="filmstrip" role="tablist" aria-label="Photos" aria-orientation="vertical">
+<div class="filmstrip" role="tablist" aria-label="Photos">
   {% for s in slots %}
   <button type="button" role="tab" class="film film-{{ s.state }}{% if s.key == selected %} is-active{% endif %}"
-          data-type-tab="{{ s.key }}" aria-selected="{{ 'true' if s.key == selected else 'false' }}" title="{{ s.title }}">
-    {% if s.thumb %}<img src="{{ s.thumb }}" alt="">{% endif %}
-    <span class="film-label">{{ s.label }}{% if s.state == "missing" %} <span class="film-none">no photo</span>{% endif %}{% if s.prefix is not none %} <span class="unsaved-dot" data-unsaved="{{ s.prefix }}" hidden title="Unsaved changes">●</span>{% endif %}</span>
-    {% if s.mark %}<span class="film-mark is-{{ s.mark[0] }}">{{ s.mark[1] }}</span>{% endif %}
+          data-type-tab="{{ s.key }}" aria-selected="{{ 'true' if s.key == selected else 'false' }}" title="{{ s.filename }}">
+    <span class="film-picture">{% if s.thumb %}<img src="{{ s.thumb }}" alt="">{% endif %}</span>
+    <span class="film-caption">
+      <span class="film-label">{{ s.label }}{% if s.prefix is not none %} <span class="unsaved-dot" data-unsaved="{{ s.prefix }}" hidden title="Unsaved changes">●</span>{% endif %}</span>
+      <span class="film-state is-{{ s.caption[0] }}">{{ s.caption[1] }}</span>
+    </span>
   </button>
   {% endfor %}
 </div>
@@ -43,7 +44,7 @@
     <span class="counter">{{ index }} / {{ count }} · {{ s.label }}</span>
   </div>
   {% else %}
-  <div class="viewer viewer-empty"><p>{{ s.empty_text or "No photo." }}</p></div>
+  <div class="viewer viewer-empty"><p>{{ s.empty_text or "This photo is not in Drive any more." }}</p></div>
   {% endif %}
   <div class="photo-foot">
     <span class="muted small mono" title="File name">{{ s.filename or "" }}</span>
@@ -62,7 +63,7 @@
            placeholder="e.g. K-3# PIT SG IW A" aria-label="Marking" autocomplete="off" spellcheck="false">
     {% else %}<span class="mono">{{ f.raw_text if f else '' }}</span>{% endif %}
     {# What the sheet will say, under the marking it comes from. #}
-    <div class="notes" data-cell="notes">{% if f %}{{ f.notes }}{% for w in f.warnings %}<span class="row-warn">{{ w }}</span>{% endfor %}{% endif %}</div>
+    <div class="notes" data-cell="notes">{% if f %}{% for line in (f.notes or "").splitlines() if line %}<span class="note-line">{{ line }}</span>{% endfor %}{% for w in f.warnings %}<span class="row-warn">{{ w }}</span>{% endfor %}{% endif %}</div>
   </td>
   {% if can_edit %}<td class="row-actions"><button type="button" class="icon-button" data-remove-row title="Remove this finding" aria-label="Remove this finding">×</button></td>{% endif %}
 </tr>

@@ -67,32 +67,35 @@
       <input type="hidden" name="shown" value="{{ selected }}" data-shown-type>
     </form>
 
+    {% if not slots %}
+    {# Before anything is read: the frame the photos will fill. #}
+    <div class="review-grid">
+      <div class="photo-col"><div class="viewer viewer-empty"><p>Choose this joint's photos and read them: they appear here.</p></div></div>
+      <div class="record-col">
+        <div class="empty empty-compact">
+          <p>Nothing read yet.</p>
+          <p class="muted small">You see what the vision model read here, correct it, and build the sheets it would make, without creating a joint.</p>
+        </div>
+      </div>
+    </div>
+    {% else %}
+    <div class="strip-head"><h2>Photos <span class="count">{{ slots | length }}</span></h2></div>
     <div class="review-grid">
     {{ review.strip(slots, selected) }}
     {% for s in slots %}
     <div class="workspace" data-type-panel="{{ s.key }}"{% if s.key != selected %} hidden{% endif %}>
-      {% if s.photo %}
       <input type="hidden" name="{{ s.prefix }}::reading" value="{{ s.photo.reading | tojson | forceescape }}" form="test-form">
       <input type="hidden" name="{{ s.prefix }}::picture" value="{{ s.photo.picture }}" form="test-form">
       <input type="hidden" name="{{ s.prefix }}::thumbnail" value="{{ s.photo.thumbnail }}" form="test-form">
       <input type="hidden" name="{{ s.prefix }}::filename" value="{{ s.filename }}" form="test-form">
-      {% endif %}
       {{ review.viewer(s, loop.index, photo_count, eager=true) }}
-      <div class="record-col"{% if s.prefix %} data-record="{{ s.prefix }}" data-preview-url="{{ s.preview_url }}"{% endif %}>
-        {% if s.photo %}
-          {{ review.record(s, "test-form", true, inspectors, allow_unknown=true, version_note="as read by the vision model") }}
-        {% else %}
-          <div class="empty empty-compact">
-            {% if photo_count %}<p>No photo was read as {{ s.label }}.</p>
-            <p class="muted small">If one of the photos is {{ s.label }}, open it and set its type. A sheet needs its type's photo.</p>
-            {% else %}<p>Nothing read yet.</p>
-            <p class="muted small">You see what the vision model read here, correct it, and build the sheets it would make, without creating a joint.</p>{% endif %}
-          </div>
-        {% endif %}
+      <div class="record-col" data-record="{{ s.prefix }}" data-preview-url="{{ s.preview_url }}">
+        {{ review.record(s, "test-form", true, inspectors, allow_unknown=true, version_note="as read by the vision model") }}
       </div>
     </div>
     {% endfor %}
     </div>
+    {% endif %}
 
     {% if sheets %}
     <section class="sheets">

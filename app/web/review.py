@@ -21,7 +21,7 @@ from ..access import Operator, role_allows
 from ..deps import get_drive, get_extractor, get_merit, get_repository
 from ..drive_sync import check_joint_drive
 from ..inspection.corrections import assign_type, correct_joint, restore_version
-from ..inspection.extraction import read_new_photos, reread_photo
+from ..inspection.extraction import read_all_photos, read_new_photos, reread_photo
 from ..inspection.findings import preview_lines
 from ..inspection.joint import (
     INSPECTION_SHEETS,
@@ -105,44 +105,44 @@ def _rebuilt(generation) -> str:
 
 
 def photo_slots(project_id: str, base: str, types: list, unplaced: list) -> list:
-    """Every photo in the joint's folder once, for the strip beside the viewer.
+    """Every photo in the joint's folder once, for the strip above the viewer.
 
-    The four types first, in order. Then each photo not shown under a type:
-    its type not known yet, or a second photo of a type already taken. Last,
-    a small empty slot for each type with no photo, so what is missing shows.
+    The photos found under one of the four types first, in type order. Then
+    each photo not shown under a type: its type not known yet, or a second
+    photo of a type already taken. A type with no photo has no slot: the
+    joint's next step says what is missing.
     """
 
     def src(photo, size):
-        if not (photo and photo.drive_file_id):
+        if not photo.drive_file_id:
             return None
         return f"/projects/{project_id}/photos/{photo.id}?size={size}&v={photo.drive_version or ''}"
 
+    def plural(n, word):
+        return f"{n} {word}{'s' if n != 1 else ''}"
+
     slots: list[dict] = []
-    missing: list[dict] = []
     for a in types:
         photo, rec, ptype = a["photo"], a["extraction"], a["type"]
         if photo is None:
-            state, mark, title = "missing", None, f"No {ptype} photo"
-        elif rec is None:
-            state, mark, title = "unread", ("off", "not read"), f"{ptype}: not read yet"
+            continue
+        if rec is None:
+            state, caption = "unread", ("off", "not read")
         elif a["warning_count"]:
-            n = a["warning_count"]
-            state, mark = "read", ("warn", str(n))
-            title = f"{ptype}: {n} warning{'s' if n != 1 else ''}"
+            state, caption = "read", ("warn", plural(a["warning_count"], "warning"))
         elif rec.source == "operator":
-            state, mark, title = "read", ("edit", "edited"), f"{ptype}: corrected"
+            state, caption = "read", ("edit", "corrected")
         else:
-            state, mark, title = "read", ("ok", "✓"), f"{ptype}: {len(a['rows'])} findings"
-        (missing if photo is None else slots).append(
+            state, caption = "read", ("ok", plural(len(a["rows"]), "finding"))
+        slots.append(
             {
                 "key": ptype,
                 "label": ptype,
                 "state": state,
-                "mark": mark,
-                "title": title,
+                "caption": caption,
                 "thumb": src(photo, "thumb"),
                 "full": src(photo, "full"),
-                "filename": photo.filename if photo else None,
+                "filename": photo.filename,
                 "photo": photo,
                 "photo_type": ptype,
                 "prefix": ptype if rec else None,
@@ -151,24 +151,22 @@ def photo_slots(project_id: str, base: str, types: list, unplaced: list) -> list
                 "rows": a["rows"],
                 "warnings": a["warnings"],
                 "preview_url": f"{base}/findings/{quote(ptype)}/preview",
-                "empty_text": f"No {ptype} photo in this joint's Drive folder.",
             }
         )
     for u in unplaced:
         photo = u["photo"]
         if not u["read"]:
-            mark, title = ("off", "not read"), "Not read yet"
+            caption = ("off", "not read")
         elif photo.type:
-            mark, title = ("off", "extra"), f"A second {photo.type} photo"
+            caption = ("off", f"second {photo.type}")
         else:
-            mark, title = ("off", "type?"), "Read, but its type is not known"
+            caption = ("off", "type unknown")
         slots.append(
             {
                 "key": f"photo-{photo.id}",
                 "label": photo.type or "Unknown",
                 "state": "other",
-                "mark": mark,
-                "title": f"{photo.filename}: {title}",
+                "caption": caption,
                 "thumb": src(photo, "thumb"),
                 "full": src(photo, "full"),
                 "filename": photo.filename,
@@ -178,10 +176,9 @@ def photo_slots(project_id: str, base: str, types: list, unplaced: list) -> list
                 "read": u["read"],
                 "rows": [],
                 "warnings": [],
-                "empty_text": "This photo is not in Drive any more.",
             }
         )
-    return slots + missing
+    return slots
 
 
 # ---------------------------------------------------------------------------
@@ -226,11 +223,9 @@ def joint_page(
     slots = photo_slots(project_id, base, data["types"], data["unplaced"])
     read = [t["type"] for t in data["types"] if t["extraction"]]
     keys = {s["key"] for s in slots}
-    selected = (
-        shown
-        if shown in keys
-        else normalise_photo_type(shown) or (read[0] if read else slots[0]["key"])
-    )
+    wanted = shown if shown in keys else normalise_photo_type(shown)
+    fallback = read[0] if read else (slots[0]["key"] if slots else None)
+    selected = wanted if wanted in keys else fallback
     claim = data["claim"]
     claimed_by = None
     if claim:
@@ -525,9 +520,7 @@ def reread(
         )
     record = result["record"]
     landed = normalise_photo_type(record.photo_type)
-    where = (
-        f"as {landed}" if landed else "but its type could not be told; set it under Other photos"
-    )
+    where = f"as {landed}" if landed else "but its type could not be told; set it on the photo"
     return _back(
         project_id,
         short_number,
@@ -679,8 +672,32 @@ def read_new(
     _=Depends(same_origin),
 ):
     require_page_role(repo, project_id, operator, "editor")
+    return _read_joint(
+        read_new_photos, repo, drive, extractor, project_id, short_number, operator, shown_type
+    )
+
+
+@router.post("/projects/{project_id}/joints/{short_number}/read-all")
+def read_all(
+    project_id: str,
+    short_number: str,
+    shown_type: str | None = Form(None),
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+    drive=Depends(get_drive),
+    extractor=Depends(get_extractor),
+    _=Depends(same_origin),
+):
+    require_page_role(repo, project_id, operator, "editor")
+    return _read_joint(
+        read_all_photos, repo, drive, extractor, project_id, short_number, operator, shown_type
+    )
+
+
+def _read_joint(reader, repo, drive, extractor, project_id, short_number, operator, shown_type):
+    """Read a joint's photos with ``reader`` and say what came of it."""
     try:
-        result = read_new_photos(repo, drive, extractor, project_id, short_number, operator.id)
+        result = reader(repo, drive, extractor, project_id, short_number, operator.id)
     except JointNotFound:
         raise PageNotFound() from None
     except (JointLocked, ValueError) as e:

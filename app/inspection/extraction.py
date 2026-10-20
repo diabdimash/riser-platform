@@ -182,9 +182,27 @@ def read_new_photos(
 ) -> dict:
     """Read every photo of this joint not yet read at its current content,
     then rebuild the sheets if all four types are read."""
+    return _read_joint(repo, drive, extractor, project_id, short_number, operator_id, every=False)
+
+
+def read_all_photos(
+    repo: Repository, drive, extractor, project_id: str, short_number: str, operator_id: str
+) -> dict:
+    """Read every photo of this joint again, then rebuild the sheets once.
+
+    Each new reading becomes the current version, as Read again does for one
+    photo; corrections stay in the history and can be restored.
+    """
+    return _read_joint(repo, drive, extractor, project_id, short_number, operator_id, every=True)
+
+
+def _read_joint(repo, drive, extractor, project_id, short_number, operator_id, every: bool):
     joint = joint_for_editing(repo, project_id, short_number, operator_id).joint
-    photos = {p.id: p for p in repo.photos_for(joint.id)}
-    pending = [pid for pid in repo.pending_extraction(project_id) if pid in photos]
+    photos = {p.id: p for p in repo.photos_for(joint.id) if p.drive_file_id}
+    if every:
+        pending = list(photos)
+    else:
+        pending = [pid for pid in repo.pending_extraction(project_id) if pid in photos]
     read, failed = [], []
     for pid in pending:
         try:

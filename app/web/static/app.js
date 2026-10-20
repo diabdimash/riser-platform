@@ -85,6 +85,181 @@
   window.addEventListener("pageshow", updateBulk);
   document.addEventListener("DOMContentLoaded", updateBulk);
 
+  // ---- dropdowns drawn like the rest of the page ----------------------------
+  // The browser draws its own menu for a <select>, in its own shape, and it
+  // cannot be styled. Each one gets a button and a menu in the page's style
+  // instead. The real <select> stays underneath and holds the value, so the
+  // form sends the same thing and a page without this script still works.
+  var CHEVRON = '<svg class="select-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  var CHECK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+  var openMenu = null;
+  var menuCount = 0;
+
+  function nameOf(select) {
+    if (select.getAttribute("aria-label")) return select.getAttribute("aria-label");
+    var label = select.closest("label");
+    if (!label) return "";
+    // The label's own words, without the options' text.
+    return Array.prototype.filter.call(label.childNodes, function (n) { return n.nodeType === 3; })
+      .map(function (n) { return n.textContent.trim(); }).join(" ").trim();
+  }
+
+  function enhanceSelect(select) {
+    if (select.multiple || select.size > 1 || select.hasAttribute("data-native") || select.closest(".select")) return;
+    var wrap = document.createElement("span");
+    wrap.className = "select";
+    select.parentNode.insertBefore(wrap, select);
+    wrap.appendChild(select);
+    select.classList.add("select-native");
+    select.tabIndex = -1;
+    select.setAttribute("aria-hidden", "true");
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "select-button";
+    button.setAttribute("aria-haspopup", "listbox");
+    button.setAttribute("aria-expanded", "false");
+    button.innerHTML = '<span class="select-value"></span>' + CHEVRON;
+    wrap.appendChild(button);
+    var value = button.querySelector(".select-value");
+    var name = nameOf(select);
+    var menu = null;
+    var active = -1;
+    var typed = "", typedAt = 0;
+
+    function sync() {
+      var option = select.options[select.selectedIndex];
+      value.textContent = option ? option.text : "";
+      button.setAttribute("aria-label", (name ? name + ": " : "") + value.textContent);
+      button.disabled = select.disabled || !!select.closest("fieldset:disabled");
+    }
+    function mark(i) {
+      if (!menu) return;
+      active = Math.max(0, Math.min(select.options.length - 1, i));
+      Array.prototype.forEach.call(menu.children, function (li, j) { li.classList.toggle("is-active", j === active); });
+      var li = menu.children[active];
+      if (li) { li.scrollIntoView({ block: "nearest" }); button.setAttribute("aria-activedescendant", li.id); }
+    }
+    function place() {
+      // Fixed to the window, so a scrolling panel cannot clip it. Positions
+      // are read in screen pixels and set inside the page's zoom.
+      var zoom = parseFloat(getComputedStyle(document.body).zoom) || 1;
+      var r = button.getBoundingClientRect();
+      var below = window.innerHeight - r.bottom, above = r.top;
+      menu.style.minWidth = r.width / zoom + "px";
+      menu.style.left = r.left / zoom + "px";
+      var height = Math.min(menu.scrollHeight, 296);
+      if (below < height + 12 && above > below) {
+        menu.style.top = "";
+        menu.style.bottom = (window.innerHeight - r.top) / zoom + 4 + "px";
+        menu.classList.add("is-above");
+      } else {
+        menu.style.bottom = "";
+        menu.style.top = r.bottom / zoom + 4 + "px";
+        menu.classList.remove("is-above");
+      }
+    }
+    function open() {
+      if (button.disabled || menu) return;
+      if (openMenu) openMenu.close(false);
+      menu = document.createElement("ul");
+      menu.className = "select-menu";
+      menu.setAttribute("role", "listbox");
+      menu.id = "select-menu-" + (++menuCount);
+      if (name) menu.setAttribute("aria-label", name);
+      Array.prototype.forEach.call(select.options, function (option, i) {
+        var li = document.createElement("li");
+        li.id = menu.id + "-" + i;
+        li.setAttribute("role", "option");
+        li.setAttribute("aria-selected", i === select.selectedIndex ? "true" : "false");
+        li.className = "select-option" + (option.disabled ? " is-disabled" : "");
+        li.innerHTML = '<span class="select-option-text"></span>' + (i === select.selectedIndex ? CHECK : "");
+        li.firstChild.textContent = option.text;
+        li.addEventListener("mousemove", function () { if (active !== i) mark(i); });
+        li.addEventListener("mousedown", function (e) { e.preventDefault(); });
+        li.addEventListener("click", function () { if (!option.disabled) choose(i); });
+        menu.appendChild(li);
+      });
+      document.body.appendChild(menu);
+      place();
+      button.setAttribute("aria-expanded", "true");
+      button.setAttribute("aria-controls", menu.id);
+      wrap.classList.add("is-open");
+      mark(select.selectedIndex);
+      requestAnimationFrame(function () { if (menu) menu.classList.add("is-shown"); });
+      openMenu = { close: close, menu: menu, button: button };
+    }
+    function close(focus) {
+      if (!menu) return;
+      var gone = menu;
+      menu = null;
+      openMenu = null;
+      gone.classList.remove("is-shown");
+      setTimeout(function () { gone.remove(); }, 120);
+      button.setAttribute("aria-expanded", "false");
+      button.removeAttribute("aria-activedescendant");
+      wrap.classList.remove("is-open");
+      if (focus) button.focus();
+    }
+    function choose(i) {
+      if (select.selectedIndex !== i) {
+        select.selectedIndex = i;
+        select.dispatchEvent(new Event("input", { bubbles: true }));
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      sync();
+      close(true);
+    }
+    function typeAhead(key) {
+      var now = Date.now();
+      typed = (now - typedAt < 700 ? typed : "") + key.toLowerCase();
+      typedAt = now;
+      var start = menu ? active : select.selectedIndex;
+      for (var k = 1; k <= select.options.length; k++) {
+        var i = (start + k - (typed.length > 1 ? 1 : 0) + select.options.length) % select.options.length;
+        if (select.options[i].text.toLowerCase().indexOf(typed) === 0) {
+          if (menu) mark(i); else choose(i);
+          return;
+        }
+      }
+    }
+
+    button.addEventListener("click", function () { if (menu) close(true); else open(); });
+    button.addEventListener("keydown", function (e) {
+      var k = e.key;
+      if (!menu) {
+        if (k === "ArrowDown" || k === "ArrowUp" || k === "Enter" || k === " ") { e.preventDefault(); open(); }
+        else if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) typeAhead(k);
+        return;
+      }
+      if (k === "ArrowDown") { e.preventDefault(); mark(active + 1); }
+      else if (k === "ArrowUp") { e.preventDefault(); mark(active - 1); }
+      else if (k === "Home") { e.preventDefault(); mark(0); }
+      else if (k === "End") { e.preventDefault(); mark(select.options.length - 1); }
+      else if (k === "Enter" || k === " ") { e.preventDefault(); if (!select.options[active].disabled) choose(active); }
+      else if (k === "Escape") { e.preventDefault(); close(true); }
+      else if (k === "Tab") close(false);
+      else if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) typeAhead(k);
+    });
+    // A click on the field's label lands on the hidden select: pass it on.
+    select.addEventListener("focus", function () { button.focus(); });
+    select.addEventListener("change", sync);
+    var form = select.form;
+    if (form) form.addEventListener("reset", function () { setTimeout(sync, 0); });
+    sync();
+  }
+  // Clicking elsewhere or scrolling the page closes an open menu.
+  document.addEventListener("mousedown", function (e) {
+    if (openMenu && !openMenu.menu.contains(e.target) && !openMenu.button.contains(e.target)) openMenu.close(false);
+  });
+  window.addEventListener("scroll", function (e) {
+    if (openMenu && !openMenu.menu.contains(e.target)) openMenu.close(false);
+  }, true);
+  window.addEventListener("resize", function () { if (openMenu) openMenu.close(false); });
+  function enhanceAll(root) { (root || document).querySelectorAll("select").forEach(enhanceSelect); }
+  window.riserSelects = enhanceAll;
+  enhanceAll();
+  document.addEventListener("DOMContentLoaded", function () { enhanceAll(); });
+
   // ---- a file picker says what was picked -----------------------------------
   document.addEventListener("change", function (e) {
     if (!e.target.matches || !e.target.matches("[data-file-pick]")) return;
