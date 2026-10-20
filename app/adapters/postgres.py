@@ -325,6 +325,38 @@ class PostgresRepository:
             for r in rows
         ]
 
+    def audit_since(self, project_id: str, since, events: tuple | None = None) -> list:
+        with self._conn() as con:
+            rows = con.execute(
+                "select id, joint_id, event, actor::text, operator_id, detail, occurred_at "
+                "from audit_entry where project_id = %s and occurred_at >= %s "
+                "and (%s::text[] is null or event = any(%s::text[])) "
+                "order by occurred_at, id",
+                (project_id, since, list(events) if events else None, list(events or ())),
+            ).fetchall()
+        return [
+            {
+                "id": r[0],
+                "joint_id": str(r[1]) if r[1] else None,
+                "event": r[2],
+                "actor": r[3],
+                "operator_id": str(r[4]) if r[4] else None,
+                "detail": r[5],
+                "occurred_at": r[6],
+            }
+            for r in rows
+        ]
+
+    def joint_last_change(self, project_id: str, skip: tuple = ()) -> dict:
+        with self._conn() as con:
+            rows = con.execute(
+                "select joint_id, max(occurred_at) from audit_entry "
+                "where project_id = %s and joint_id is not null and not (event = any(%s)) "
+                "group by joint_id",
+                (project_id, list(skip)),
+            ).fetchall()
+        return {str(r[0]): r[1] for r in rows}
+
     _REPORT_COLUMNS = (
         "id, project_id, report_date, drive_file_id, file_name, content_hash, "
         "generated_at, generated_by"

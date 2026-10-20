@@ -23,15 +23,15 @@
     <colgroup>
       {% if can_edit %}<col class="col-check">{% endif %}
       <col class="col-joint"><col class="col-serial"><col class="col-status"><col class="col-sides">
-      <col class="col-num"><col class="col-num"><col class="col-num"><col class="col-num"><col>
+      <col class="col-num"><col class="col-num"><col class="col-num"><col class="col-signed"><col class="col-changed"><col>
     </colgroup>
     <thead>
       <tr>
         {% if can_edit %}<th class="check"><input type="checkbox" data-bulk-all aria-label="Select every joint shown"></th>{% endif %}
         <th>Joint</th><th>Serial</th><th>Status</th>
         <th title="B = box side, P = pin side">Sides</th>
-        <th class="num">Photos</th><th class="num">Findings</th><th class="num">Warnings</th>
-        <th class="num">Worst</th><th>Claimed by</th>
+        <th class="num">Photos</th><th class="num">Warnings</th><th class="num">Worst</th>
+        <th title="Who signed the box side · the pin side">Inspectors</th><th>Last change</th><th>Working on it</th>
       </tr>
     </thead>
     <tbody>
@@ -43,13 +43,21 @@
         <td><span class="pill pill-{{ r.status }}">{{ STATUS_LABELS[r.status] }}</span></td>
         <td class="sides">{% for side, letter in (("box", "B"), ("pin", "P")) %}{% set stage = r.sides[side] %}<span class="side-badge side-{{ stage }}" title="{{ side | capitalize }} side: {{ SIDE_WORDS[stage] }}">{{ letter }}</span>{% endfor %}</td>
         <td class="num">{{ r.photos_read }}/{{ r.photos }}</td>
-        <td class="num">{{ r.finding_count }}</td>
         <td class="num">{% if r.warning_count %}<span class="warn">{{ r.warning_count }}</span>{% else %}0{% endif %}</td>
         <td class="num">{% if r.max_condition is not none %}<span class="cond cond-{{ r.max_condition }}">{{ r.max_condition }}</span>{% else %}—{% endif %}</td>
+        <td class="small" title="Box side · pin side">{% if r.signed_box or r.signed_pin %}{{ r.signed_box or "—" }} · {{ r.signed_pin or "—" }}{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td class="muted small">{{ local_when(r.changed_at, project.report_timezone) if r.changed_at else "—" }}</td>
         <td class="claimed">{{ r.claimed_by_email or ("someone" if r.claimed_by else "—") }}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
+  <div class="table-foot">
+    <span>B box side · P pin side</span>
+    {% for stage, word in (("none", "no photos"), ("photos", "photos in"), ("read", "read"), ("sheets", "sheet ready"), ("approved", "approved"), ("uploaded", "in Merit")) %}
+    <span><i class="swatch side-{{ stage }}"></i>{{ word }}</span>
+    {% endfor %}
+    <span class="spacer"></span><span>Updates every 30 seconds</span>
+  </div>
   {% endif %}
 </div>

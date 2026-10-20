@@ -3,6 +3,7 @@
 {% block title %}{{ project.name }}{% endblock %}
 {% block crumbs %}<span>{{ project.name }}</span><span class="sep">/</span><span>Joints</span>{% endblock %}
 {% block actions %}
+  {% if not project.completed_at %}<span class="muted small header-note">{% if last_pass %}Drive checked {{ local_when(last_pass, project.report_timezone) }} · {% endif %}automatic pass every hour</span>{% endif %}
   {% if can_edit and not project.completed_at %}
   <form method="post" action="/projects/{{ project.id }}/process"
         data-confirm="Read new photos and build sheets for {{ project.name }} now? Each photo read is one vision-model request.">
@@ -21,40 +22,52 @@
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
 {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 
-<nav class="status-strip" aria-label="Filter by status">
-  <a class="status-tile{% if not status %} is-active{% endif %}" href="?{% if q %}q={{ q | urlencode }}{% endif %}">
-    <span class="tile-count">{{ total }}</span><span class="tile-label">All joints</span>
-  </a>
-  <a class="status-tile tile-attention{% if status == 'attention' %} is-active{% endif %}{% if not counts.attention %} is-quiet{% endif %}"
-     href="?status=attention{% if q %}&q={{ q | urlencode }}{% endif %}">
-    <span class="tile-count">{{ counts.attention }}</span><span class="tile-label">Needs attention</span>
-  </a>
-  {% for s in JOINT_STATUSES | reverse %}{% if counts[s] %}
-  <a class="status-tile{% if status == s %} is-active{% endif %}" href="?status={{ s }}{% if q %}&q={{ q | urlencode }}{% endif %}">
-    <span class="tile-count">{{ counts[s] }}</span>
-    <span class="tile-label"><span class="dot dot-{{ s }}"></span>{{ STATUS_LABELS[s] }}</span>
-  </a>
-  {% endif %}{% endfor %}
-</nav>
+{# What needs a person, as piles of work: each with the one action that
+   clears it. Only piles with something in them. #}
+<section class="needs" aria-label="Needs you">
+  <div class="needs-head"><h2>Needs you</h2>{% if needs %}<span class="muted small">Each opens the first joint; the joint page's › goes to the next.</span>{% endif %}</div>
+  {% if needs %}
+  <div class="needs-grid">
+    {% for n in needs %}
+    <div class="need need-{{ n.key }}">
+      <div class="need-title"><span class="need-count">{{ n.joints | length }}</span><strong>{{ n.title }}</strong></div>
+      <p class="muted small">{{ n.why }}</p>
+      <div class="need-actions">
+        {% if n.key == "upload" and can_review and merit_configured %}
+        <form method="post" action="/projects/{{ project.id }}/bulk/upload"
+              data-confirm="Upload {{ n.joints | length }} approved joint{{ 's' if n.joints | length != 1 }} to Merit now? Each creates an inspection the client can see.">
+          {% for j in n.joints %}<input type="hidden" name="joints" value="{{ j }}">{% endfor %}
+          <button class="button button-small" type="submit" data-busy="Uploading…">Upload {{ n.joints | length }} now</button>
+        </form>
+        {% elif n.key == "review" %}
+        <a class="button button-small button-primary" href="{{ joint_url(project.id, n.joints[0]) }}" data-prerender>Start reviewing</a>
+        {% else %}
+        <a class="button button-small" href="{{ joint_url(project.id, n.joints[0]) }}" data-prerender>Open {{ n.joints[0] }}</a>
+        {% endif %}
+        {% if n.joints | length > 1 %}<a class="small" href="?status={{ n.statuses[0] }}">Show them</a>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted small needs-none">Nothing needs you right now.</p>
+  {% endif %}
+</section>
 
-<div class="toolbar">
+{# The statuses as tabs over the table: each filters it. #}
+<div class="status-tabs">
+  <nav aria-label="Filter by status">
+    <a class="status-tab{% if not status %} is-active{% endif %}" href="?{% if q %}q={{ q | urlencode }}{% endif %}">All <span class="muted">{{ total }}</span></a>
+    {% if counts.attention %}<a class="status-tab{% if status == 'attention' %} is-active{% endif %}" href="?status=attention{% if q %}&q={{ q | urlencode }}{% endif %}"><span class="dot dot-attention"></span>Needs attention <span class="muted">{{ counts.attention }}</span></a>{% endif %}
+    {% for s in JOINT_STATUSES | reverse %}{% if counts[s] %}
+    <a class="status-tab{% if status == s %} is-active{% endif %}" href="?status={{ s }}{% if q %}&q={{ q | urlencode }}{% endif %}"><span class="dot dot-{{ s }}"></span>{{ STATUS_LABELS[s] }} <span class="muted">{{ counts[s] }}</span></a>
+    {% endif %}{% endfor %}
+  </nav>
   <form class="toolbar-search" method="get">
     {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
-    <input type="search" name="q" value="{{ q }}" placeholder="Search joint or serial" aria-label="Search joint or serial">
-    <button class="button" type="submit">Search</button>
-    {% if q or status %}<a class="link" href="?">Clear</a>{% endif %}
+    <input type="search" name="q" value="{{ q }}" placeholder="Joint or serial" aria-label="Search joint or serial">
+    {% if q or status %}<a class="link small" href="?">Clear</a>{% endif %}
   </form>
-  <div class="side-legend" aria-label="What the side badges mean">
-    <span><span class="side-badge side-none">B</span> box side</span>
-    <span><span class="side-badge side-none">P</span> pin side</span>
-    <span class="legend-sep" aria-hidden="true"></span>
-    <span><i class="swatch side-none"></i>no photos</span>
-    <span><i class="swatch side-photos"></i>photos in</span>
-    <span><i class="swatch side-read"></i>read</span>
-    <span><i class="swatch side-sheets"></i>sheet ready</span>
-    <span><i class="swatch side-approved"></i>approved</span>
-    <span><i class="swatch side-uploaded"></i>uploaded</span>
-  </div>
 </div>
 
 {% if can_edit %}

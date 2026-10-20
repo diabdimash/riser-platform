@@ -182,6 +182,22 @@ class InMemoryRepository:
         ]
         return list(reversed(entries))[:limit]
 
+    def audit_since(self, project_id, since, events=None):
+        return [
+            e
+            for e in self.audit
+            if e.get("project_id") == project_id
+            and e["occurred_at"] >= since
+            and (not events or e["event"] in events)
+        ]
+
+    def joint_last_change(self, project_id, skip=()):
+        out = {}
+        for e in self.audit:
+            if e.get("project_id") == project_id and e.get("joint_id") and e["event"] not in skip:
+                out[e["joint_id"]] = max(out.get(e["joint_id"], e["occurred_at"]), e["occurred_at"])
+        return out
+
     def add_daily_report(
         self, project_id, report_date, drive_file_id, file_name, content_hash, generated_by=None
     ):

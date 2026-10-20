@@ -294,6 +294,16 @@ class Repository(Protocol):
         """The project's newest audit entries first, leaving out ``skip`` events."""
         ...
 
+    def audit_since(self, project_id: str, since: datetime, events: tuple | None = None) -> list:
+        """The project's audit entries from ``since`` on, oldest first; only
+        ``events`` when given. What a day or a fortnight of work is counted from."""
+        ...
+
+    def joint_last_change(self, project_id: str, skip: tuple = ()) -> dict:
+        """``{joint_id: when}``: each joint's newest audit entry, leaving out
+        ``skip`` events."""
+        ...
+
     def add_daily_report(
         self,
         project_id: str,

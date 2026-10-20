@@ -19,6 +19,7 @@ structural rather than per-route:
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
@@ -45,6 +46,7 @@ from ..inspection.joint import (
     same_joint,
 )
 from ..inspection.review import review_queue
+from ..inspection.timeline import short_time
 from ..repository import Repository
 from ..worker import processing
 from . import session as sess
@@ -238,6 +240,8 @@ templates.env.globals.update(
     joint_url=joint_url,
     same_joint=same_joint,
     when=when,
+    # A moment in the project's own day: "today 14:20", "yesterday 09:05".
+    local_when=lambda at, zone: short_time(at, zone) if at else "",
     TIMEZONES=TIMEZONES,
     zone_name=zone_name,
     # What the sidebar offers follows the role, as the pages' own checks do.
@@ -393,7 +397,8 @@ def _counts(rows) -> dict:
 PROGRESS = (
     ("uploaded", ("uploaded",), "In Merit"),
     ("approved", ("approved", "upload_pending", "upload_failed"), "Approved"),
-    ("ready", ("sheets_ready", "photo_replaced"), "Sheets ready"),
+    ("ready", ("sheets_ready",), "Sheets ready"),
+    ("replaced", ("photo_replaced",), "Photo replaced"),
     ("read", ("read", "reading"), "Being read"),
     ("photos", ("found",), "Photos in, not read"),
     ("waiting", ("no_photos",), "No photos yet"),
@@ -439,10 +444,33 @@ def projects_page(
 ATTENTION = "attention"
 
 
+# What a joint's own trail records but is not a change to it.
+NOT_A_CHANGE = ("joint.claimed", "joint.released")
+BOX_TYPES, PIN_TYPES = ("BOX", "RH BOX"), ("PIN", "RH PIN")
+
+
+def _signed(latest: dict, types: tuple) -> str:
+    """Who signed one side: the inspectors' initials on its photos."""
+    names: list = []
+    for t in types:
+        initials = (latest[t].findings.get("signature") or "") if t in latest else ""
+        if initials and initials not in names:
+            names.append(initials)
+    return ", ".join(names)
+
+
 def _dashboard_rows(repo, project_id, operator, status, q):
+    """``(rows, counts, all_rows)``: the rows the filter shows, the count of
+    each status, and every row (for what needs doing)."""
     rows = review_queue(repo, project_id, operator.id)
+    latest = repo.project_latest_extractions(project_id)
+    changed = repo.joint_last_change(project_id, skip=NOT_A_CHANGE)
     for r in rows:
         r["attention"] = needs_attention(r)
+        types = latest.get(r["joint_id"], {})
+        r["signed_box"], r["signed_pin"] = _signed(types, BOX_TYPES), _signed(types, PIN_TYPES)
+        r["changed_at"] = changed.get(r["joint_id"])
+    every = sorted(rows, key=lambda r: natural_key(r["short_number"]))
     counts = _counts(rows)
     counts[ATTENTION] = sum(1 for r in rows if r["attention"])
     if status == ATTENTION:
@@ -457,7 +485,63 @@ def _dashboard_rows(repo, project_id, operator, status, q):
             if needle in r["short_number"].lower() or needle in (r["serial_number"] or "").lower()
         ]
     rows.sort(key=lambda r: natural_key(r["short_number"]))
-    return rows, counts
+    return rows, counts, every
+
+
+# The piles of work a person clears, in the order they are shown: each with
+# the statuses in it and what clearing it means.
+NEEDS = (
+    (
+        "review",
+        ("sheets_ready",),
+        "to review",
+        "Sheets ready: check the warnings against the photos, then approve.",
+    ),
+    (
+        "replaced",
+        ("photo_replaced",),
+        "photo replaced",
+        "Findings from the earlier photo: read it again, or keep them.",
+    ),
+    (
+        "upload",
+        ("approved",),
+        "to upload",
+        "Approved, not in Merit yet: they go on the next pass, or now.",
+    ),
+    (
+        "failed",
+        ("upload_failed", "upload_pending"),
+        "upload failed",
+        "An upload to Merit failed or never reported back: check Merit first.",
+    ),
+)
+
+
+def _needs(repo, project_id, rows) -> list:
+    """The piles of work with anything in them, each with its joints."""
+    out = []
+    for key, statuses, title, why in NEEDS:
+        joints = [r["short_number"] for r in rows if r["status"] in statuses]
+        if not joints:
+            continue
+        pile = {"key": key, "statuses": statuses, "title": title, "why": why, "joints": joints}
+        if key == "failed":
+            attempts = {a.joint_id: a for a in repo.project_merit_uploads(project_id)}
+            first = next(r for r in rows if r["short_number"] == joints[0])
+            attempt = attempts.get(first["joint_id"])
+            if attempt is not None and attempt.error:
+                pile["why"] = f"Merit refused {joints[0]}: {attempt.error}"
+        out.append(pile)
+    return out
+
+
+def _last_pass(repo, project):
+    """When Drive was last checked for the project, if in the last day."""
+    passes = repo.audit_since(
+        project.id, datetime.now(UTC) - timedelta(days=1), events=("project.reconciled",)
+    )
+    return passes[-1]["occurred_at"] if passes else None
 
 
 def _known_filter(status):
@@ -484,14 +568,17 @@ def dashboard_page(
     merit_client=Depends(get_merit),
 ):
     role = require_page_role(repo, project_id, operator, "viewer")
-    rows, counts = _dashboard_rows(repo, project_id, operator, status, q)
+    rows, counts, every = _dashboard_rows(repo, project_id, operator, status, q)
+    project = repo.get_project(project_id)
     return page(
         request,
         "dashboard.html",
+        needs=_needs(repo, project_id, every),
+        last_pass=_last_pass(repo, project),
         can_review=role_allows(role, "reviewer"),
         merit_configured=merit_client is not None,
         operator=operator,
-        project=repo.get_project(project_id),
+        project=project,
         role=role,
         rows=rows,
         counts=counts,
@@ -516,11 +603,12 @@ def dashboard_table(
 ):
     """The table alone, for the dashboard's 30-second refresh."""
     role = require_page_role(repo, project_id, operator, "viewer")
-    rows, _ = _dashboard_rows(repo, project_id, operator, status, q)
+    rows, _, _ = _dashboard_rows(repo, project_id, operator, status, q)
     return page(
         request,
         "_joints_table.html",
         project_id=project_id,
+        project=repo.get_project(project_id),
         rows=rows,
         processing=_processing(repo, project_id),
         can_edit=role_allows(role, "editor"),

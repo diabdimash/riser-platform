@@ -1,4 +1,4 @@
-"""The Reports page: who sees what, Generate now, downloads, activity."""
+"""The Reports page: who sees what, filing and downloads, today, the fortnight."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -64,8 +64,9 @@ def test_a_viewer_sees_alerts_and_activity_but_cannot_generate(client, project):
     text = _as(client, "op-viewer").get(_reports(project)).text
 
     assert "Condition 4 and 5" in text and 'class="cond cond-5"' in text
-    assert "Read box.png as BOX" in text and "Built sheets" in text
-    assert "Generate now" not in text
+    # Today, one line per joint and kind of thing: four photos read is one line.
+    assert "Read 4 photos" in text and "Built sheets" in text
+    assert "File in Drive now" not in text
     assert (
         _as(client, "op-viewer").post(_reports(project, "/generate"), headers=SAME_SITE).status_code
         == 403
@@ -78,7 +79,8 @@ def test_generate_now_files_a_report_that_can_be_downloaded(client, repo, projec
 
     [report] = repo.daily_reports(project.id)
     page = _as(client, "op-viewer").get(_reports(project)).text
-    assert report.file_name in page and "ed@example.com" in page
+    shown = f"{report.report_date:%a} {report.report_date.day} {report.report_date:%b}"
+    assert shown in page and "ed@example.com" in page and "7 alerts" in page
 
     download = _as(client, "op-viewer").get(_reports(project, f"/{report.id}/download"))
     assert download.status_code == 200 and download.content[:2] == b"PK"  # an xlsx
@@ -107,3 +109,21 @@ def test_every_kind_of_event_reads_as_a_sentence():
         {"event": "findings.edited", "detail": {"moved_from": "PIN", "photo_type": "BOX"}}
     ) == ("Changed a photo from PIN to BOX")
     assert describe({"event": "something.new", "detail": {}}) == "something.new"
+
+
+def test_todays_report_downloads_without_being_filed(client, repo, project):
+    r = _as(client, "op-viewer").get(_reports(project, "/today.xlsx"))
+
+    assert r.status_code == 200 and r.content[:2] == b"PK"
+    assert "daily_" in r.headers["content-disposition"]
+    assert repo.daily_reports(project.id) == []
+
+
+def test_the_page_has_the_days_figures_and_the_fortnight_not_the_joints(client, project):
+    text = _as(client, "op-viewer").get(_reports(project)).text
+
+    assert "In the dictionary" in text and "Condition 5" in text
+    assert "where each one has got to" in text
+    assert "The last 14 days" in text and "joints to Merit a day" in text
+    # The joints table is the dashboard's.
+    assert 'class="joints"' not in text

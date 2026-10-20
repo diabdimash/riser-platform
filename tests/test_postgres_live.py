@@ -197,6 +197,16 @@ def test_the_whole_repository_round_trips(repo):
             detail={"ok": True},
         )
         assert r.audit_for(j.id)[-1]["event"] == "live.test"
+        since = r.audit_for(j.id)[-1]["occurred_at"]
+        assert [e["event"] for e in r.audit_since(p.id, since, events=("live.test",))] == [
+            "live.test"
+        ]
+        assert r.audit_since(p.id, since, events=("no.such.event",)) == []
+        assert "live.test" in {e["event"] for e in r.audit_since(p.id, since)}
+        assert r.joint_last_change(p.id)[j.id] >= since
+        assert j.id not in r.joint_last_change(p.id, skip=("live.test",)) or (
+            r.joint_last_change(p.id, skip=("live.test",))[j.id] <= since
+        )
         assert r.audit_for_project(p.id)[-1]["detail"] == {"ok": True}
         assert r.operator_id_for_email("nobody-at-all@example.invalid") is None
         assert set(r.emails_for([user])) == {user}
