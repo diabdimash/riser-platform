@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from lib import inspectors
+from lib.riser_model import get_riser_model
 
 from ..access import checked_access, require_role
 from ..repository import Repository
 from .findings import finding_rows
 from .joint import PHOTO_TYPES, JointRecord, joint_status, side_stages
+from .replaced import replacement_notes
 
 
 def claim_joint(repo: Repository, project_id: str, short_number: str, operator_id: str) -> dict:
@@ -76,6 +78,7 @@ def _queue(repo: Repository, project_id: str) -> list:
             "status": joint_status(o),
             "photos": o.photos,
             "photos_read": o.photos_read,
+            "photos_replaced": o.photos_replaced,
             "photo_types": list(o.photo_types),
             "finding_count": o.finding_count,
             "warning_count": o.warning_count,
@@ -195,6 +198,7 @@ def joint_review(repo: Repository, project_id: str, short_number: str, operator_
     queue = _queue(repo, project_id)
     row = next(r for r in queue if r["short_number"] == short_number)
     photos = repo.photos_for(joint.id)
+    notes = replacement_notes(repo, record, get_riser_model(project.riser_model).spec)
 
     types: list[dict] = []
     for ptype in PHOTO_TYPES:
@@ -221,6 +225,8 @@ def joint_review(repo: Repository, project_id: str, short_number: str, operator_
                 # Photo-level and per-finding together: what the gate counts.
                 "warning_count": len(warnings) + sum(len(r["warnings"]) for r in rows),
                 "signature": rec.findings.get("signature") if rec else None,
+                # Replaced in Drive, read again since, or kept: see replaced.py.
+                "change": notes.get(ptype),
             }
         )
     shown = {t["photo"].id for t in types if t["photo"]}

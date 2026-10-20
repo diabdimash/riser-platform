@@ -189,6 +189,14 @@ _Avoid_: cell map, output data
 One generated spreadsheet for a joint. A joint yields up to three.
 _Avoid_: report, workbook, file
 
+**Replaced photo**:
+A photo whose Drive file got new content after its findings were made, so the
+findings describe the photo that was there before. Approval and upload wait
+until it is read again or a person keeps the findings for the new photo; an
+approval given before the change no longer counts. Every version of the
+findings records the Drive content it describes.
+_Avoid_: stale photo, outdated photo
+
 **Alert**:
 A finding at condition 4 (re-inspect) or 5 (replace) in a joint's current
 findings: what a person must hear about.

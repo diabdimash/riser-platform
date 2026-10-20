@@ -84,6 +84,42 @@ def _shared_pool() -> ConnectionPool:
     return _POOL
 
 
+# Whether photo ``p``'s current findings were made from the content it has
+# now. The current version is the photo's newest; the content it describes
+# is its own recorded Drive version, or, for an operator's version written
+# before operators' versions recorded one, that of the version it corrected.
+# JointRecord.read_from is the same rule in Python.
+_READ_AT_CURRENT = """
+exists (
+    select 1
+    from (
+        select cur.version, cur.source, cur.drive_version
+        from extraction cur
+        where cur.photo_id = p.id
+        order by cur.version desc
+        limit 1
+    ) cur
+    where (
+        case
+            when cur.drive_version is not null or cur.source <> 'operator'
+                then cur.drive_version
+            else (
+                select v.drive_version
+                from extraction v
+                where v.photo_id = p.id
+                  and v.version < cur.version
+                  and (v.drive_version is not null or v.source <> 'operator')
+                order by v.version desc
+                limit 1
+            )
+        end
+    ) is not distinct from p.drive_version
+)
+"""
+
+_HAS_READING = "exists (select 1 from extraction e where e.photo_id = p.id)"
+
+
 class PostgresRepository:
     def __init__(self, pool: ConnectionPool):
         self._pool = pool
@@ -240,7 +276,7 @@ class PostgresRepository:
                 select distinct on (p.joint_id, p.type)
                        e.id, e.photo_id, e.version, e.source, e.findings,
                        p.type::text, e.raw_response, e.operator_id,
-                       e.vision_model, e.created_at, p.joint_id
+                       e.vision_model, e.created_at, p.joint_id, e.drive_version
                 from extraction e
                 join photo p on p.id = e.photo_id
                 join joint j on j.id = p.joint_id
@@ -264,6 +300,7 @@ class PostgresRepository:
                 operator_id=str(r[7]) if r[7] else None,
                 vision_model=r[8],
                 created_at=r[9],
+                drive_version=r[11],
             )
         return out
 
@@ -438,12 +475,14 @@ class PostgresRepository:
                 ph as (
                     select p.joint_id,
                            count(*) as photos,
-                           count(*) filter (where exists (
-                               select 1 from extraction e
-                               where e.photo_id = p.id
-                                 and e.source = 'vision_model'
-                                 and e.drive_version is not distinct from p.drive_version
-                           )) as photos_read
+                           count(*) filter (where """
+                + _READ_AT_CURRENT
+                + """) as photos_read,
+                           count(*) filter (where """
+                + _HAS_READING
+                + " and not "
+                + _READ_AT_CURRENT
+                + """) as photos_replaced
                     from photo p join j on j.id = p.joint_id
                     where p.removed_at is null
                     group by p.joint_id
@@ -512,7 +551,8 @@ class PostgresRepository:
                        coalesce(lat.findings, 0), coalesce(lat.warnings, 0),
                        lat.max_condition,
                        coalesce(shagg.types, '{}'), coalesce(shagg.all_approved, false),
-                       mu.status, cl.operator_id, cl.email
+                       mu.status, cl.operator_id, cl.email,
+                       coalesce(ph.photos_replaced, 0)
                 from j
                 left join ph on ph.joint_id = j.id
                 left join lat on lat.joint_id = j.id
@@ -540,6 +580,7 @@ class PostgresRepository:
                 merit_status=r[12],
                 claimed_by=str(r[13]) if r[13] else None,
                 claimed_by_email=r[14],
+                photos_replaced=r[15],
             )
             for r in rows
         ]
@@ -800,7 +841,7 @@ class PostgresRepository:
                 select distinct on (p.type)
                        e.id, e.photo_id, e.version, e.source, e.findings,
                        p.type::text, e.raw_response, e.operator_id,
-                       e.vision_model, e.created_at
+                       e.vision_model, e.created_at, e.drive_version
                 from extraction e
                 join photo p on p.id = e.photo_id
                 where p.joint_id = %s
@@ -823,6 +864,7 @@ class PostgresRepository:
                 operator_id=str(r[7]) if r[7] else None,
                 vision_model=r[8],
                 created_at=r[9],
+                drive_version=r[10],
             )
             for r in rows
         }
@@ -880,12 +922,9 @@ class PostgresRepository:
                 join joint j on j.id = p.joint_id
                 where j.project_id = %s
                   and p.removed_at is null
-                  and not exists (
-                      select 1 from extraction e
-                      where e.photo_id = p.id
-                        and e.source = 'vision_model'
-                        and e.drive_version is not distinct from p.drive_version
-                  )
+                  and not """
+                + _READ_AT_CURRENT
+                + """
                 order by p.first_seen_at
                 """,
                 (project_id,),
@@ -1111,7 +1150,7 @@ class PostgresRepository:
                 """
                 select e.id, e.photo_id, e.version, e.source, e.findings,
                        p.type::text, e.raw_response, e.operator_id,
-                       e.vision_model, e.created_at
+                       e.vision_model, e.created_at, e.drive_version
                 from extraction e
                 join photo p on p.id = e.photo_id
                 where p.joint_id = %s
@@ -1131,6 +1170,7 @@ class PostgresRepository:
                 operator_id=str(r[7]) if r[7] else None,
                 vision_model=r[8],
                 created_at=r[9],
+                drive_version=r[10],
             )
             for r in rows
         ]

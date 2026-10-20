@@ -4,7 +4,9 @@
 {%- macro gate_action() -%}
 {%- set g = gate -%}
 {%- if not g.uploaded and can_approve -%}
-  {%- if g.sheets_complete and not g.stale and not g.approved -%}
+  {%- if g.sheets_complete and g.replaced -%}
+  <button class="button button-primary" type="button" disabled title="{{ g.replaced }}">Approve sheets</button>
+  {%- elif g.sheets_complete and not g.stale and not g.approved -%}
   <form method="post" action="{{ base }}/approve"
         data-confirm="{% if g.warnings %}{{ joint.short_number }} still has {{ g.warnings }} warning{{ 's' if g.warnings != 1 }}. Approve its sheets anyway?{% else %}Approve the three sheets of {{ joint.short_number }} for upload to Merit?{% endif %}">
     {% for t, h in g.hashes.items() %}<input type="hidden" name="hash_{{ t }}" value="{{ h }}">{% endfor %}

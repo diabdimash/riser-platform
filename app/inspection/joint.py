@@ -142,6 +142,42 @@ class JointRecord:
         """Every extraction of every photo, oldest first."""
         return self.repo.extraction_history(self.joint.id)
 
+    @cached_property
+    def photos(self) -> dict:
+        """``{photo_id: Photo}``: the joint's photos, as Drive has them now."""
+        return {p.id: p for p in self.repo.photos_for(self.joint.id)}
+
+    def read_from(self, rec) -> str | None:
+        """The Drive content a version of a photo's findings describes.
+
+        A reading describes what the model was sent; an operator's version
+        what they were looking at. Operator versions written before that was
+        recorded describe whatever the version they corrected did.
+        """
+        earlier = [
+            e for e in self.history if e.photo_id == rec.photo_id and e.version <= rec.version
+        ]
+        for e in sorted(earlier, key=lambda e: e.version, reverse=True):
+            if e.drive_version is not None or e.source != "operator":
+                return e.drive_version
+        return rec.drive_version
+
+    @property
+    def replaced_types(self) -> list:
+        """Types whose findings were made from content the photo no longer has.
+
+        The photo was replaced in Drive after it was read: what is on record
+        describes the photo that was there before, until it is read again
+        or a person says the findings still hold.
+        """
+        out = []
+        for ptype in PHOTO_TYPES:
+            rec = self.latest.get(ptype)
+            photo = self.photos.get(rec.photo_id) if rec else None
+            if photo is not None and self.read_from(rec) != photo.drive_version:
+                out.append(ptype)
+        return out
+
     def extraction_of(self, photo_id: str):
         """A photo's current extraction, whatever type it is now; None if never read."""
         return next((e for e in reversed(self.history) if e.photo_id == photo_id), None)
@@ -245,7 +281,21 @@ class JointRecord:
 
     @property
     def approved(self) -> bool:
-        return not self.missing_sheets and not self.unapproved_sheets
+        """All three sheets approved, and still describing the photos in Drive.
+
+        An approval given before a photo was replaced no longer counts: it
+        was of findings read from a photo that is not there any more.
+        """
+        return not self.missing_sheets and not self.unapproved_sheets and not self.replaced_types
+
+    def replaced_message(self) -> str:
+        types = self.replaced_types
+        names = " and ".join(types)
+        return (
+            f"The {names} photo{'s were' if len(types) > 1 else ' was'} replaced in Drive "
+            f"after {'they were' if len(types) > 1 else 'it was'} read. Read "
+            f"{'them' if len(types) > 1 else 'it'} again, or keep the findings, then approve."
+        )
 
     def changed_since(self, reviewed: dict) -> list:
         """Sheets whose content is no longer what the operator reviewed."""
@@ -280,6 +330,7 @@ JOINT_STATUSES = (
     "uploaded",
     "upload_failed",
     "upload_pending",
+    "photo_replaced",
     "approved",
     "sheets_ready",
     "read",
@@ -301,6 +352,10 @@ def joint_status(o) -> str:
         return "upload_failed"
     if o.merit_status == "pending":
         return "upload_pending"
+    if o.photos_replaced and o.photo_types:
+        # Its findings, and any sheets or approval built on them, describe a
+        # photo that is not in Drive any more.
+        return "photo_replaced"
     if o.all_approved and set(INSPECTION_SHEETS) <= set(o.sheet_types):
         return "approved"
     if o.sheet_types:
@@ -350,11 +405,12 @@ def side_stages(row: dict) -> dict:
 def needs_attention(row: dict) -> bool:
     """Whether a person should look at this joint before anything moves on.
 
-    A failed or unresolved upload; sheets built from findings that carry
+    A failed or unresolved upload; a photo replaced after it was read;
+    sheets built from findings that carry
     warnings; or every photo read and still a type missing — which means a
     photo's type was misread, and nothing more will happen on its own.
     """
-    if row["status"] in ("upload_failed", "upload_pending"):
+    if row["status"] in ("upload_failed", "upload_pending", "photo_replaced"):
         return True
     if row["status"] == "sheets_ready" and row["warning_count"]:
         return True

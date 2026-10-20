@@ -417,6 +417,17 @@
   });
 
   // ---- joint list filter -------------------------------------------------------
+  // ---- what a re-read photo changed: shown until the reviewer has seen it ----
+  $all("[data-change-note]").forEach(function (note) {
+    var key = "change-seen:" + note.getAttribute("data-change-note");
+    try { if (localStorage.getItem(key)) note.hidden = true; } catch (e) { /* private window */ }
+    var done = $("[data-change-dismiss]", note);
+    if (done) done.addEventListener("click", function () {
+      note.hidden = true;
+      try { localStorage.setItem(key, "1"); } catch (e) { /* ignore */ }
+    });
+  });
+
   var filter = $("[data-rail-filter]");
   if (filter) {
     filter.addEventListener("input", function () {

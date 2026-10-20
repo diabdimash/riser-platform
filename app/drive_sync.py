@@ -212,7 +212,23 @@ def _seen(repo, joint_id: str, f: DriveFile, result: ReconcileResult) -> None:
 
     known_version = repo.get_photo_drive_version(existing.id)
     if f.version is not None and known_version != f.version:
-        repo.set_photo_drive_state(existing.id, drive_version=f.version, filename=f.name)
+        joint = repo.get_joint(joint_id)
+        # Each replacement on the joint's own trail, whichever pass found it:
+        # from here on its findings describe a photo that is not there.
+        with repo.transaction():
+            repo.set_photo_drive_state(existing.id, drive_version=f.version, filename=f.name)
+            repo.add_audit(
+                event="photo.replaced",
+                actor="system",
+                project_id=joint.project_id if joint else None,
+                joint_id=joint_id,
+                detail={
+                    "photo_id": existing.id,
+                    "photo_type": existing.type,
+                    "filename": f.name,
+                    "drive_version": f.version,
+                },
+            )
         result.photos_replaced += 1
         result.surfaced.append(existing.id)
         return
@@ -287,6 +303,8 @@ def sync_joint(repo: Repository, drive: Drive, project, joint) -> JointSync:
                 "photos_discovered": result.photos_discovered,
                 "photos_replaced": result.photos_replaced,
                 "photos_removed": result.photos_removed,
+                # Each replacement has its own photo.replaced entry.
+                "replacements_listed": True,
             },
         )
     joint_photos = {p.id for p in repo.photos_for(joint.id)}

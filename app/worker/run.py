@@ -174,7 +174,11 @@ def _autonomous_gate(repo, project, record, run) -> None:
         )
         return
     # Fresh: the sheets were built after the record was first read.
-    approving = list(JointRecord(repo, joint).sheets.values())
+    fresh = JointRecord(repo, joint)
+    if fresh.replaced_types:
+        # Replaced while this pass worked on it: the next pass reads it.
+        return
+    approving = list(fresh.sheets.values())
     with repo.transaction():
         count = repo.approve_sheets([s.id for s in approving], approver_id=None)
         repo.add_audit(

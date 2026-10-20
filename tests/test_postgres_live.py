@@ -135,6 +135,25 @@ def test_the_whole_repository_round_trips(repo):
         assert [x.version for x in r.extraction_history(j.id)] == [1, 2, 3]
         r.set_photo_drive_state(ph.id, drive_version="md5-b")
         assert r.pending_extraction(p.id) == [ph.id]  # replaced -> owed a read
+        # The operator versions above recorded no Drive version: they describe
+        # what the reading they corrected did, so the photo counts as replaced.
+        assert r.joint_overview(p.id)[0].photos_replaced == 1
+        # A person keeping the findings for the new photo settles it.
+        e4 = r.add_extraction(
+            ph.id,
+            "operator",
+            {"findings": [], "warnings": []},
+            photo_type="RH PIN",
+            operator_id=user,
+            drive_version="md5-b",
+        )
+        assert r.latest_extractions(j.id)["RH PIN"].drive_version == "md5-b"
+        assert r.extraction_history(j.id)[-1].id == e4.id
+        assert r.extraction_history(j.id)[-1].drive_version == "md5-b"
+        assert r.project_latest_extractions(p.id)[j.id]["RH PIN"].drive_version == "md5-b"
+        assert r.pending_extraction(p.id) == []
+        assert r.joint_overview(p.id)[0].photos_replaced == 0
+        assert JointRecord(r, j).replaced_types == []
 
         # sheets and approval by id
         s = r.add_sheet(
@@ -267,10 +286,22 @@ def test_the_overview_agrees_with_the_per_joint_reads(repo):
                         (o.joint_id,),
                     )
                 }
+                ever_read = {
+                    str(r[0])
+                    for r in con.execute(
+                        "select distinct photo_id from extraction e join photo p "
+                        "on p.id = e.photo_id where p.joint_id = %s",
+                        (o.joint_id,),
+                    )
+                }
 
             where = f"{project.name}/{o.short_number}"
             assert o.photos == len(photo_ids), where
             assert o.photos_read == len(photo_ids - pending), where
+            assert o.photos_replaced == len(photo_ids & pending & ever_read), where
+            assert {t for t in JointRecord(repo, repo.get_joint(o.joint_id)).replaced_types} <= set(
+                o.photo_types
+            ), where
             assert o.photo_types == tuple(sorted(latest)), where
             assert o.finding_count == sum(
                 len(r.findings.get("findings") or []) for r in latest.values()

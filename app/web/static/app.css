@@ -55,6 +55,10 @@
   --st-sheets: #1e40af;   --st-sheets-soft: #eff6ff;   --st-sheets-line: #a9c7fa;   --st-sheets-mark: #3b82f6;
   --st-approved: #166534; --st-approved-soft: #f0fdf4; --st-approved-line: #9ee2b3; --st-approved-mark: #4ade80;
   --st-uploaded: #ffffff; --st-uploaded-soft: #15803d; --st-uploaded-line: #15803d; --st-uploaded-mark: #15803d;
+  /* Not a stage: a photo replaced in Drive after it was read, so what is on
+     record describes a photo that is not there. Orange, not the amber of
+     photos waiting to be read. */
+  --replaced: #9a3412;    --replaced-soft: #fff7ed;    --replaced-line: #fed7aa;    --replaced-mark: #ea580c;
 
   --radius: 8px;
   --radius-sm: 4px;
@@ -293,6 +297,7 @@ fieldset:disabled select, fieldset:disabled input { background: var(--gray-3); c
 .pill-uploaded, .side-uploaded { --st: var(--st-uploaded); --st-soft: var(--st-uploaded-soft); --st-line: var(--st-uploaded-line); }
 .pill-upload_pending { --st: var(--warn); --st-soft: var(--warn-soft); --st-line: #ffcf99; }
 .pill-upload_failed { --st: var(--bad); --st-soft: var(--bad-soft); --st-line: #ffcdce; }
+.pill-photo_replaced { --st: var(--replaced); --st-soft: var(--replaced-soft); --st-line: var(--replaced-line); }
 [class*="pill-"], .side-badge, .swatch[class*="side-"] { color: var(--st); background: var(--st-soft); border-color: var(--st-line); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--st-none-mark); flex: none; }
 .dot-found { background: var(--st-photos-mark); }
@@ -302,6 +307,7 @@ fieldset:disabled select, fieldset:disabled input { background: var(--gray-3); c
 .dot-uploaded { background: var(--st-uploaded-mark); }
 .dot-upload_pending { background: var(--warn); }
 .dot-upload_failed { background: var(--bad); }
+.dot-photo_replaced { background: var(--replaced-mark); }
 .cond {
   display: inline-block; min-width: 22px; padding: 1px 6px; text-align: center;
   border-radius: 5px; font-weight: 600; font-variant-numeric: tabular-nums;
@@ -532,6 +538,13 @@ table.joints { table-layout: fixed; min-width: 1200px; }
 .film-dot { position: absolute; top: 7px; left: 7px; width: 8px; height: 8px; border-radius: 50%; background: #facc15; box-shadow: 0 0 0 2px rgba(11, 18, 32, .7); }
 /* Not under one of the four types: type unknown, or a second of one. */
 .film-other { border-style: dashed; }
+/* Replaced in Drive after it was read: seen from whichever photo is open. */
+.film.is-replaced { border-color: #f59e0b; }
+.film.is-replaced.is-active { border-color: #f59e0b; box-shadow: 0 0 0 3px rgba(59, 130, 246, .45); }
+.film-replaced {
+  position: absolute; top: 5px; left: 5px; padding: 1px 6px; border-radius: 4px; line-height: 1.5;
+  background: #f59e0b; color: #1c1206; font-size: 10.5px; font-weight: 700;
+}
 
 .viewer {
   position: relative; overflow: hidden; flex: 1; min-height: 420px; width: 100%; border-radius: 6px;
@@ -549,6 +562,11 @@ table.joints { table-layout: fixed; min-width: 1200px; }
 .counter {
   position: absolute; top: 10px; left: 10px; padding: 4px 9px; border-radius: 6px;
   background: #111a2b; border: 1px solid #263248; color: #cbd5e1; font: 12px/1.4 "DM Mono", ui-monospace, Consolas, monospace;
+}
+.viewer-replaced {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); max-width: calc(100% - 24px);
+  padding: 5px 11px; border-radius: 999px; background: rgba(28, 18, 6, .9); border: 1px solid #b45309;
+  color: #fde68a; font-size: 12px; font-weight: 500; text-align: center; pointer-events: none;
 }
 .viewer-tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; }
 .viewer-tools button, .step {
@@ -568,6 +586,29 @@ table.joints { table-layout: fixed; min-width: 1200px; }
 }
 .dark-button:hover { background: #1b2740; }
 .dark-button.is-quiet { background: transparent; color: #cbd5e1; }
+.dark-button.is-replaced { background: #f59e0b; border-color: #f59e0b; color: #1c1206; font-weight: 600; }
+.dark-button.is-replaced:hover { background: #fbbf24; }
+
+/* A replaced photo, on the findings it is about (_photo_change.html). */
+.change-note {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: var(--radius);
+  font-size: 12.5px; line-height: 1.5;
+}
+.change-note p { margin: 0; }
+.change-note.is-replaced { background: var(--replaced-soft); border: 1px solid var(--replaced-line); color: #7c2d12; }
+.change-note.is-replaced .muted { color: #9a6b4a; }
+.change-note.is-reread { background: var(--info-soft); border: 1px solid #c9d6fb; color: #1e3a8a; }
+.change-note.is-reread .tl-changes { background: var(--surface); }
+.change-title { display: flex; align-items: baseline; gap: 8px; font-size: 13px; }
+.change-title > span[aria-hidden] { color: var(--replaced-mark); font-weight: 700; }
+.change-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; }
+.change-actions form { margin: 0; }
+.replaced-text { color: var(--replaced); }
+.change-title .spacer { flex: 1; }
+.replaced-alert {
+  padding: 9px 12px; border: 1px solid var(--replaced-line); border-radius: var(--radius);
+  background: var(--replaced-soft); color: #7c2d12; font-size: 13px;
+}
 
 /* The findings of the selected photo: details, warnings about the photo,
    then each finding with what it puts on the sheet. */
@@ -693,6 +734,8 @@ table.findings { border: 1px solid var(--line); border-radius: var(--radius); ov
 .tl-approve .tl-dot { background: var(--st-approved-mark); }
 .tl-flag .tl-dot { background: #ea580c; }
 .tl-drive .tl-dot { background: var(--st-photos-mark); }
+.tl-replaced .tl-dot { background: var(--replaced-mark); }
+.tl-reread .tl-dot { background: var(--st-read-mark); }
 .tl-merit .tl-dot { background: var(--st-uploaded-mark); }
 .tl-body { flex: 1; min-width: 0; }
 .tl-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 22px; }

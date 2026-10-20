@@ -3,6 +3,11 @@
 Each is a new version appended to the history, never an overwrite. The
 pages and the API come through the same functions, so the same rules hold
 whichever door a correction uses.
+
+Every version an operator writes records the photo's Drive content as it
+was then: a person corrects what is on the screen, so their version
+describes the photo they were looking at, and a photo replaced afterwards
+makes it out of date like any reading.
 """
 
 from __future__ import annotations
@@ -122,6 +127,7 @@ def correct_joint(
                 findings=revised,
                 photo_type=new_type,
                 operator_id=operator_id,
+                drive_version=repo.get_photo_drive_version(current.photo_id),
             )
             repo.add_audit(
                 event="findings.edited",
@@ -225,6 +231,7 @@ def assign_type(
             findings={**current.findings, "photo_type": new_type},
             photo_type=new_type,
             operator_id=operator_id,
+            drive_version=repo.get_photo_drive_version(photo_id),
         )
         repo.add_audit(
             event="findings.edited",
@@ -277,6 +284,7 @@ def restore_version(
             findings=old.findings,
             photo_type=normalise_photo_type(ptype),
             operator_id=operator_id,
+            drive_version=repo.get_photo_drive_version(old.photo_id),
         )
         repo.add_audit(
             event="findings.restored",
@@ -288,6 +296,55 @@ def restore_version(
                 "restored_version": old.version,
                 "to_version": record.version,
                 "photo_id": old.photo_id,
+            },
+        )
+    return {"record": record, "generation": rebuild_if_complete(repo, joint, operator_id, drive)}
+
+
+def keep_findings(
+    repo: Repository,
+    project_id: str,
+    short_number: str,
+    photo_type: str,
+    expected_id: str | None,
+    operator_id: str,
+    drive=None,
+):
+    """Say a replaced photo's findings still hold for the photo there now.
+
+    For a photo re-taken or cropped without anything on it changing, when
+    reading it again would only cost money. The same findings become a new
+    version made against the new content, so the photo counts as read and
+    the sheets are rebuilt for approval.
+    """
+    joint_record = joint_for_editing(repo, project_id, short_number, operator_id)
+    joint = joint_record.joint
+    ptype = normalise_photo_type(photo_type)
+    current = joint_record.extraction_to_correct(ptype, expected_id)
+    if current is None:
+        raise JointNotFound(short_number)
+    if ptype not in joint_record.replaced_types:
+        return {"record": None, "generation": None}
+    with repo.transaction():
+        record = repo.add_extraction(
+            photo_id=current.photo_id,
+            source="operator",
+            findings=current.findings,
+            photo_type=ptype,
+            operator_id=operator_id,
+            drive_version=repo.get_photo_drive_version(current.photo_id),
+        )
+        repo.add_audit(
+            event="findings.kept",
+            actor="operator",
+            project_id=project_id,
+            joint_id=joint.id,
+            operator_id=operator_id,
+            detail={
+                "photo_id": current.photo_id,
+                "photo_type": ptype,
+                "from_version": current.version,
+                "to_version": record.version,
             },
         )
     return {"record": record, "generation": rebuild_if_complete(repo, joint, operator_id, drive)}

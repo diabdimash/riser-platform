@@ -180,6 +180,7 @@ STATUS_LABELS = {
     "reading": "Reading",
     "read": "Read",
     "sheets_ready": "Sheets ready",
+    "photo_replaced": "Photo replaced",
     "approved": "Approved",
     "upload_pending": "Upload pending",
     "upload_failed": "Upload failed",
@@ -392,7 +393,7 @@ def _counts(rows) -> dict:
 PROGRESS = (
     ("uploaded", ("uploaded",), "In Merit"),
     ("approved", ("approved", "upload_pending", "upload_failed"), "Approved"),
-    ("ready", ("sheets_ready",), "Sheets ready"),
+    ("ready", ("sheets_ready", "photo_replaced"), "Sheets ready"),
     ("read", ("read", "reading"), "Being read"),
     ("photos", ("found",), "Photos in, not read"),
     ("waiting", ("no_photos",), "No photos yet"),

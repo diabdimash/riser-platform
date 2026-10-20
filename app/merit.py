@@ -117,6 +117,9 @@ def approve_joint(
     joint = record.joint
     if record.missing_sheets:
         raise ApprovalRefused(f"No {', '.join(record.missing_sheets)} sheet to approve yet.")
+    if record.replaced_types:
+        # The findings describe a photo that is not in Drive any more.
+        raise ApprovalRefused(record.replaced_message())
     if record.sheets_stale:
         # Approving these would send Merit sheets that disagree with the
         # findings on record.
@@ -224,6 +227,12 @@ def gate_status(record: JointRecord, project) -> dict:
         "sheets_complete": not record.missing_sheets,
         "stale": record.sheets_stale,
         "approved": record.approved,
+        # A photo replaced after it was read: approval waits for it.
+        "replaced": record.replaced_message() if record.replaced_types else None,
+        # Approved before the photo changed: shown, but it no longer counts.
+        "approval_withdrawn": bool(record.replaced_types)
+        and not record.missing_sheets
+        and not record.unapproved_sheets,
         # None with an approval means the system approved (Autonomous).
         "approved_by": last_approval.approved_by if last_approval else None,
         "approved_at": last_approval.approved_at if last_approval else None,
@@ -364,6 +373,8 @@ def _check_ready(repo, project, joint, force):
         raise UploadRefused(f"No {', '.join(record.missing_sheets)} sheet yet.")
     if record.unapproved_sheets:
         raise UploadRefused(f"{', '.join(record.unapproved_sheets)} not approved.")
+    if record.replaced_types:
+        raise UploadRefused(record.replaced_message())
     if not force:
         _refuse_if_attempted(record.uploads)
     return model, record.inspection_sheets()

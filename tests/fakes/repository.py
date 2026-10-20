@@ -243,9 +243,6 @@ class InMemoryRepository:
 
     def joint_overview(self, project_id):
         emails = {op: email for email, op in self.operators.items()}
-        read = {
-            (e.photo_id, e.drive_version) for e in self.extractions if e.source == "vision_model"
-        }
         rows = []
         for joint in sorted(self.list_joints(project_id), key=lambda j: j.short_number):
             photos = [
@@ -277,8 +274,12 @@ class InMemoryRepository:
                     short_number=joint.short_number,
                     serial_number=joint.serial_number,
                     photos=len(photos),
-                    photos_read=sum(
-                        1 for p in photos if (p.id, self.photo_versions.get(p.id)) in read
+                    photos_read=sum(1 for p in photos if self._read_at_current(p.id)),
+                    photos_replaced=sum(
+                        1
+                        for p in photos
+                        if any(e.photo_id == p.id for e in self.extractions)
+                        and not self._read_at_current(p.id)
                     ),
                     photo_types=tuple(sorted(latest)),
                     edited=any(r.source == "operator" for r in latest.values()),
@@ -561,16 +562,27 @@ class InMemoryRepository:
 
     def pending_extraction(self, project_id):
         joint_ids = {j.id for j in self.joints.values() if j.project_id == project_id}
-        read = {
-            (e.photo_id, e.drive_version) for e in self.extractions if e.source == "vision_model"
-        }
         return [
             p.id
             for p in self.photos.values()
             if p.joint_id in joint_ids
-            and (p.id, self.photo_versions.get(p.id)) not in read
+            and not self._read_at_current(p.id)
             and p.id not in self.removed_photos
         ]
+
+    def _read_at_current(self, photo_id):
+        # Mirrors _READ_AT_CURRENT in the Postgres adapter.
+        versions = sorted(
+            (e for e in self.extractions if e.photo_id == photo_id), key=lambda e: e.version
+        )
+        if not versions:
+            return False
+        described = None
+        for e in reversed(versions):
+            if e.drive_version is not None or e.source != "operator":
+                described = e.drive_version
+                break
+        return described == self.photo_versions.get(photo_id)
 
     def add_sheet(
         self,

@@ -20,7 +20,12 @@ from .. import merit, projects
 from ..access import Operator, role_allows
 from ..deps import get_drive, get_extractor, get_merit, get_repository
 from ..drive_sync import check_joint_drive
-from ..inspection.corrections import assign_type, correct_joint, restore_version
+from ..inspection.corrections import (
+    assign_type,
+    correct_joint,
+    keep_findings,
+    restore_version,
+)
 from ..inspection.extraction import read_all_photos, read_new_photos, reread_photo
 from ..inspection.findings import preview_lines
 from ..inspection.joint import (
@@ -35,7 +40,7 @@ from ..inspection.joint import (
 )
 from ..inspection.review import claim_joint, joint_review, release_joint
 from ..inspection.sheets import rebuild_sheets
-from ..inspection.timeline import joint_timeline
+from ..inspection.timeline import joint_timeline, short_time
 from ..repository import Repository
 from . import images
 from .pages import (
@@ -77,6 +82,11 @@ def next_step(row: dict) -> str:
         return "The Merit upload failed. See History for what is in Merit."
     if status == "upload_pending":
         return "An upload is in progress, or never reported back."
+    if status == "photo_replaced":
+        return (
+            "A photo was replaced in Drive after it was read. Its findings are from the "
+            "photo that was there before: read it again, or keep them, then approve."
+        )
     if status == "approved":
         return "Approved. It will be uploaded to Merit."
     if status == "sheets_ready":
@@ -168,6 +178,21 @@ def with_placed_warnings(slot: dict) -> dict:
     return {**slot, "warnings": general, "field_warnings": by_field, "rows": rows}
 
 
+def _caption(a: dict) -> tuple:
+    """A read photo's word in the strip: its most pressing fact."""
+
+    def plural(n, word):
+        return f"{n} {word}{'s' if n != 1 else ''}"
+
+    if (a.get("change") or {}).get("kind") == "replaced":
+        return ("replaced", "replaced in Drive")
+    if a["warning_count"]:
+        return ("warn", plural(a["warning_count"], "warning"))
+    if a["extraction"].source == "operator":
+        return ("edit", "corrected")
+    return ("ok", plural(len(a["rows"]), "finding"))
+
+
 def photo_slots(project_id: str, base: str, types: list, unplaced: list) -> list:
     """Every photo in the joint's folder once, for the strip above the viewer.
 
@@ -182,22 +207,13 @@ def photo_slots(project_id: str, base: str, types: list, unplaced: list) -> list
             return None
         return f"/projects/{project_id}/photos/{photo.id}?size={size}&v={photo.drive_version or ''}"
 
-    def plural(n, word):
-        return f"{n} {word}{'s' if n != 1 else ''}"
-
     slots: list[dict] = []
     for a in types:
         photo, rec, ptype = a["photo"], a["extraction"], a["type"]
         if photo is None:
             continue
-        if rec is None:
-            state, caption = "unread", ("off", "not read")
-        elif a["warning_count"]:
-            state, caption = "read", ("warn", plural(a["warning_count"], "warning"))
-        elif rec.source == "operator":
-            state, caption = "read", ("edit", "corrected")
-        else:
-            state, caption = "read", ("ok", plural(len(a["rows"]), "finding"))
+        change = a.get("change") or None
+        state, caption = ("unread", ("off", "not read")) if rec is None else ("read", _caption(a))
         slots.append(
             {
                 "key": ptype,
@@ -214,6 +230,7 @@ def photo_slots(project_id: str, base: str, types: list, unplaced: list) -> list
                 "details": rec.findings if rec else None,
                 "rows": a["rows"],
                 "warnings": a["warnings"],
+                "change": change,
                 "preview_url": f"{base}/findings/{quote(ptype)}/preview",
             }
         )
@@ -295,7 +312,10 @@ def joint_page(
     people = {gate["approved_by"]} | {
         u.uploaded_by for u in (gate["attempt"], gate["uploaded"]) if u
     }
+    notes = [s["change"] for s in slots if s.get("change")]
+    people |= {n.get("by") or n.get("corrected_by") for n in notes}
     people.discard(None)
+    zone = data["project"].report_timezone
     return page(
         request,
         "joint.html",
@@ -309,10 +329,12 @@ def joint_page(
         slots=slots,
         sheets=data["sheets"],
         sheets_stale=data["sheets_stale"],
+        replaced_types=data["record"].replaced_types,
         claim=claim,
         claimed_by=claimed_by,
         gate=gate,
         people=repo.emails_for(list(people)) if people else {},
+        when=lambda at: short_time(at, zone) if at else "",
         can_approve=role_allows(role, "reviewer"),
         merit_configured=merit_client is not None,
         next_step=next_step(data["row"]),
@@ -652,32 +674,80 @@ def restore(
     project_id: str,
     short_number: str,
     extraction_id: str,
+    back: str | None = Form(None),
+    shown_type: str | None = Form(None),
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
     drive=Depends(get_drive),
     _=Depends(same_origin),
 ):
     require_page_role(repo, project_id, operator, "editor")
-    try:
-        result = restore_version(
-            repo, project_id, short_number, extraction_id, operator.id, drive=drive
-        )
-    except JointNotFound:
-        raise PageNotFound() from None
-    except (JointLocked, ValueError) as e:
-        return _back(project_id, short_number, tab="history", error=str(e))
+    # From the review page's "what the new photo changed", back to it.
+    tab, shown = ("review", shown_type) if back == "review" else ("history", None)
+    result = _restored(repo, project_id, short_number, extraction_id, operator, drive)
+    if isinstance(result, str):
+        return _back(project_id, short_number, shown, tab=tab, error=result)
     if result["record"] is None:
         return _back(
             project_id,
             short_number,
-            tab="history",
+            shown,
+            tab=tab,
             notice="That version is already the current one.",
         )
     return _back(
         project_id,
         short_number,
-        tab="history",
+        shown,
+        tab=tab,
         notice=f"Restored as version {result['record'].version}. " + _rebuilt(result["generation"]),
+    )
+
+
+def _restored(repo, project_id, short_number, extraction_id, operator, drive):
+    """The restore's result, or the sentence saying why it was refused."""
+    try:
+        return restore_version(
+            repo, project_id, short_number, extraction_id, operator.id, drive=drive
+        )
+    except JointNotFound:
+        raise PageNotFound() from None
+    except (JointLocked, ValueError) as e:
+        return str(e)
+
+
+@router.post("/projects/{project_id}/joints/{short_number}/findings/{photo_type}/keep")
+def keep(
+    project_id: str,
+    short_number: str,
+    photo_type: str,
+    expected: str = Form(...),
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+    drive=Depends(get_drive),
+    _=Depends(same_origin),
+):
+    """A replaced photo's findings still hold: keep them for the new photo."""
+    require_page_role(repo, project_id, operator, "editor")
+    ptype = normalise_photo_type(photo_type)
+    try:
+        result = keep_findings(
+            repo, project_id, short_number, photo_type, expected, operator.id, drive=drive
+        )
+    except JointNotFound:
+        raise PageNotFound() from None
+    except (JointLocked, StaleEdit, ValueError) as e:
+        return _back(project_id, short_number, ptype, error=str(e))
+    if result["record"] is None:
+        return _back(
+            project_id, short_number, ptype, notice="These findings already match the photo."
+        )
+    return _back(
+        project_id,
+        short_number,
+        ptype,
+        notice=f"Kept the {ptype} findings for the new photo, as version "
+        f"{result['record'].version}. " + _rebuilt(result["generation"]),
     )
 
 

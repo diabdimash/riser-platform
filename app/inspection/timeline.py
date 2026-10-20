@@ -24,11 +24,13 @@ GROUPS = {
     "read": "changes",
     "edit": "changes",
     "restore": "changes",
+    "reread": "changes",
     "sheets": "sheets",
     "approve": "sheets",
     "flag": "sheets",
     "merit": "merit",
     "drive": "drive",
+    "replaced": "drive",
 }
 
 DETAILS = (
@@ -61,13 +63,21 @@ def joint_timeline(repo: Repository, project_id: str, short_number: str, operato
         for e in audit
         if e["event"] == "findings.restored" and e.get("detail")
     }
+    kept = {
+        (e["detail"].get("photo_id"), e["detail"].get("to_version"))
+        for e in audit
+        if e["event"] == "findings.kept" and e.get("detail")
+    }
 
     entries = []
     previous: dict = {}
     for rec in sorted(versions, key=lambda r: (r.created_at, r.version)):
         before = previous.get(rec.photo_id)
         previous[rec.photo_id] = rec
-        entries.append(_version_entry(rec, before, spec, emails, rec.id in current, restored))
+        entry = _version_entry(rec, before, spec, emails, rec.id in current, restored)
+        if before is not None and record.read_from(before) != record.read_from(rec):
+            _of_new_photo(entry, rec, before, spec, kept)
+        entries.append(entry)
     for event in audit:
         entry = _event_entry(event, emails)
         if entry:
@@ -103,13 +113,14 @@ def _version_entry(rec, before, spec, emails, is_current, restored) -> dict:
         if back_to
         else f"corrected the {ptype} photo",
         tag=(f"{ptype} v{rec.version}", "plain"),
-        changes=_diff(before, rec, spec) if before else [],
+        changes=version_changes(before, rec, spec) if before else [],
     )
     return entry
 
 
-def _diff(before, after, spec) -> list:
-    """What a correction changed: details, then markings by component."""
+def version_changes(before, after, spec) -> list:
+    """What changed from one version of a photo's findings to the next:
+    details, then markings by component."""
     changes = []
     for key, label in DETAILS:
         old, new = _detail(before, key), _detail(after, key)
@@ -158,6 +169,28 @@ def _code(f, spec):
 def _name(f, spec):
     code = _code(f, spec)
     return spec.components.get(code, f.get("component") or "Unrecognised")
+
+
+def _of_new_photo(entry, rec, before, spec, kept) -> None:
+    """A version made after the photo was replaced: say so, and show what
+    the new photo changed rather than everything it reads."""
+    ptype = rec.photo_type or "a photo of unknown type"
+    if (rec.photo_id, rec.version) in kept:
+        entry.update(what=f"kept the {ptype} findings for the new photo", changes=[])
+        return
+    if rec.source == "operator":
+        return
+    changes = version_changes(before, rec, spec)
+    entry.update(
+        what=f"read the new {ptype} photo",
+        tag=(f"{ptype} v{rec.version}", "plain"),
+        note=f"Compared with version {before.version}, from the earlier photo"
+        + ("" if changes else ": nothing changed")
+        + ".",
+        changes=changes,
+    )
+    # What changed is the point: open, like a correction's.
+    entry["kind"] = "reread"
 
 
 # ---------------------------------------------------------------------------
@@ -209,15 +242,28 @@ def _flagged(at, who, detail):
 
 
 def _drive(at, who, detail):
+    # Replacements recorded one by one (photo.replaced) are not counted twice.
+    replaced = 0 if detail.get("replacements_listed") else detail.get("photos_replaced") or 0
     parts = [
         _count(detail.get("photos_discovered") or 0, "new photo"),
-        _count(detail.get("photos_replaced") or 0, "replaced photo"),
+        _count(replaced, "replaced photo"),
         _count(detail.get("photos_removed") or 0, "removed photo"),
     ]
     said = [p for p in parts if not p.startswith("0 ")]
-    return _entry(
-        at, "drive", "Drive", (", ".join(said) or "nothing new") + " in the joint's folder"
+    if not said:
+        return None
+    return _entry(at, "drive", "Drive", ", ".join(said) + " in the joint's folder")
+
+
+def _replaced(at, who, detail):
+    ptype = detail.get("photo_type")
+    entry = _entry(at, "replaced", "Drive", f"replaced the {ptype or 'unplaced'} photo")
+    entry["tag"] = ("findings out of date", "warn")
+    entry["note"] = (
+        f"{detail.get('filename') or 'The file'} has new content. Its findings describe the "
+        "photo that was there before until it is read again or they are kept."
     )
+    return entry
 
 
 def _upload_started(at, who, detail):
@@ -259,6 +305,7 @@ _DESCRIBE = {
     "joint.auto_approved": _auto_approved,
     "joint.flagged_for_review": _flagged,
     "joint.synced_from_drive": _drive,
+    "photo.replaced": _replaced,
     "merit.upload_started": _upload_started,
     "merit.inspection_created": _inspection_created,
     "merit.uploaded": _uploaded,
@@ -272,6 +319,7 @@ _DESCRIBE = {
 
 
 def _standing(record, audit, emails, zone) -> dict:
+    replaced = set(record.replaced_types)
     photos = [
         {
             "type": ptype,
@@ -280,6 +328,7 @@ def _standing(record, audit, emails, zone) -> dict:
             if rec.source == "operator"
             else "vision model",
             "when": _short(rec.created_at, zone),
+            "replaced": ptype in replaced,
         }
         for ptype, rec in sorted(record.latest.items())
     ]
@@ -297,7 +346,9 @@ def _standing(record, audit, emails, zone) -> dict:
         else ("yes" if sheets else None),
         "built_from": ", ".join(f"{b['photo_type']} v{b['version']}" for b in built_from or []),
         "stale": record.sheets_stale,
-        "approved": bool(sheets) and len(approved) == len(sheets),
+        "replaced": sorted(replaced),
+        "approved": bool(sheets) and len(approved) == len(sheets) and not replaced,
+        "approval_withdrawn": bool(sheets) and len(approved) == len(sheets) and bool(replaced),
         "approved_by": (
             emails.get(approved[0].approved_by, "an operator")
             if approved[0].approved_by
@@ -349,6 +400,11 @@ def _local(at, zone):
     if at.tzinfo is None:
         at = at.replace(tzinfo=UTC)
     return at.astimezone(zone)
+
+
+def short_time(at, timezone_name) -> str:
+    """``today 14:20``, ``yesterday 09:05`` or a date, in the project's zone."""
+    return _short(at, _zone(timezone_name))
 
 
 def _short(at, zone) -> str:

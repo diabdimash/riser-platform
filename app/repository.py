@@ -91,7 +91,9 @@ class ExtractionRecord:
     operator_id: str | None = None
     vision_model: str | None = None
     created_at: datetime | None = None
-    # The Drive content this was read from (vision_model rows only).
+    # The Drive content this describes: what the model read, or what the
+    # operator was looking at. None on operator versions written before
+    # they recorded it; JointRecord.read_from fills those in.
     drive_version: str | None = None
 
 
@@ -165,6 +167,9 @@ class JointOverview:
     merit_status: str | None  # latest upload attempt, if any
     claimed_by: str | None
     claimed_by_email: str | None = None
+    # Of those, read at an earlier content: the photo was replaced in Drive
+    # and its findings describe the one that was there before.
+    photos_replaced: int = 0
 
 
 @dataclass(frozen=True)

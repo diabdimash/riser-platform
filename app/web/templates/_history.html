@@ -78,7 +78,7 @@
     <div class="hs-block">
       <div class="hs-label">Photos, current version</div>
       {% for p in st.photos %}
-      <div class="hs-photo"><strong>{{ p.type }}</strong><span>v{{ p.version }}</span><span class="muted">{{ p.by }}</span><span class="muted small">{{ p.when }}</span></div>
+      <div class="hs-photo"><strong>{{ p.type }}</strong><span>v{{ p.version }}</span>{% if p.replaced %}<span class="replaced-text">from the earlier photo</span>{% else %}<span class="muted">{{ p.by }}</span>{% endif %}<span class="muted small">{{ p.when }}</span></div>
       {% else %}<div class="muted">Nothing read yet.</div>{% endfor %}
     </div>
     <div class="hs-block">
@@ -86,7 +86,9 @@
       {% if st.sheets_built %}
       <div>Built {{ st.sheets_built }}{% if st.built_from %} from {{ st.built_from }}{% endif %}</div>
       {% if st.stale %}<div class="warn">Built from earlier findings: rebuild them.</div>{% endif %}
-      {% if st.approved %}<div class="good">✓ Approved by {{ st.approved_by }}, {{ st.approved_at }}</div>
+      {% if st.replaced %}<div class="replaced-text">Built from the earlier {{ st.replaced | join(" and ") }} photo{{ "s" if st.replaced | length > 1 }}.</div>{% endif %}
+      {% if st.approval_withdrawn %}<div class="replaced-text">Approved by {{ st.approved_by }}, {{ st.approved_at }}, before the photo changed: no longer counts.</div>
+      {% elif st.approved %}<div class="good">✓ Approved by {{ st.approved_by }}, {{ st.approved_at }}</div>
       {% else %}<div class="muted">Not approved yet.</div>{% endif %}
       {% else %}<div class="muted">Not built yet.</div>{% endif %}
     </div>

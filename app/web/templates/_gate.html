@@ -20,7 +20,12 @@
 
 {% elif g.sheets_complete and not g.stale %}
 <div class="gate{% if g.attempt and g.attempt.status in ('failed', 'pending') %} is-trouble{% elif g.approved %} is-approved{% endif %}">
-  {% if not g.approved %}
+  {% if g.replaced %}
+  <div>
+    <strong>Not approved.</strong> <span class="replaced-text">{{ g.replaced }}</span>
+    {% if g.approval_withdrawn %}<div class="muted small">Approved by {{ person(g.approved_by) }} {{ when(g.approved_at) }}, before the photo changed. That approval no longer counts.</div>{% endif %}
+  </div>
+  {% elif not g.approved %}
   <div>
     <strong>Not approved yet.</strong>
     {% if g.warnings %}<span class="warn">{{ g.warnings }} warning{{ "s" if g.warnings != 1 }} on these findings.</span>{% endif %}

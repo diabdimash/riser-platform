@@ -91,7 +91,11 @@
                   data-confirm="{% if s.extraction %}Read this photo again with the vision model?&#10;&#10;The new reading replaces the current one, including any corrections. Everything before stays in History and can be restored.{% else %}Read this photo with the vision model now?{% endif %}">
               <input type="hidden" name="rotation" value="0" data-rotation>
               <input type="hidden" name="shown_type" value="{{ s.photo_type or '' }}">
+              {% if s.caption[0] == "replaced" %}
+              <button class="dark-button is-replaced" type="submit" data-busy="Reading the new photo… (about 10 seconds)">Read the new photo</button>
+              {% else %}
               <button class="dark-button" type="submit" data-busy="Reading… (about 10 seconds)">{{ "Read again" if s.extraction or s.read else "Read this photo" }}</button>
+              {% endif %}
             </form>
             {% endif %}
             {% if can_edit and slots | length > 1 %}
@@ -115,8 +119,13 @@
         <div class="record-col"{% if s.prefix %} data-record="{{ s.prefix }}" data-preview-url="{{ s.preview_url }}"{% endif %} {% if s.key != selected %}hidden {% endif %}data-type-panel="{{ s.key }}">
           {% if s.state == "read" %}
             {% if can_edit %}<input type="hidden" name="{{ s.prefix }}::expected" value="{{ s.extraction.id }}" form="joint-form">{% endif %}
+            {% include "_photo_change.html" %}
+            {% set c = s.change or {} %}
+            {% set made = "corrected" if s.extraction.source == "operator" else "as read by the vision model" %}
+            {% if c.kind == "replaced" %}{% set made = made ~ " · from the earlier photo" %}
+            {% elif c.kind == "kept" %}{% set made = "kept for the new photo by " ~ people.get(c.by, "an operator") ~ ", " ~ when(c.at) %}{% endif %}
             {{ review.record(s, "joint-form", can_edit, inspectors, joint_short=joint.short_number,
-                             version_note="Version " ~ s.extraction.version ~ " · " ~ ("corrected" if s.extraction.source == "operator" else "as read by the vision model")) }}
+                             version_note="Version " ~ s.extraction.version ~ " · " ~ made) }}
           {% elif s.state == "unread" %}
             <div class="empty empty-compact">
               <p>This photo has not been read yet.</p>
@@ -153,7 +162,7 @@
           {% if sheets %}
           <div class="seg" role="tablist" aria-label="Sheet">
             {% for t in SHEETS %}{% if t in sheets %}
-            <button type="button" role="tab" class="seg-tab{% if loop.first %} is-active{% endif %}" data-sheet-tab="{{ t }}">{{ t | replace("_", " ") }}{% if sheets[t].approved_at %} <span class="tag tag-good">approved</span>{% endif %}</button>
+            <button type="button" role="tab" class="seg-tab{% if loop.first %} is-active{% endif %}" data-sheet-tab="{{ t }}">{{ t | replace("_", " ") }}{% if sheets[t].approved_at and not gate.replaced %} <span class="tag tag-good">approved</span>{% endif %}</button>
             {% endif %}{% endfor %}
           </div>
           {% endif %}
@@ -171,6 +180,7 @@
           </form>
           {% endif %}
         </div>
+        {% if gate.replaced and sheets %}<p class="card-alert replaced-alert" role="status"><strong>Built from the earlier {{ replaced_types | join(" and ") }} photo{{ "s" if replaced_types | length > 1 }}.</strong> They are rebuilt by themselves once {{ "it is" if replaced_types | length == 1 else "they are" }} read again or the findings are kept.</p>{% endif %}
         {% if sheets_stale %}<p class="alert card-alert">These sheets were built from earlier findings. Rebuild them so they match the findings{% if can_approve %}, then approve{% endif %}.</p>{% endif %}
         <div class="card-gate">{% include "_gate.html" %}</div>
         {% if not sheets %}

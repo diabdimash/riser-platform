@@ -12,13 +12,14 @@
 {% macro strip(slots, selected) %}
 <div class="filmstrip" role="tablist" aria-label="Photos">
   {% for s in slots %}
-  <button type="button" role="tab" class="film film-{{ s.state }}{% if s.key == selected %} is-active{% endif %}"
+  <button type="button" role="tab" class="film film-{{ s.state }}{% if s.caption[0] == "replaced" %} is-replaced{% endif %}{% if s.key == selected %} is-active{% endif %}"
           data-type-tab="{{ s.key }}" aria-selected="{{ 'true' if s.key == selected else 'false' }}"
           title="{{ s.filename }}: {{ s.caption[1] }}" aria-label="{{ s.label }} photo, {{ s.caption[1] }}">
     {% if s.thumb %}<img src="{{ s.thumb }}" alt="">{% endif %}
     <span class="film-number">{{ "%02d" | format(loop.index) }}</span>
     {% if s.caption[0] == "warn" %}<span class="film-dot" aria-hidden="true"></span>{% endif %}
     {% if s.caption[0] == "off" %}<span class="film-note">{{ s.caption[1] }}</span>{% endif %}
+    {% if s.caption[0] == "replaced" %}<span class="film-replaced">↻ replaced</span>{% endif %}
     <span class="film-label">{{ s.label }}{% if s.prefix is not none %} <span class="unsaved-dot" data-unsaved="{{ s.prefix }}" hidden title="Unsaved changes">●</span>{% endif %}</span>
   </button>
   {% endfor %}
@@ -32,6 +33,7 @@
 <div class="viewer" data-viewer title="Scroll to zoom, drag to move, double-click to fit.">
   <img src="{{ s.full }}" alt="{{ s.label }} photo" draggable="false"{% if not eager %} loading="lazy"{% endif %}>
   <span class="counter">{{ "%02d" | format(index) }} / {{ "%02d" | format(count) }} · {{ s.label }}</span>
+  {% if s.change and s.change.kind == "replaced" %}<span class="viewer-replaced">↻ New photo{% if s.change.at %} since {{ when(s.change.at) }}{% endif %} · the findings are from the one before</span>{% endif %}
   <div class="viewer-tools" role="toolbar" aria-label="Photo tools">
     <button type="button" data-zoom="left" title="Rotate left" aria-label="Rotate left"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
     <button type="button" data-zoom="right" title="Rotate right" aria-label="Rotate right"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>

@@ -23,6 +23,7 @@ STATUS_WORDS = {
     "upload_failed": "Upload failed",
     "upload_pending": "Upload not confirmed",
     "approved": "Approved, waiting for upload",
+    "photo_replaced": "Photo replaced, to read again",
     "sheets_ready": "Sheets ready for review",
     "read": "Photos read",
     "reading": "Photos being read",

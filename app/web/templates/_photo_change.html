@@ -1,0 +1,67 @@
+{#- A photo replaced in Drive after it was read (app/inspection/replaced.py):
+    one notice, on the findings it is about. Replaced: the findings describe
+    the photo that was there before, and the two ways out. Read again: what
+    the new photo changed, until the reviewer has seen it. Needs ``s`` (the
+    slot) and the joint page's context. -#}
+{%- set c = s.change -%}
+{%- if c and c.kind == "replaced" -%}
+<div class="change-note is-replaced" role="status">
+  <div class="change-title"><span aria-hidden="true">↻</span> <strong>These findings are from the earlier {{ s.label }} photo</strong></div>
+  <p>{{ c.filename or s.filename or "The photo" }} was replaced in Drive{% if c.at %} {{ when(c.at) }}{% endif %}. What is below was read from the photo that was there before{% if c.corrected_by %}, then corrected by {{ people.get(c.corrected_by, "an operator") }}{% endif %}. Compare it with the new photo.</p>
+  {% if locked %}
+  <p class="small">The joint is in Merit, so its record no longer changes here. Merit holds the inspection made from the earlier photo.</p>
+  {% elif can_edit %}
+  <div class="change-actions">
+    <form method="post" action="{{ base }}/photos/{{ s.photo.id }}/reread"
+          data-confirm="Read the new {{ s.label }} photo with the vision model?{% if c.corrected_by %}&#10;&#10;The new reading replaces the current findings, including the corrections. They stay in History and can be restored.{% endif %}">
+      <input type="hidden" name="shown_type" value="{{ s.photo_type or '' }}">
+      <button class="button button-primary button-small" type="submit" data-busy="Reading the new photo… (about 10 seconds)">Read the new photo</button>
+    </form>
+    <form method="post" action="{{ base }}/findings/{{ s.photo_type | urlencode }}/keep"
+          data-confirm="Keep these {{ s.label }} findings for the new photo? Nothing is read again; use this when the new photo shows the same markings.">
+      <input type="hidden" name="expected" value="{{ s.extraction.id }}">
+      <button class="button button-small" type="submit" data-busy="Keeping…">Keep these findings</button>
+    </form>
+    <span class="small">Keep them if the new photo shows the same markings, for example when it was only re-taken or cropped.</span>
+  </div>
+  <p class="small muted">Reading again adds version {{ c.version + 1 }}{% if c.corrected_by %}; the correction (version {{ c.version }}) stays in History and can be restored{% endif %}. Saving a change to this photo also counts as checking it against the new one.</p>
+  {% else %}
+  <p class="small muted">The next automatic pass reads it again.</p>
+  {% endif %}
+</div>
+{%- elif c and c.kind == "reread" and not gate.approved and not locked -%}
+<div class="change-note is-reread" role="status" data-change-note="{{ s.extraction.id }}">
+  <div class="change-title">
+    <strong>Read again from the new photo</strong> <span class="muted small">{{ when(c.at) }}</span>
+    <span class="spacer"></span>
+    <button type="button" class="button button-small" data-change-dismiss>Got it</button>
+  </div>
+  {% if c.changes %}
+  <p>{{ c.changes | length }} difference{{ "s" if c.changes | length != 1 }} from the findings that were here before:</p>
+  <ul class="tl-changes">
+    {% for ch in c.changes %}
+    <li class="tl-change is-{{ {'+': 'added', '−': 'removed', '~': 'changed'}[ch.mark] }}">
+      <span class="tl-mark" aria-hidden="true">{{ ch.mark }}</span>
+      <span class="tl-field">{{ ch.field }}</span>
+      <span class="tl-from">{{ ch["from"] }}</span>
+      {% if ch.to is not none %}<span class="tl-arrow" aria-label="changed to">→</span><span class="tl-to">{{ ch.to }}</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>The same findings as before the photo was replaced.</p>
+  {% endif %}
+  {% if c.replaced_correction and c.changes %}
+  <p class="replaced-text small">Version {{ c.before.version }} had a person's corrections; this reading replaces them.</p>
+  {% endif %}
+  {% if can_edit and c.changes %}
+  <form method="post" action="{{ base }}/restore/{{ c.before.id }}" class="change-actions"
+        data-confirm="Make version {{ c.before.version }} of the {{ s.label }} findings current again, for the new photo? The sheets will be rebuilt.">
+    <input type="hidden" name="back" value="review">
+    <input type="hidden" name="shown_type" value="{{ s.photo_type or '' }}">
+    <button class="button button-small" type="submit" data-busy="Restoring…">Restore version {{ c.before.version }}</button>
+    <span class="small muted">if the new photo is wrong and the earlier findings still hold.</span>
+  </form>
+  {% endif %}
+</div>
+{%- endif -%}
