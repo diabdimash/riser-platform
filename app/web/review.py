@@ -9,6 +9,7 @@ and refuses correctly — even if its script fails to load.
 from __future__ import annotations
 
 import re
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -103,6 +104,86 @@ def _rebuilt(generation) -> str:
     return "The sheets could not be rebuilt: " + "; ".join(generation.errors)
 
 
+def photo_slots(project_id: str, base: str, types: list, unplaced: list) -> list:
+    """Every photo in the joint's folder once, for the strip beside the viewer.
+
+    The four types first, in order. Then each photo not shown under a type:
+    its type not known yet, or a second photo of a type already taken. Last,
+    a small empty slot for each type with no photo, so what is missing shows.
+    """
+
+    def src(photo, size):
+        if not (photo and photo.drive_file_id):
+            return None
+        return f"/projects/{project_id}/photos/{photo.id}?size={size}&v={photo.drive_version or ''}"
+
+    slots: list[dict] = []
+    missing: list[dict] = []
+    for a in types:
+        photo, rec, ptype = a["photo"], a["extraction"], a["type"]
+        if photo is None:
+            state, mark, title = "missing", None, f"No {ptype} photo"
+        elif rec is None:
+            state, mark, title = "unread", ("off", "not read"), f"{ptype}: not read yet"
+        elif a["warning_count"]:
+            n = a["warning_count"]
+            state, mark = "read", ("warn", str(n))
+            title = f"{ptype}: {n} warning{'s' if n != 1 else ''}"
+        elif rec.source == "operator":
+            state, mark, title = "read", ("edit", "edited"), f"{ptype}: corrected"
+        else:
+            state, mark, title = "read", ("ok", "✓"), f"{ptype}: {len(a['rows'])} findings"
+        (missing if photo is None else slots).append(
+            {
+                "key": ptype,
+                "label": ptype,
+                "state": state,
+                "mark": mark,
+                "title": title,
+                "thumb": src(photo, "thumb"),
+                "full": src(photo, "full"),
+                "filename": photo.filename if photo else None,
+                "photo": photo,
+                "photo_type": ptype,
+                "prefix": ptype if rec else None,
+                "extraction": rec,
+                "details": rec.findings if rec else None,
+                "rows": a["rows"],
+                "warnings": a["warnings"],
+                "preview_url": f"{base}/findings/{quote(ptype)}/preview",
+                "empty_text": f"No {ptype} photo in this joint's Drive folder.",
+            }
+        )
+    for u in unplaced:
+        photo = u["photo"]
+        if not u["read"]:
+            mark, title = ("off", "not read"), "Not read yet"
+        elif photo.type:
+            mark, title = ("off", "extra"), f"A second {photo.type} photo"
+        else:
+            mark, title = ("off", "type?"), "Read, but its type is not known"
+        slots.append(
+            {
+                "key": f"photo-{photo.id}",
+                "label": photo.type or "Unknown",
+                "state": "other",
+                "mark": mark,
+                "title": f"{photo.filename}: {title}",
+                "thumb": src(photo, "thumb"),
+                "full": src(photo, "full"),
+                "filename": photo.filename,
+                "photo": photo,
+                "photo_type": photo.type,
+                "prefix": None,
+                "read": u["read"],
+                "rows": [],
+                "warnings": [],
+                "empty_text": "This photo is not in Drive any more.",
+            }
+        )
+    return slots + missing
+
+
 # ---------------------------------------------------------------------------
 # The page
 # ---------------------------------------------------------------------------
@@ -141,8 +222,15 @@ def joint_page(
     rail = sorted(data["queue"], key=lambda r: natural_key(r["short_number"]))
     names = [r["short_number"] for r in rail]
     here = names.index(short_number)
+    base = joint_url(project_id, short_number)
+    slots = photo_slots(project_id, base, data["types"], data["unplaced"])
     read = [t["type"] for t in data["types"] if t["extraction"]]
-    selected = normalise_photo_type(shown) or (read[0] if read else "BOX")
+    keys = {s["key"] for s in slots}
+    selected = (
+        shown
+        if shown in keys
+        else normalise_photo_type(shown) or (read[0] if read else slots[0]["key"])
+    )
     claim = data["claim"]
     claimed_by = None
     if claim:
@@ -165,8 +253,7 @@ def joint_page(
         project=data["project"],
         joint=data["joint"],
         row=data["row"],
-        types=data["types"],
-        unplaced=data["unplaced"],
+        slots=slots,
         sheets=data["sheets"],
         sheets_stale=data["sheets_stale"],
         claim=claim,
@@ -373,7 +460,7 @@ async def save_joint(
             parts.append(f"{item['type']} (version {item['version']})")
     notice = "Saved " + ", ".join(parts) + ". " + _rebuilt(result["generation"])
     if result["displaced"]:
-        notice += " A photo that already had that type is now under Other photos — check its type."
+        notice += " The photo that already had that type is now at the end of the photo strip: check its type."
     moved_to = next((i["new_type"] for i in saved if i["type"] == shown), shown)
     return _back(project_id, short_number, moved_to, notice=notice)
 
@@ -473,7 +560,7 @@ def set_type(
     landed = normalise_photo_type(result["record"].photo_type)
     notice = f"Photo set as {landed}. {_rebuilt(result['generation'])}"
     if result["displaced"]:
-        notice += f" The photo that was {landed} is now under Other photos."
+        notice += f" The photo that was {landed} is now at the end of the photo strip."
     return _back(project_id, short_number, landed, notice=notice)
 
 

@@ -470,13 +470,14 @@ def test_changing_the_type_moves_the_photo_and_says_what_it_displaced(client, re
     r = _save(_as(client, "editor"), project, "BOX", box.id, _lines(repo, project), new_type="PIN")
 
     assert "BOX+is+now+PIN" in r.headers["location"]
-    assert "Other+photos" in r.headers["location"]
+    assert "end+of+the+photo+strip" in r.headers["location"]
     latest = repo.latest_extractions(repo.find_joint(project.id, SHORT).id)
     assert latest["PIN"].photo_id == box.photo_id
     assert "BOX" not in latest
-    # The displaced photo is offered under Other photos, ready to be placed.
+    # The displaced photo is in the strip, once, ready to be placed.
     page = client.get(_url(project)).text
-    assert "Other photos" in page and f"/photos/{pin_photo}/type" in page
+    assert f'data-type-tab="photo-{pin_photo}"' in page and f"/photos/{pin_photo}/type" in page
+    assert page.count(f"/photos/{pin_photo}?size=thumb") == 1
 
 
 def test_a_bad_detail_is_refused_whole(client, repo, project):
@@ -812,3 +813,31 @@ def test_conditions_four_and_five_are_marked_for_their_colours(client, repo, pro
     _save(_as(client, "editor"), project, "BOX", _current(repo, project).id, lines)
 
     assert 'class="cond cond-5"' in client.get(_url(project)).text
+
+
+def test_every_photo_is_in_the_strip_once_and_an_unknown_one_says_so(client, repo, project):
+    joint = repo.find_joint(project.id, SHORT)
+    stray = repo.add_photo(joint.id, filename="extra.jpg", drive_file_id="file-extra")
+    repo.add_extraction(stray.id, "vision_model", {"findings": [], "warnings": []}, photo_type=None)
+
+    page = _as(client, "viewer").get(_url(project)).text
+
+    for photo in repo.photos_for(joint.id):
+        assert page.count(f"/photos/{photo.id}?size=thumb") == 1
+    strip = page.split('class="filmstrip"')[1].split("</div>")[0]
+    assert f'data-type-tab="photo-{stray.id}"' in strip and ">Unknown" in strip
+    assert "Other photos" not in page
+
+
+def test_a_type_with_no_photo_is_a_small_empty_slot(client, repo, drive):
+    root = drive.add_folder("Rig C")
+    p = repo.create_project("Rig C", "HMF", drive_folder_id=root)
+    repo.add_member(p.id, "op-viewer", "viewer")
+    photograph(drive, p, types=("BOX", "PIN"))
+    run_project(repo, drive, ByWidth(), p.id)
+
+    page = _as(client, "viewer").get(f"/projects/{p.id}/joints/{SHORT}").text
+
+    strip = page.split('class="filmstrip"')[1].split("</div>")[0]
+    assert strip.count("film-missing") == 2 and "no photo" in strip
+    assert 'data-type-panel="RH PIN" hidden' in page

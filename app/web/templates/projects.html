@@ -59,6 +59,9 @@
     {% endfor %}
   </tbody>
 </table>
-<p class="muted small table-note">Progress, left to right: in Merit, approved, sheets ready to review, being read, waiting for photos or reading.</p>
+<p class="muted small table-note progress-legend">
+  {% for key, label in (("uploaded", "In Merit"), ("approved", "Approved"), ("ready", "Sheets ready"), ("read", "Being read"), ("photos", "Photos in, not read"), ("waiting", "No photos yet")) %}
+  <span><i class="swatch progress-{{ key }}"></i>{{ label }}</span>{% endfor %}
+</p>
 {% endif %}
 {% endblock %}

@@ -1,4 +1,5 @@
-// The joint review page. Everything shown is rendered by the server; this
+// The joint review page, and test mode, which looks and works the same.
+// Everything shown is rendered by the server; this
 // switches what is visible, zooms and rotates photos, manages the findings
 // rows, asks the server what a typed line means, loads the sheets ahead of
 // time, and guards against double submits and lost edits. Every form also
@@ -172,7 +173,9 @@
   // who is working on it without anyone remembering to say so. Saving
   // releases it on the server; discarding or leaving releases it from here.
   var presence = $("[data-presence]");
-  var claimed = jointForm && jointForm.getAttribute("data-claimed") === "1";
+  // Test mode has the form but no joint to claim.
+  var claimUrl = jointForm && jointForm.getAttribute("data-claim-url");
+  var claimed = !!claimUrl && jointForm.getAttribute("data-claimed") === "1";
   var claimAsked = claimed;
   var submitting = false;
   function post(url, keepalive) {
@@ -180,9 +183,9 @@
                         headers: { "X-Requested-With": "fetch" } });
   }
   function claimNow() {
-    if (claimAsked || !jointForm) return;
+    if (claimAsked || !claimUrl) return;
     claimAsked = true;
-    post(jointForm.getAttribute("data-claim-url"))
+    post(claimUrl)
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (answer) {
         if (!answer) return;

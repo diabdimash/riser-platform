@@ -385,3 +385,15 @@ def test_the_projects_summary_counts_each_projects_joints(repo, project):
     [summary] = projects.project_summaries(repo, ADMIN)
     assert summary["joints"] == 2 and summary["counts"]["no_photos"] == 2
     assert summary["role"] == "admin" and summary["attention"] == 0
+
+
+def test_each_side_has_the_stage_its_joint_is_at():
+    from app.inspection.joint import side_stages
+
+    row = {"status": "approved", "sheet_types": ["BOX"], "photo_types": ["BOX", "PIN"], "photos": 4}
+    assert side_stages(row) == {"box": "approved", "pin": "read"}
+    row = {**row, "status": "sheets_ready"}
+    assert side_stages(row)["box"] == "sheets"
+    assert side_stages({**row, "status": "uploaded"}) == {"box": "uploaded", "pin": "uploaded"}
+    nothing = {"status": "found", "sheet_types": [], "photo_types": [], "photos": 2}
+    assert side_stages(nothing) == {"box": "photos", "pin": "photos"}

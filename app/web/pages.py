@@ -394,7 +394,8 @@ PROGRESS = (
     ("approved", ("approved", "upload_pending", "upload_failed"), "Approved"),
     ("ready", ("sheets_ready",), "Sheets ready"),
     ("read", ("read", "reading"), "Being read"),
-    ("waiting", ("found", "no_photos"), "Waiting for photos or reading"),
+    ("photos", ("found",), "Photos in, not read"),
+    ("waiting", ("no_photos",), "No photos yet"),
 )
 
 

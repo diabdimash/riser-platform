@@ -319,7 +319,7 @@ SIDES = (("box", ("BOX", "RH BOX"), "BOX"), ("pin", ("PIN", "RH PIN"), "PIN"))
 
 # Where one side has got to, furthest last. Keys are stable; labels are the
 # page's.
-SIDE_STAGES = ("none", "photos", "read", "sheets", "uploaded")
+SIDE_STAGES = ("none", "photos", "read", "sheets", "approved", "uploaded")
 
 
 def side_stages(row: dict) -> dict:
@@ -334,7 +334,9 @@ def side_stages(row: dict) -> dict:
         if row["status"] == "uploaded":
             stage = "uploaded"
         elif sheet in row["sheet_types"]:
-            stage = "sheets"
+            # The same stage, and colour, as the joint's status says.
+            approved = row["status"] in ("approved", "upload_pending", "upload_failed")
+            stage = "approved" if approved else "sheets"
         elif any(t in row["photo_types"] for t in types):
             stage = "read"
         elif row["photos"]:

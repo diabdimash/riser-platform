@@ -26,6 +26,7 @@ from lib.joint import process_joint
 from lib.riser_model import get_riser_model
 
 from .access import checked_access
+from .inspection.corrections import clean_details
 from .inspection.extraction import open_upright
 from .inspection.findings import finding_rows, findings_from_lines
 from .inspection.joint import normalise_photo_type
@@ -52,6 +53,7 @@ class ScratchPhoto:
     reading: dict  # the extraction, as the inspection stores one
     rows: list = field(default_factory=list)  # what each finding means
     picture: bytes = b""  # a JPEG of the photo, big enough to read, for the page only
+    thumbnail: bytes = b""  # a small one, for the strip of photos
 
 
 @dataclass
@@ -105,7 +107,8 @@ def read_photos(
                 photo_type=ptype,
                 reading=reading,
                 rows=finding_rows(reading.get("findings") or [], ptype, project.riser_model),
-                picture=_picture(image),
+                picture=_jpeg(image, 1400, 78),
+                thumbnail=_jpeg(image, 320, 72),
             )
         )
     return photos
@@ -116,8 +119,9 @@ def build_sheets(
 ) -> ScratchSheets:
     """The sheets the edited readings would make.
 
-    ``edited`` is one ``{"photo_type", "reading", "lines"}`` per photo, as the
-    page sends it back. The page is not trusted: every finding goes through
+    ``edited`` is one ``{"photo_type", "reading", "lines", "details"}`` per
+    photo, as the page sends it back; ``details`` are the joint number, RFID
+    and inspector as the editor left them. The page is not trusted: every finding goes through
     the domain types again, as a correction from the API does. A line that
     cannot be read stops the build, so it is fixed rather than dropped; a
     sheet that cannot be made is explained in the notes beside the rest.
@@ -132,7 +136,11 @@ def build_sheets(
         if ptype in by_type:
             notes.append(f"Two photos were marked {ptype}; the first was used.")
             continue
-        reading = dict(item.get("reading") or {})
+        try:
+            reading = with_details(item.get("reading") or {}, item.get("details") or {})
+        except ValueError as e:
+            problems.append(f"{ptype}: {e}")
+            continue
         findings, errors = findings_from_lines(
             item.get("lines") or [], project.riser_model, _checked_findings(reading)
         )
@@ -169,6 +177,12 @@ def explain_lines(riser_model: str, photo_type, reading: dict, lines: list) -> l
     return finding_rows(findings, normalise_photo_type(photo_type), riser_model)
 
 
+def with_details(reading: dict, details: dict) -> dict:
+    """The reading with the editor's joint number, RFID and inspector, checked
+    as a correction on a joint is. Raises ValueError on one that is not."""
+    return {**reading, **clean_details(details)}
+
+
 def _checked_findings(reading: dict) -> list:
     """The reading's findings through the domain types again: the page that
     sent them back is not trusted."""
@@ -178,11 +192,12 @@ def _checked_findings(reading: dict) -> list:
         return []
 
 
-def _picture(image) -> bytes:
-    """Big enough to read the markings when zoomed, small enough to travel
-    in the page (it is sent back with every build)."""
+def _jpeg(image, size: int, quality: int) -> bytes:
+    """The photo as a JPEG no larger than ``size``. The big one is enough to
+    read the markings zoomed in, and still small enough to travel in the page
+    (it is sent back with every build)."""
     small = image.convert("RGB")
-    small.thumbnail((1400, 1400))
+    small.thumbnail((size, size))
     out = io.BytesIO()
-    small.save(out, format="JPEG", quality=78)
+    small.save(out, format="JPEG", quality=quality)
     return out.getvalue()

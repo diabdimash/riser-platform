@@ -172,7 +172,7 @@ def test_the_page_reads_shows_and_downloads(client, repo, project):
 
     form = {"count": "2", "label": "J1"}
     for i, t in enumerate(("BOX", "PIN")):
-        form[f"{i}::type"] = t
+        form[f"{i}::new_type"] = t
         form[f"{i}::reading"] = "{}"
         form[f"{i}::lines"] = "K-4# PIT SG OW B" if t == "BOX" else ""
     built = _as(client, "op-editor").post(f"{base}/sheets", data=form, headers=SAME_SITE)
@@ -192,7 +192,7 @@ def test_a_line_that_cannot_be_read_brings_the_page_back_as_left(client, project
     form = {
         "count": "1",
         "label": "J1",
-        "0::type": "BOX",
+        "0::new_type": "BOX",
         "0::reading": "{}",
         "0::lines": "ZZ-3# P A",
     }
@@ -202,3 +202,49 @@ def test_a_line_that_cannot_be_read_brings_the_page_back_as_left(client, project
     )
 
     assert r.status_code == 422 and "No sheets were built" in r.text and "ZZ-3# P A" in r.text
+
+
+def test_test_mode_looks_like_a_joint_page(client, project):
+    base = f"/projects/{project.id}/test-mode"
+    empty = _as(client, "op-editor").get(base).text
+    # Before anything is read: the same strip, each type an empty slot.
+    assert empty.count("film-missing") == 4 and 'class="viewer viewer-empty"' in empty
+
+    page = client.post(
+        f"{base}/read",
+        files=[("photos", (name, content)) for name, content in _uploads("BOX", "PIN")],
+        headers=SAME_SITE,
+    ).text
+    assert 'class="filmstrip"' in page and 'name="0::new_type"' in page
+    assert 'name="0::signature"' in page and "data-preview-url" in page
+    assert page.count("film-missing") == 2  # RH BOX and RH PIN were not among them
+
+
+def test_the_details_as_corrected_go_on_the_sheets(client, project):
+    form = {
+        "count": "1",
+        "label": "J1",
+        "0::new_type": "BOX",
+        "0::reading": "{}",
+        "0::lines": "K-4# PIT SG OW B",
+        "0::signature": "not initials!",
+    }
+    base = f"/projects/{project.id}/test-mode"
+
+    refused = _as(client, "op-editor").post(f"{base}/sheets", data=form, headers=SAME_SITE)
+    assert refused.status_code == 422 and "initials" in refused.text
+
+    form["0::signature"] = "DA"
+    built = client.post(f"{base}/sheets", data=form, headers=SAME_SITE)
+    assert built.status_code == 200 and 'download="BOX_J1.xlsx"' in built.text
+
+
+def test_typing_a_line_in_test_mode_is_explained(client, project):
+    r = _as(client, "op-editor").post(
+        f"/projects/{project.id}/test-mode/preview?type=BOX",
+        data={"lines": ["K-4# PIT SG OW B", "ZZ nonsense"]},
+        headers=SAME_SITE,
+    )
+    assert r.status_code == 200
+    first, second = r.json()
+    assert first["condition"] == 4 and ("error" in second or not second["recognised"])

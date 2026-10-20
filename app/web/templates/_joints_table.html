@@ -1,4 +1,4 @@
-{%- set SIDE_WORDS = {"none": "no photos yet", "photos": "photos in, not read", "read": "read, sheet pending", "sheets": "sheet ready", "uploaded": "uploaded"} -%}
+{%- set SIDE_WORDS = {"none": "no photos yet", "photos": "photos in, not read", "read": "read, sheet pending", "sheets": "sheet ready", "approved": "approved", "uploaded": "uploaded"} -%}
 <div class="table-wrap" id="joints"
      data-refresh-url="/projects/{{ project_id }}/joints-table{% if request.url.query %}?{{ request.url.query }}{% endif %}"
      data-refresh-seconds="30">

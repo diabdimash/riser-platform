@@ -1,0 +1,123 @@
+{# The photo review, shared by a joint's page and test mode so the two look
+   and work the same: a viewer, every photo once in a strip beside it, and
+   the selected photo's details and findings.
+
+   Each photo is a "slot" (built in the route): key, label, state, thumb,
+   full, filename, mark, prefix (the form field prefix, or none), photo_type,
+   details, rows, warnings, preview_url. A type with no photo is a slot too,
+   state "missing", so a missing type is visible without pretending to be a
+   photo. #}
+
+{% macro strip(slots, selected) %}
+<div class="filmstrip" role="tablist" aria-label="Photos" aria-orientation="vertical">
+  {% for s in slots %}
+  <button type="button" role="tab" class="film film-{{ s.state }}{% if s.key == selected %} is-active{% endif %}"
+          data-type-tab="{{ s.key }}" aria-selected="{{ 'true' if s.key == selected else 'false' }}" title="{{ s.title }}">
+    {% if s.thumb %}<img src="{{ s.thumb }}" alt="">{% endif %}
+    <span class="film-label">{{ s.label }}{% if s.state == "missing" %} <span class="film-none">no photo</span>{% endif %}{% if s.prefix is not none %} <span class="unsaved-dot" data-unsaved="{{ s.prefix }}" hidden title="Unsaved changes">●</span>{% endif %}</span>
+    {% if s.mark %}<span class="film-mark is-{{ s.mark[0] }}">{{ s.mark[1] }}</span>{% endif %}
+  </button>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{# The selected photo, zoomable. Whatever the page puts in the call goes under it. #}
+{% macro viewer(s, index, count, eager=false) %}
+<div class="photo-col">
+  {% if s.full %}
+  <div class="viewer" data-viewer title="Scroll to zoom, drag to move. Rotate a sideways photo before reading it again: it is read the way you see it.">
+    <img src="{{ s.full }}" alt="{{ s.label }} photo" draggable="false"{% if not eager %} loading="lazy"{% endif %}>
+    <div class="viewer-tools" role="toolbar" aria-label="Photo tools">
+      <button type="button" data-zoom="left" title="Rotate left">⟲</button>
+      <button type="button" data-zoom="right" title="Rotate right">⟳</button>
+      <span class="tool-gap"></span>
+      <button type="button" data-zoom="out" title="Zoom out">−</button>
+      <button type="button" data-zoom="in" title="Zoom in">+</button>
+      <button type="button" data-zoom="reset" title="Fit to frame">Fit</button>
+      <button type="button" data-zoom="full" title="Full screen">⛶</button>
+    </div>
+    {% if count > 1 %}
+    <button type="button" class="step step-prev" data-step="-1" title="Previous photo" aria-label="Previous photo">‹</button>
+    <button type="button" class="step step-next" data-step="1" title="Next photo" aria-label="Next photo">›</button>
+    {% endif %}
+    <span class="counter">{{ index }} / {{ count }} · {{ s.label }}</span>
+  </div>
+  {% else %}
+  <div class="viewer viewer-empty"><p>{{ s.empty_text or "No photo." }}</p></div>
+  {% endif %}
+  <div class="photo-foot">
+    <span class="muted small mono" title="File name">{{ s.filename or "" }}</span>
+    {{ caller() if caller else "" }}
+  </div>
+</div>
+{% endmacro %}
+
+{% macro finding_row(f, prefix, form_id, can_edit) %}
+<tr data-row>
+  <td class="comp" data-cell="component">{% if f %}{% if f.recognised %}{{ f.component_name }}{% else %}<span class="unknown">Unrecognised</span>{% endif %}{% endif %}</td>
+  <td class="num" data-cell="condition">{% if f and f.condition is not none %}<span class="cond cond-{{ f.condition }}">{{ f.condition }}</span>{% endif %}</td>
+  <td class="marking">
+    {% if can_edit %}
+    <input type="text" name="{{ prefix }}::lines" form="{{ form_id }}" value="{{ f.raw_text if f else '' }}"
+           placeholder="e.g. K-3# PIT SG IW A" aria-label="Marking" autocomplete="off" spellcheck="false">
+    {% else %}<span class="mono">{{ f.raw_text if f else '' }}</span>{% endif %}
+    {# What the sheet will say, under the marking it comes from. #}
+    <div class="notes" data-cell="notes">{% if f %}{{ f.notes }}{% for w in f.warnings %}<span class="row-warn">{{ w }}</span>{% endfor %}{% endif %}</div>
+  </td>
+  {% if can_edit %}<td class="row-actions"><button type="button" class="icon-button" data-remove-row title="Remove this finding" aria-label="Remove this finding">×</button></td>{% endif %}
+</tr>
+{% endmacro %}
+
+{# A read photo: its details and findings, editable when the page allows.
+   ``joint_short`` flags a painted number that differs from the folder;
+   ``allow_unknown`` offers "type not known" (test mode leaves such a photo out). #}
+{% macro record(s, form_id, can_edit, inspectors, joint_short=none, allow_unknown=false, version_note=none) %}
+{% set p = s.prefix ~ "::" %}
+{% set d = s.details or {} %}
+<fieldset class="details"{% if not can_edit %} disabled{% endif %}>
+  <legend>Photo details{% if version_note %} <span class="muted small">{{ version_note }}</span>{% endif %}</legend>
+  <label>Type
+    <select name="{{ p }}new_type" form="{{ form_id }}">
+      {% if allow_unknown %}<option value=""{% if not s.photo_type %} selected{% endif %}>Not known: leave out</option>{% endif %}
+      {% for t in PHOTO_TYPES %}<option value="{{ t }}"{% if t == s.photo_type %} selected{% endif %}>{{ t }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Joint # on photo
+    <input type="text" name="{{ p }}joint_number" form="{{ form_id }}" value="{{ d.joint_number or '' }}" maxlength="40" autocomplete="off" spellcheck="false">
+    {% if joint_short and d.joint_number and not same_joint(d.joint_number, joint_short) %}<span class="hint-warn">Differs from the folder, {{ joint_short }}</span>{% endif %}
+  </label>
+  <label>RFID tag
+    <select name="{{ p }}rfid_present" form="{{ form_id }}">
+      <option value="yes"{% if d.rfid_present == true %} selected{% endif %}>Present</option>
+      <option value="no"{% if d.rfid_present == false %} selected{% endif %}>Missing</option>
+      <option value="unknown"{% if d.rfid_present is none %} selected{% endif %}>Not visible</option>
+    </select>
+  </label>
+  <label>Inspector
+    <select name="{{ p }}signature" form="{{ form_id }}">
+      <option value=""{% if not d.signature %} selected{% endif %}>No signature</option>
+      {% set known = inspectors | map(attribute='initials') | list %}
+      {% for i in inspectors %}<option value="{{ i.initials }}"{% if d.signature == i.initials %} selected{% endif %}>{{ i.initials }} — {{ i.name }}</option>{% endfor %}
+      {% if d.signature and d.signature not in known %}<option value="{{ d.signature }}" selected>{{ d.signature }} — not in the inspector list</option>{% endif %}
+    </select>
+  </label>
+</fieldset>
+
+{% if s.warnings %}
+<div class="warnings" role="note">
+  <strong>{{ s.warnings | length }} warning{{ "s" if s.warnings | length != 1 }} to check against the photo</strong>
+  <ul>{% for w in s.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<table class="findings">
+  <thead><tr><th>Component</th><th class="num">Cond.</th><th>Marking, and what the sheet says</th>{% if can_edit %}<th><span class="sr-only">Remove</span></th>{% endif %}</tr></thead>
+  <tbody data-rows>
+    {% for f in s.rows %}{{ finding_row(f, s.prefix, form_id, can_edit) }}{% endfor %}
+  </tbody>
+</table>
+{% if can_edit %}
+<template data-row-template>{{ finding_row(none, s.prefix, form_id, can_edit) }}</template>
+<button type="button" class="button button-small add-row" data-add-row>+ Add finding</button>
+{% endif %}
+{% endmacro %}
