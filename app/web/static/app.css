@@ -516,7 +516,7 @@ table.joints { table-layout: fixed; min-width: 1200px; }
 .photo-slot[hidden] { display: none; }
 .filmstrip { display: flex; gap: 8px; }
 .film {
-  position: relative; flex: 1 1 0; min-width: 0; max-width: 180px; height: 88px; padding: 0; cursor: pointer;
+  position: relative; flex: 1 1 0; min-width: 0; max-width: 200px; height: 112px; padding: 0; cursor: pointer;
   border: 2px solid #1e293b; border-radius: 6px; overflow: hidden; background: #111a2b;
 }
 .film:hover { border-color: #334155; }
@@ -651,6 +651,8 @@ table.findings { border: 1px solid var(--line); border-radius: var(--radius); ov
 .sv-label { color: var(--muted); font-size: 11.5px; }
 .sv-empty { color: #8a8a8a; }
 .sv-zones { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+/* The notes, then a line, then the condition in each zone. */
+.sv-notes + .sv-zones { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 2px; }
 .sv-zones .sv-label { width: 168px; flex: none; }
 .sv-zone {
   display: inline-flex; align-items: baseline; gap: 4px; height: 22px; padding: 0 6px; border-radius: 4px;
@@ -783,3 +785,14 @@ table.findings { border: 1px solid var(--line); border-radius: var(--radius); ov
   .photo-slot:not([hidden]), .record-col:not([hidden]), .sheet-panel.is-ready { animation: none; }
   .is-navigating .nav-progress { animation: none; transform: scaleX(.85); }
 }
+
+/* A sheet as its fields, or as Excel draws it: one shown at a time. */
+.sheets:not(.is-excel) .sheet-excel, .sheets.is-excel .sheet-fields { display: none; }
+.sheet-excel .excel-grid-wrap { margin: 12px 14px; }
+.excel-grid-wrap { overflow: auto; max-height: 720px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+table.excel-grid { border-collapse: collapse; table-layout: fixed; font-size: 11px; font-family: Calibri, "Segoe UI", sans-serif; }
+.excel-grid td { border: 1px solid #edf0f4; padding: 1px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: middle; }
+.excel-grid th { background: #f3f5f8; color: #667085; font-weight: 500; border: 1px solid #e3e7ee; font-size: 10px; position: sticky; }
+.excel-grid thead th { top: 0; z-index: 1; }
+.excel-grid th.excel-row { left: 0; width: 42px; }
+.excel-grid th.excel-corner { left: 0; top: 0; z-index: 2; }

@@ -102,6 +102,11 @@
           <div class="seg" role="tablist" aria-label="Sheet">
             {% for s in sheets %}<button type="button" role="tab" class="seg-tab{% if loop.first %} is-active{% endif %}" data-sheet-tab="{{ s.type }}">{{ s.type | replace("_", " ") }}</button>{% endfor %}
           </div>
+          <span class="spacer"></span>
+          <div class="seg" role="group" aria-label="Show the sheet as">
+            <button type="button" class="seg-tab is-active" data-sheet-mode="fields">Fields</button>
+            <button type="button" class="seg-tab" data-sheet-mode="excel">As in Excel</button>
+          </div>
           {% endif %}
         </div>
         {% for n in notes or [] %}<p class="small warn card-alert">{{ n }}</p>{% endfor %}
@@ -111,7 +116,8 @@
         {% for s in sheets or [] %}
         {# Already here: data-loaded keeps the page's script from fetching it. #}
         <div class="sheet-panel is-ready" data-sheet-panel="{{ s.type }}" data-loaded="1"{% if not loop.first %} hidden{% endif %}>
-          {{ s.grid | safe }}
+          <div class="sheet-fields">{{ s.grid | safe }}</div>
+          <div class="sheet-excel">{{ s.excel | safe }}</div>
           <div class="sheet-foot">
             <span class="mono">{{ s.filename }}</span>
             <a class="button button-small" href="{{ s.href }}" download="{{ s.filename }}">Download .xlsx</a>

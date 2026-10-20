@@ -54,18 +54,44 @@
   });
 
   // ---- sheets: all fetched in the background as soon as the page is up, so
-  // switching between them is instant and nothing on the page jumps. --------
-  function loadSheet(panel) {
-    if (!panel || panel.getAttribute("data-loaded")) return Promise.resolve();
-    panel.setAttribute("data-loaded", "1");
-    return fetch(panel.getAttribute("data-load-url"), { credentials: "same-origin" })
+  // switching between them is instant and nothing on the page jumps. Each is
+  // shown as its fields, or as Excel draws it; the Excel drawing is fetched
+  // only when someone asks for it. The choice is remembered. --------------
+  var sheetMode = "fields";
+  try { sheetMode = localStorage.getItem("sheet-mode") === "excel" ? "excel" : "fields"; } catch (e) { /* private window */ }
+
+  function fill(box, url, panel) {
+    if (!box || !url || box.getAttribute("data-loaded")) return Promise.resolve();
+    box.setAttribute("data-loaded", "1");
+    return fetch(url, { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
-      .then(function (html) { panel.innerHTML = html; panel.classList.add("is-ready"); })
+      .then(function (html) { box.innerHTML = html; panel.classList.add("is-ready"); fitSheet(panel); })
       .catch(function () {
-        panel.removeAttribute("data-loaded");
-        panel.innerHTML = '<p class="alert">The sheet could not be loaded from Drive. Select its tab again to retry.</p>';
+        box.removeAttribute("data-loaded");
+        box.innerHTML = '<p class="alert card-alert">The sheet could not be loaded from Drive. Select its tab again to retry.</p>';
       });
   }
+  function loadSheet(panel) {
+    if (!panel) return Promise.resolve();
+    // Sheets drawn with the page (test mode) are there already.
+    if (panel.getAttribute("data-loaded")) return Promise.resolve();
+    var fields = $("[data-sheet-fields]", panel) || panel;
+    var work = fill(fields, panel.getAttribute("data-load-url"), panel);
+    if (sheetMode === "excel") work = work.then(function () { return fill($("[data-sheet-excel]", panel), panel.getAttribute("data-excel-url"), panel); });
+    return work;
+  }
+  function showMode() {
+    $all("[data-sheet-mode]").forEach(function (b) { b.classList.toggle("is-active", b.getAttribute("data-sheet-mode") === sheetMode); });
+    $all(".sheets").forEach(function (card) { card.classList.toggle("is-excel", sheetMode === "excel"); });
+    $all("[data-sheet-panel]").forEach(function (p) { if (!p.hidden) loadSheet(p); });
+  }
+  $all("[data-sheet-mode]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      sheetMode = b.getAttribute("data-sheet-mode");
+      try { localStorage.setItem("sheet-mode", sheetMode); } catch (e) { /* ignore */ }
+      showMode();
+    });
+  });
   $all("[data-sheet-tab]").forEach(function (b) {
     b.addEventListener("click", function () {
       var type = b.getAttribute("data-sheet-tab");
@@ -76,6 +102,24 @@
       });
     });
   });
+
+  // As in Excel: each template has its own column widths, so the drawing is
+  // fitted to the card's width; small print is a download away.
+  function fitSheet(panel) {
+    var wrap = panel && $(".excel-grid-wrap", panel);
+    var table = wrap && $("table", wrap);
+    if (!table || panel.hidden || sheetMode !== "excel") return;
+    table.style.zoom = "1";
+    var natural = table.scrollWidth;
+    var room = wrap.clientWidth - 2;
+    table.style.zoom = natural > 0 ? String(Math.min(1.4, room / natural)) : "1";
+  }
+  function fitAll() { $all("[data-sheet-panel]").forEach(fitSheet); }
+  var resizeTimer = null;
+  window.addEventListener("resize", function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(fitAll, 120); });
+  new MutationObserver(function () { fitAll(); }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden", "class"] });
+
+  showMode();
   var panels = $all("[data-sheet-panel]");
   // The visible one first, then the rest one at a time.
   panels.sort(function (a, b) { return (a.hidden ? 1 : 0) - (b.hidden ? 1 : 0); });

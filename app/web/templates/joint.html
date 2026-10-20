@@ -158,6 +158,12 @@
           </div>
           {% endif %}
           <span class="spacer"></span>
+          {% if sheets %}
+          <div class="seg" role="group" aria-label="Show the sheet as">
+            <button type="button" class="seg-tab is-active" data-sheet-mode="fields">Fields</button>
+            <button type="button" class="seg-tab" data-sheet-mode="excel">As in Excel</button>
+          </div>
+          {% endif %}
           {% if can_edit and row.photo_types | length == 4 %}
           <form method="post" action="{{ base }}/rebuild">
             <input type="hidden" name="shown_type" value="{{ selected }}" data-shown-type>
@@ -171,8 +177,9 @@
         <div class="card-body"><div class="empty empty-compact"><p>Sheets are built once all four photo types are read.</p></div></div>
         {% else %}
         {% for t in SHEETS %}{% if t in sheets %}
-        <div class="sheet-panel" data-sheet-panel="{{ t }}" data-load-url="{{ base }}/sheets/{{ t }}"{% if not loop.first %} hidden{% endif %}>
-          <div class="sheet-loading"><span class="spinner" aria-hidden="true"></span> Reading the {{ t | replace("_", " ") }} sheet from Drive…</div>
+        <div class="sheet-panel" data-sheet-panel="{{ t }}" data-load-url="{{ base }}/sheets/{{ t }}" data-excel-url="{{ base }}/sheets/{{ t }}?view=excel"{% if not loop.first %} hidden{% endif %}>
+          <div class="sheet-fields" data-sheet-fields><div class="sheet-loading"><span class="spinner" aria-hidden="true"></span> Reading the {{ t | replace("_", " ") }} sheet from Drive…</div></div>
+          <div class="sheet-excel" data-sheet-excel><div class="sheet-loading"><span class="spinner" aria-hidden="true"></span> Drawing the {{ t | replace("_", " ") }} sheet as Excel does…</div></div>
         </div>
         {% endif %}{% endfor %}
         {% endif %}

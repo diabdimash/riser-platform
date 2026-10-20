@@ -46,6 +46,7 @@ from .pages import (
     web_operator,
 )
 from .sheet_view import sheet_view_html
+from .xlsx_grid import xlsx_grid_html
 
 router = APIRouter(include_in_schema=False)
 
@@ -104,6 +105,68 @@ def _rebuilt(generation) -> str:
     return "The sheets could not be rebuilt: " + "; ".join(generation.errors)
 
 
+# Words that say which detail of a photo a warning is about.
+FIELD_WORDS = (
+    ("signature", ("inspector", "signature", "initials")),
+    ("rfid_present", ("rfid",)),
+    ("joint_number", ("joint number", "joint #", "joint no")),
+)
+# "B finding contains ...": the component a warning names by its code.
+FINDING_CODE = re.compile(r"\b([A-Z]{1,3}\d?)\s+finding\b")
+
+
+def place_warnings(warnings: list, rows: list) -> tuple:
+    """A photo's own warnings, each put where it belongs.
+
+    ``(general, by_field, by_row)``: the ones about a detail (inspector,
+    RFID, joint number) go under that field, the ones naming a finding under
+    that finding, and only the rest are about the photo as a whole. Where a
+    warning is shown changes nothing about it: it still counts.
+    """
+    general: list = []
+    by_field: dict = {}
+    by_row: dict = {}
+    for warning in warnings:
+        text = str(warning)
+        lowered = text.lower()
+        field = next((f for f, words in FIELD_WORDS if any(w in lowered for w in words)), None)
+        if field:
+            by_field.setdefault(field, []).append(text)
+            continue
+        row = _finding_named(text, rows)
+        if row is not None:
+            by_row.setdefault(row, []).append(text)
+        else:
+            general.append(text)
+    return general, by_field, by_row
+
+
+def _finding_named(text: str, rows: list):
+    """The index of the finding a warning names, if it names one."""
+    codes = set(FINDING_CODE.findall(text))
+    for i, row in enumerate(rows):
+        raw = (row.get("raw_text") or "").strip()
+        prefix = raw.split("-")[0].strip()
+        if codes & {row.get("component") or "", prefix}:
+            return i
+        if raw and raw in text:
+            return i
+    lowered = text.lower()
+    for i, row in enumerate(rows):
+        name = (row.get("component_name") or "").lower()
+        if len(name) > 3 and name in lowered:
+            return i
+    return None
+
+
+def with_placed_warnings(slot: dict) -> dict:
+    """The slot with its photo warnings put under the fields and findings
+    they are about; ``warnings`` keeps only the general ones."""
+    general, by_field, by_row = place_warnings(slot["warnings"], slot["rows"])
+    rows = [{**row, "photo_warnings": by_row.get(i, [])} for i, row in enumerate(slot["rows"])]
+    return {**slot, "warnings": general, "field_warnings": by_field, "rows": rows}
+
+
 def photo_slots(project_id: str, base: str, types: list, unplaced: list) -> list:
     """Every photo in the joint's folder once, for the strip above the viewer.
 
@@ -153,6 +216,7 @@ def photo_slots(project_id: str, base: str, types: list, unplaced: list) -> list
                 "preview_url": f"{base}/findings/{quote(ptype)}/preview",
             }
         )
+        slots[-1] = with_placed_warnings(slots[-1])
     for u in unplaced:
         photo = u["photo"]
         if not u["read"]:
@@ -340,10 +404,12 @@ def sheet_preview(
     project_id: str,
     short_number: str,
     sheet_type: str,
+    view: str = "fields",
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
     drive=Depends(get_drive),
 ):
+    """A filed sheet: its fields, or (``view=excel``) drawn as Excel draws it."""
     require_page_role(repo, project_id, operator, "viewer")
     sheet = _current_sheet(repo, project_id, short_number, sheet_type)
     project = repo.get_project(project_id)
@@ -354,7 +420,10 @@ def sheet_preview(
         return sheet_view_html(content, project.riser_model, sheet_type)
 
     try:
-        grid, intact = images.sheet_grid(drive, sheet, draw, kind="view")
+        if view == "excel":
+            grid, intact = images.sheet_grid(drive, sheet, xlsx_grid_html, kind="grid")
+        else:
+            grid, intact = images.sheet_grid(drive, sheet, draw, kind="view")
     except Exception:
         return HTMLResponse(
             '<p class="alert">The sheet could not be fetched from '

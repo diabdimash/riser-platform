@@ -877,3 +877,33 @@ def test_the_sheet_shows_every_section_with_its_zones(client, project):
     for section in sections:
         assert section["name"] in r.text
     assert r.text.count('class="sv-zone') >= 10  # each zone of each part, read from the file
+
+
+def test_photo_warnings_go_under_what_they_are_about():
+    from app.web.review import place_warnings
+
+    rows = [
+        {"raw_text": "B-3# MD SG A,B; SG TB A", "component": "B", "component_name": "Booster"},
+        {"raw_text": "C-3# GS TB A", "component": "C", "component_name": "Choke Line"},
+    ]
+    warnings = [
+        "B finding contains ambiguous second clause 'SG TB A'",
+        "Bracketed region marking at 6 o'clock on photo not tied to a specific component finding",
+        "Unknown inspector initials: 'JHD'. Signature kept as-is",
+        "RFID tag partly covered",
+    ]
+
+    general, by_field, by_row = place_warnings(warnings, rows)
+
+    assert general == [warnings[1]]
+    assert by_field == {"signature": [warnings[2]], "rfid_present": [warnings[3]]}
+    assert by_row == {0: [warnings[0]]}
+
+
+def test_the_sheet_can_be_seen_as_excel_draws_it(client, project):
+    page = _as(client, "viewer").get(_url(project)).text
+    assert 'data-sheet-mode="excel"' in page and "?view=excel" in page
+
+    r = client.get(_url(project, "/sheets/BOX?view=excel"))
+
+    assert r.status_code == 200 and 'class="excel-grid"' in r.text

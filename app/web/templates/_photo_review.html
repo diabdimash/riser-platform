@@ -63,6 +63,8 @@
     {% else %}<span class="mono">{{ f.raw_text if f else '' }}</span>{% endif %}
     {# What the sheet will say, under the marking it comes from. #}
     <div class="notes" data-cell="notes">{% if f %}{% for line in (f.notes or "").splitlines() if line %}<span class="note-line">{{ line }}</span>{% endfor %}{% for w in f.warnings %}<span class="row-warn">{{ w }}</span>{% endfor %}{% endif %}</div>
+    {# What the vision model said about this finding: kept as typing changes the line. #}
+    {% if f %}{% for w in f.photo_warnings or [] %}<span class="row-warn">{{ w }}</span>{% endfor %}{% endif %}
   </td>
   {% if can_edit %}<td class="row-actions"><button type="button" class="icon-button" data-remove-row title="Remove this finding" aria-label="Remove this finding">×</button></td>{% endif %}
 </tr>
@@ -74,6 +76,7 @@
 {% macro record(s, form_id, can_edit, inspectors, joint_short=none, allow_unknown=false, version_note=none) %}
 {% set p = s.prefix ~ "::" %}
 {% set d = s.details or {} %}
+{% set fw = s.field_warnings or {} %}
 <fieldset class="details"{% if not can_edit %} disabled{% endif %}>
   <legend>Photo details{% if version_note %} <span class="muted small">{{ version_note }}</span>{% endif %}</legend>
   <label>Type
@@ -85,6 +88,7 @@
   <label>Joint # on photo
     <input type="text" name="{{ p }}joint_number" form="{{ form_id }}" value="{{ d.joint_number or '' }}" maxlength="40" autocomplete="off" spellcheck="false">
     {% if joint_short and d.joint_number and not same_joint(d.joint_number, joint_short) %}<span class="hint-warn">Differs from the folder, {{ joint_short }}</span>{% endif %}
+    {% for w in fw.joint_number or [] %}<span class="hint-warn">{{ w }}</span>{% endfor %}
   </label>
   <label>RFID tag
     <select name="{{ p }}rfid_present" form="{{ form_id }}">
@@ -92,6 +96,7 @@
       <option value="no"{% if d.rfid_present == false %} selected{% endif %}>Missing</option>
       <option value="unknown"{% if d.rfid_present is none %} selected{% endif %}>Not visible</option>
     </select>
+    {% for w in fw.rfid_present or [] %}<span class="hint-warn">{{ w }}</span>{% endfor %}
   </label>
   <label>Inspector
     <select name="{{ p }}signature" form="{{ form_id }}">
@@ -100,6 +105,7 @@
       {% for i in inspectors %}<option value="{{ i.initials }}"{% if d.signature == i.initials %} selected{% endif %}>{{ i.initials }} — {{ i.name }}</option>{% endfor %}
       {% if d.signature and d.signature not in known %}<option value="{{ d.signature }}" selected>{{ d.signature }} — not in the inspector list</option>{% endif %}
     </select>
+    {% for w in fw.signature or [] %}<span class="hint-warn">{{ w }}</span>{% endfor %}
   </label>
 </fieldset>
 

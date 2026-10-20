@@ -28,7 +28,9 @@ from ..inspection.findings import preview_lines
 from ..inspection.joint import PHOTO_TYPES, normalise_photo_type
 from ..repository import Repository
 from .pages import PageNotFound, page, require_page_role, same_origin, web_operator
+from .review import with_placed_warnings
 from .sheet_view import sheet_view_html
+from .xlsx_grid import xlsx_grid_html
 
 router = APIRouter(include_in_schema=False)
 
@@ -110,6 +112,7 @@ def _slots(project_id: str, photos: list) -> list:
                 "photo": p,
             }
         )
+        slots[-1] = with_placed_warnings(slots[-1])
     return slots
 
 
@@ -249,6 +252,7 @@ async def sheets(
             "type": sheet_type,
             "filename": filename,
             "grid": sheet_view_html(content, project.riser_model, sheet_type),
+            "excel": xlsx_grid_html(content),
             "href": f"data:{XLSX};base64," + base64.b64encode(content).decode("ascii"),
         }
         for sheet_type, filename, content in built.files
