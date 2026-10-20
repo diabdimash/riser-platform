@@ -396,6 +396,26 @@
       });
   });
 
+  // ---- history: show one kind of event at a time ---------------------------
+  $all("[data-history-filter]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var kind = b.getAttribute("data-history-filter");
+      $all("[data-history-filter]").forEach(function (x) { x.classList.toggle("is-active", x === b); });
+      var shown = 0;
+      $all("[data-history-day]").forEach(function (day) {
+        var any = false;
+        $all("[data-history-group]", day).forEach(function (item) {
+          item.hidden = kind !== "all" && item.getAttribute("data-history-group") !== kind;
+          if (!item.hidden) any = true;
+        });
+        day.hidden = !any;
+        if (any) shown++;
+      });
+      var none = $("[data-history-none]");
+      if (none) none.hidden = shown > 0;
+    });
+  });
+
   // ---- joint list filter -------------------------------------------------------
   var filter = $("[data-rail-filter]");
   if (filter) {

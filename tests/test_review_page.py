@@ -119,8 +119,27 @@ def test_a_stranger_sees_nothing(client, project):
 def test_history_answers_the_audit_questions(client, project):
     r = _as(client, "viewer").get(_url(project, "?tab=history"))
 
-    assert "What was read, and every change since" in r.text
-    assert "Vision model" in r.text and "Sheets produced" in r.text
+    # What was read, by whom, what was built from it, and where it stands.
+    assert "<strong>Vision model</strong> read the BOX photo" in r.text
+    assert "built the sheets" in r.text and "Where it stands" in r.text
+    assert 'data-history-filter="merit"' in r.text
+
+
+def test_history_shows_exactly_what_a_correction_changed(client, repo, project):
+    before = _current(repo, project)
+    lines = _lines(repo, project)
+    changed = lines[0] + " IW"
+    _save(_as(client, "editor"), project, "BOX", before.id, [changed, *lines[1:]], signature="QZ")
+
+    text = _as(client, "viewer").get(_url(project, "?tab=history")).text
+
+    assert "corrected the BOX photo" in text and "BOX v2" in text
+    assert (
+        f'<span class="tl-from">{lines[0]}</span>' in text
+        and f'<span class="tl-to">{changed}</span>' in text
+    )
+    assert '<span class="tl-field">Inspector</span>' in text
+    assert "Restore v1" in _as(client, "editor").get(_url(project, "?tab=history")).text
 
 
 # ---------------------------------------------------------------------------

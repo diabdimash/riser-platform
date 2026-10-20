@@ -33,8 +33,9 @@ from ..inspection.joint import (
     natural_key,
     normalise_photo_type,
 )
-from ..inspection.review import claim_joint, joint_history, joint_review, release_joint
+from ..inspection.review import claim_joint, joint_review, release_joint
 from ..inspection.sheets import rebuild_sheets
+from ..inspection.timeline import joint_timeline
 from ..repository import Repository
 from . import images
 from .pages import (
@@ -269,16 +270,9 @@ def joint_page(
     except JointNotFound:
         raise PageNotFound() from None
 
-    history = None
-    if tab == "history":
-        history = joint_history(repo, project_id, short_number, operator.id)
-        people = {v.get("operator_id") for v in history["findings_versions"]}
-        people |= {e.get("operator_id") for e in history["events"]}
-        people |= {u.get("uploaded_by") for u in history["merit_uploads"]}
-        history["emails"] = repo.emails_for([p for p in people if p])
-        current = {t["extraction"].id for t in data["types"] if t["extraction"]}
-        for v in history["findings_versions"]:
-            v["current"] = v["extraction_id"] in current
+    history = (
+        joint_timeline(repo, project_id, short_number, operator.id) if tab == "history" else None
+    )
 
     rail = sorted(data["queue"], key=lambda r: natural_key(r["short_number"]))
     names = [r["short_number"] for r in rail]

@@ -1,79 +1,102 @@
-{# The three questions the audit trail answers (ADR-0008), and the way back
-   from any mistake: every earlier version can be made current again. #}
-{% macro who(id) %}{% if id %}{{ history.emails.get(id, "an operator") }}{% else %}<span class="muted">system</span>{% endif %}{% endmacro %}
-{% macro when(value) %}<span class="muted small">{{ (value or "")[:16] | replace("T", " ") }}</span>{% endmacro %}
-
+{# A joint's history: one timeline of what happened, newest first, each
+   reading and correction with exactly what it set or changed (ADR-0008),
+   and where the joint stands now. Every earlier version can be made current
+   again; restoring adds it again as the newest, so a restore can be undone. #}
 <div class="history">
-  <section>
-    <h2>What was read, and every change since</h2>
-    <p class="muted small">Nothing here is ever overwritten. Restoring a version adds it again as the newest one, so a restore can itself be undone.</p>
-    <table class="plain">
-      <thead><tr><th>Type</th><th class="num">Version</th><th>By</th><th class="num">Findings</th><th>When</th><th></th></tr></thead>
-      <tbody>
-        {% for v in history.findings_versions | reverse %}
-        <tr{% if v.current %} class="is-current"{% endif %}>
-          <td>{{ v.photo_type or "—" }}</td>
-          <td class="num">{{ v.version }}</td>
-          <td>{% if v.source == "operator" %}{{ who(v.operator_id) }}{% else %}Vision model <span class="muted small">{{ v.vision_model or "" }}</span>{% endif %}</td>
-          <td class="num">{{ v.finding_count }}</td>
-          <td>{{ when(v.recorded_at) }}</td>
-          <td class="row-end">
-            {% if v.current %}<span class="tag tag-good">current</span>
-            {% elif can_edit %}
-            <form method="post" action="{{ joint_url(project.id, joint.short_number) }}/restore/{{ v.extraction_id }}"
-                  data-confirm="Make version {{ v.version }} of this photo current again? The sheets will be rebuilt.">
-              <button class="button button-small" type="submit" data-busy="Restoring…">Restore</button>
-            </form>
+  <section class="history-main" aria-label="History">
+    <div class="history-head">
+      <h2>History</h2>
+      <span class="muted small">Nothing is ever overwritten; restoring a version adds it again as the newest.</span>
+      <span class="spacer"></span>
+      <div class="seg" role="group" aria-label="Show">
+        <button type="button" class="seg-tab is-active" data-history-filter="all">All</button>
+        <button type="button" class="seg-tab" data-history-filter="changes">Readings &amp; changes</button>
+        <button type="button" class="seg-tab" data-history-filter="sheets">Sheets &amp; approval</button>
+        <button type="button" class="seg-tab" data-history-filter="merit">Merit</button>
+        <button type="button" class="seg-tab" data-history-filter="drive">Drive</button>
+      </div>
+    </div>
+
+    {% for day in history.days %}
+    <div class="history-day" data-history-day>
+      <h3>{{ day.label }}</h3>
+      <ol class="timeline">
+        {% for e in day.entries %}
+        <li class="tl-item tl-{{ e.kind }}" data-history-group="{{ e.group }}">
+          <span class="tl-time">{{ e.time }}</span>
+          <span class="tl-dot" aria-hidden="true"></span>
+          <div class="tl-body">
+            <div class="tl-line">
+              <span><strong>{{ e.who }}</strong> {{ e.what }}</span>
+              {% if e.tag %}<span class="tl-tag is-{{ e.tag[1] }}">{{ e.tag[0] }}</span>{% endif %}
+              {% if e.version and e.version.current %}<span class="tl-tag is-good">current</span>{% endif %}
+              <span class="spacer"></span>
+              {% if e.version and not e.version.current and can_edit %}
+              <form method="post" action="{{ joint_url(project.id, joint.short_number) }}/restore/{{ e.version.extraction_id }}"
+                    data-confirm="Make version {{ e.version.number }} of this photo current again? The sheets will be rebuilt.">
+                <button class="button button-small" type="submit" data-busy="Restoring…">Restore v{{ e.version.number }}</button>
+              </form>
+              {% endif %}
+            </div>
+            {% set changes %}
+            <ul class="tl-changes">
+              {% for c in e.changes %}
+              <li class="tl-change is-{{ {'+': 'added', '−': 'removed', '~': 'changed'}[c.mark] }}">
+                <span class="tl-mark" aria-hidden="true">{{ c.mark }}</span>
+                <span class="tl-field">{{ c.field }}</span>
+                <span class="tl-from">{{ c["from"] }}</span>
+                {% if c.to is not none %}<span class="tl-arrow" aria-label="changed to">→</span><span class="tl-to">{{ c.to }}</span>{% endif %}
+              </li>
+              {% endfor %}
+            </ul>
+            {% endset %}
+            {# A reading lists everything it read: folded, so the timeline
+               stays readable. A correction's changes are the point: open. #}
+            {% if e.changes and e.kind == "read" %}
+            <details class="tl-details">
+              <summary>{{ e.note }} <span class="tl-open">· what it read, word for word</span></summary>
+              {{ changes }}
+            </details>
+            {% else %}
+            {% if e.changes %}{{ changes }}{% endif %}
+            {% if e.note %}<div class="tl-note">{{ e.note }}</div>{% endif %}
             {% endif %}
-          </td>
-        </tr>
-        {% else %}<tr><td colspan="6" class="muted">Nothing read yet.</td></tr>{% endfor %}
-      </tbody>
-    </table>
-  </section>
-
-  <section>
-    <h2>Sheets produced</h2>
-    <table class="plain">
-      <thead><tr><th>Sheet</th><th>Built by</th><th>Approved</th><th>Fingerprint</th></tr></thead>
-      <tbody>
-        {% for s in history.sheets | reverse %}
-        <tr>
-          <td>{{ s.type | replace("_", " ") }}</td>
-          <td>{{ s.generated_by }}</td>
-          <td>{% if s.approved_at %}{{ when(s.approved_at) }} {{ who(s.approved_by) }}{% else %}—{% endif %}</td>
-          <td class="mono small" title="{{ s.content_hash }}">{{ s.content_hash[:16] }}</td>
-        </tr>
-        {% else %}<tr><td colspan="4" class="muted">No sheets yet.</td></tr>{% endfor %}
-      </tbody>
-    </table>
-  </section>
-
-  <section>
-    <h2>Sent to Merit</h2>
-    <table class="plain">
-      <thead><tr><th>Status</th><th>Inspection</th><th>By</th><th>Started</th><th>Error</th></tr></thead>
-      <tbody>
-        {% for u in history.merit_uploads | reverse %}
-        <tr>
-          <td>{{ u.status }}</td><td class="mono">{{ u.inspection_id or "—" }}</td>
-          <td>{{ who(u.uploaded_by) }}</td><td>{{ when(u.started_at) }}</td>
-          <td class="small">{{ u.error or "" }}</td>
-        </tr>
-        {% else %}<tr><td colspan="5" class="muted">Never uploaded.</td></tr>{% endfor %}
-      </tbody>
-    </table>
-  </section>
-
-  <section>
-    <h2>Everything that happened</h2>
-    <table class="plain">
-      <thead><tr><th>When</th><th>What</th><th>Who</th></tr></thead>
-      <tbody>
-        {% for e in history.events | reverse %}
-        <tr><td>{{ when(e.occurred_at) }}</td><td>{{ e.event | replace("_", " ") | replace(".", ": ") }}</td><td>{{ who(e.operator_id) }}</td></tr>
+          </div>
+        </li>
         {% endfor %}
-      </tbody>
-    </table>
+      </ol>
+    </div>
+    {% else %}
+    <div class="empty empty-compact"><p>Nothing has happened to this joint yet.</p></div>
+    {% endfor %}
+    <p class="empty empty-compact" data-history-none hidden>Nothing of this kind has happened to this joint.</p>
   </section>
+
+  {% set st = history.standing %}
+  <aside class="history-side" aria-label="Where it stands">
+    <h2>Where it stands</h2>
+    <div class="hs-block">
+      <div class="hs-label">Photos, current version</div>
+      {% for p in st.photos %}
+      <div class="hs-photo"><strong>{{ p.type }}</strong><span>v{{ p.version }}</span><span class="muted">{{ p.by }}</span><span class="muted small">{{ p.when }}</span></div>
+      {% else %}<div class="muted">Nothing read yet.</div>{% endfor %}
+    </div>
+    <div class="hs-block">
+      <div class="hs-label">Sheets</div>
+      {% if st.sheets_built %}
+      <div>Built {{ st.sheets_built }}{% if st.built_from %} from {{ st.built_from }}{% endif %}</div>
+      {% if st.stale %}<div class="warn">Built from earlier findings: rebuild them.</div>{% endif %}
+      {% if st.approved %}<div class="good">✓ Approved by {{ st.approved_by }}, {{ st.approved_at }}</div>
+      {% else %}<div class="muted">Not approved yet.</div>{% endif %}
+      {% else %}<div class="muted">Not built yet.</div>{% endif %}
+    </div>
+    <div class="hs-block">
+      <div class="hs-label">Merit</div>
+      {% if not st.merit %}<div class="muted">Not uploaded yet.</div>
+      {% elif st.merit.status == "saved" %}<div class="good">✓ Uploaded{% if st.merit.inspection_id %}, inspection {{ st.merit.inspection_id }}{% endif %}</div>
+      {% elif st.merit.status == "failed" %}<div class="warn">The last upload failed{% if st.merit.error %}: {{ st.merit.error }}{% endif %}</div>
+      {% elif st.merit.status == "pending" %}<div class="warn">An upload never reported back.</div>
+      {% else %}<div class="muted">{{ st.merit.status | capitalize }}</div>{% endif %}
+    </div>
+  </aside>
 </div>
