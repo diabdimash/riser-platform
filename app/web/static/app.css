@@ -460,7 +460,7 @@ table.joints { table-layout: fixed; min-width: 1200px; }
 .rail-warn { font-size: 11px; font-weight: 600; color: var(--warn); }
 
 .work { padding: 16px 34px 48px; min-width: 0; }
-@media (min-width: 1800px) { .work { padding-left: 60px; padding-right: 60px; } }
+@media (min-width: 1800px) { .work { padding-left: 70px; padding-right: 70px; } }
 
 .nav-arrow {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
