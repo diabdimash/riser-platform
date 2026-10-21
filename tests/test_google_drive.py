@@ -267,3 +267,45 @@ def test_uploading_replaces_a_file_of_the_same_name(monkeypatch):
     assert file_id == "already-there"
     assert svc.kwargs_for("files.create") == []
     assert svc.kwargs_for("files.update")[0]["fileId"] == "already-there"
+
+
+# ---------------------------------------------------------------------------
+# The project folder itself — gone reads as empty, so it is asked for directly
+# ---------------------------------------------------------------------------
+
+_FOLDER = {"id": "root", "name": "Rig A", "mimeType": "application/vnd.google-apps.folder"}
+
+
+def test_a_project_folder_on_the_shared_drive_is_found():
+    svc = StubService({"files.get": {**_FOLDER, "driveId": "drive-1"}})
+    folder = GoogleDrive(svc, drive_id="drive-1").get_folder("root")
+
+    assert folder is not None and folder.is_folder
+    kw = svc.kwargs_for("files.get")[0]
+    assert kw["supportsAllDrives"] is True
+    assert "driveId" in kw["fields"]
+
+
+def test_a_project_folder_moved_off_the_shared_drive_is_not_found():
+    """``files.get`` is not scoped to the drive, so the move shows only here."""
+    elsewhere = StubService({"files.get": {**_FOLDER, "driveId": "another-drive"}})
+    my_drive = StubService({"files.get": dict(_FOLDER)})
+
+    assert GoogleDrive(elsewhere, drive_id="drive-1").get_folder("root") is None
+    assert GoogleDrive(my_drive, drive_id="drive-1").get_folder("root") is None
+
+
+def test_a_project_folder_drive_cannot_find_is_not_found():
+    """Deleted or no longer shared: Drive answers 404."""
+    import httplib2
+    from googleapiclient.errors import HttpError
+
+    class _NotFound(StubService):
+        def files(self):
+            class _Files:
+                def get(self, **kwargs):
+                    raise HttpError(httplib2.Response({"status": 404}), b"File not found")
+
+            return _Files()
+
+    assert GoogleDrive(_NotFound(), drive_id="drive-1").get_folder("root") is None

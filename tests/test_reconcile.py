@@ -8,9 +8,12 @@ re-reading everything forever or silently keeping stale findings.
 
 import pytest
 
-from app.drive_sync import reconcile_project
+from app.drive_sync import reconcile_project, sync_joint
+from app.inspection.joint import JointRecord
+from app.worker.run import run_project
 
 from fakes import FakeDrive, InMemoryRepository
+from fakes.photos import SHORT, ByWidth, photograph
 
 
 @pytest.fixture
@@ -258,15 +261,276 @@ def test_an_unreachable_project_reports_rather_than_raises(drive):
     Silently skipping it leaves the project visible to an operator with their
     own Drive access and invisible to automation, with nothing saying why.
     """
-    repo = InMemoryRepository()
-    project = _project(repo, "no-such-folder")
 
     class Exploding(FakeDrive):
         def list_children(self, folder_id):
             raise PermissionError("service account cannot see this folder")
 
-    result = reconcile_project(repo, Exploding(), project.id)
+    exploding = Exploding()
+    repo = InMemoryRepository()
+    project = _project(repo, exploding.add_folder("Rig A"))
+
+    result = reconcile_project(repo, exploding, project.id)
 
     assert result.error is not None
     assert "cannot see" in result.error
     assert repo.sync[project.id]["error"] is not None
+
+
+# ---------------------------------------------------------------------------
+# A photo moved between folders, or into the trash
+# ---------------------------------------------------------------------------
+
+
+def _read(repo, fid, photo_type="BOX"):
+    """Record a reading of the photo at its current content."""
+    photo = repo.get_photo_by_drive_id(fid)
+    repo.add_extraction(photo.id, "vision_model", {"findings": []}, photo_type, drive_version="1")
+    return photo
+
+
+def test_a_photo_moved_to_another_joint_goes_with_its_findings(drive):
+    """Same id, same content, another joint folder: the photo is that joint's now.
+
+    Before this the pass saw the same id and content, took it for a rename,
+    and left the photo, and its findings, on the joint it had left.
+    """
+    root = drive.add_folder("Rig A")
+    j17 = drive.add_folder("J17", root)
+    j18 = drive.add_folder("J18", root)
+    fid = drive.add_file("box.jpg", j17)
+
+    repo = InMemoryRepository()
+    project = _project(repo, root)
+    reconcile_project(repo, drive, project.id)
+    photo = _read(repo, fid)
+
+    drive.move_file(fid, j18)
+    result = reconcile_project(repo, drive, project.id)
+
+    joint17 = repo.find_joint(project.id, "J17")
+    joint18 = repo.find_joint(project.id, "J18")
+    assert result.photos_moved == 1
+    assert result.photos_discovered == 0
+    assert repo.photos[photo.id].joint_id == joint18.id
+    assert "BOX" in repo.latest_extractions(joint18.id)
+    assert repo.latest_extractions(joint17.id) == {}
+    # Read already, at this content: moving it is no reason to pay again.
+    assert repo.pending_extraction(project.id) == []
+    # On both joints' trails, since both joints' findings changed.
+    moved = [e for e in repo.audit if e["event"] == "photo.moved"]
+    assert {e["joint_id"] for e in moved} == {joint17.id, joint18.id}
+    assert moved[0]["detail"]["from_joint"] == "J17"
+    assert moved[0]["detail"]["to_joint"] == "J18"
+
+
+def test_moving_a_read_photo_leaves_the_old_joints_sheets_stale(drive):
+    repo = InMemoryRepository()
+    project = _project(repo, drive.add_folder("Rig A"))
+    files = photograph(drive, project)
+    run_project(repo, drive, ByWidth(), project.id)
+    assert JointRecord.find(repo, project.id, SHORT).sheets
+    assert not JointRecord.find(repo, project.id, SHORT).sheets_stale
+
+    j18 = drive.create_folder(project.drive_folder_id, "J18")
+    drive.move_file(files["BOX"], j18)
+    reconcile_project(repo, drive, project.id)
+
+    assert JointRecord.find(repo, project.id, SHORT).sheets_stale
+    assert "BOX" in JointRecord.find(repo, project.id, "J18").latest
+
+
+def test_a_photo_moved_into_a_new_joint_folder_finds_it(drive):
+    """The folder and the move arrive in one pass, in whichever order."""
+    root = drive.add_folder("Rig A")
+    j17 = drive.add_folder("J17", root)
+    fid = drive.add_file("box.jpg", j17)
+
+    repo = InMemoryRepository()
+    project = _project(repo, root)
+    reconcile_project(repo, drive, project.id)
+    photo = _read(repo, fid)
+
+    j18 = drive.add_folder("J18", root)
+    drive.move_file(fid, j18)
+    # The stream lists the photo before its new folder.
+    drive._changes.sort(key=lambda c: c[1].file_id != fid)
+    result = reconcile_project(repo, drive, project.id)
+
+    assert result.joints_discovered == 1
+    assert result.photos_moved == 1
+    assert result.photos_removed == 0
+    assert repo.photos[photo.id].joint_id == repo.find_joint(project.id, "J18").id
+
+
+def test_opening_a_joint_moves_a_photo_found_in_its_folder(drive):
+    """The joint page's own look at Drive applies the same rule."""
+    root = drive.add_folder("Rig A")
+    j17 = drive.add_folder("J17", root)
+    j18 = drive.add_folder("J18", root)
+    fid = drive.add_file("box.jpg", j17)
+
+    repo = InMemoryRepository()
+    project = _project(repo, root)
+    reconcile_project(repo, drive, project.id)
+    photo = _read(repo, fid)
+
+    drive.move_file(fid, j18)
+    joint18 = repo.find_joint(project.id, "J18")
+    found = sync_joint(repo, drive, project, joint18)
+
+    # New to this joint's folder, so the page offers to show it.
+    assert found.photos_discovered == 1
+    assert found.changed
+    assert repo.photos[photo.id].joint_id == joint18.id
+    assert [e["event"] for e in repo.audit_for(joint18.id)] == ["photo.moved"]
+
+
+def test_a_photo_moved_out_of_every_joint_folder_is_removed_until_it_returns(drive):
+    """Into a folder the pass skips: no joint holds it, so no joint shows it."""
+    root = drive.add_folder("Rig A")
+    j17 = drive.add_folder("J17", root)
+    hold = drive.add_folder("_hold", root)
+    fid = drive.add_file("box.jpg", j17)
+
+    repo = InMemoryRepository()
+    project = _project(repo, root)
+    reconcile_project(repo, drive, project.id)
+    photo = _read(repo, fid)
+
+    drive.move_file(fid, hold)
+    away = reconcile_project(repo, drive, project.id)
+    assert away.photos_removed == 1
+    assert photo.id in repo.removed_photos
+
+    drive.move_file(fid, j17)
+    back = reconcile_project(repo, drive, project.id)
+    assert back.photos_restored == 1
+    assert back.photos_discovered == 0
+    assert photo.id not in repo.removed_photos
+    assert repo.pending_extraction(project.id) == []
+
+
+def test_a_trashed_photo_is_removed(drive):
+    """Drive reports trashing as a change to the file, not as a removal.
+
+    The pass skipped such changes, so a photo put in the trash stayed on its
+    joint, findings and all, while nobody looking at the folder could see it.
+    """
+    root = drive.add_folder("Rig A")
+    j17 = drive.add_folder("J17", root)
+    fid = drive.add_file("box.jpg", j17)
+
+    repo = InMemoryRepository()
+    project = _project(repo, root)
+    reconcile_project(repo, drive, project.id)
+    photo = _read(repo, fid)
+
+    drive.trash_file(fid)
+    result = reconcile_project(repo, drive, project.id)
+
+    assert result.photos_removed == 1
+    assert photo.id in repo.removed_photos
+    assert repo.latest_extractions(repo.find_joint(project.id, "J17").id) == {}
+
+
+def test_a_photo_taken_back_out_of_the_trash_returns(drive):
+    root = drive.add_folder("Rig A")
+    j17 = drive.add_folder("J17", root)
+    fid = drive.add_file("box.jpg", j17)
+
+    repo = InMemoryRepository()
+    project = _project(repo, root)
+    reconcile_project(repo, drive, project.id)
+    photo = _read(repo, fid)
+    drive.trash_file(fid)
+    reconcile_project(repo, drive, project.id)
+
+    drive.trash_file(fid, trashed=False)
+    result = reconcile_project(repo, drive, project.id)
+
+    assert result.photos_restored == 1
+    assert photo.id not in repo.removed_photos
+    assert "BOX" in repo.latest_extractions(repo.find_joint(project.id, "J17").id)
+
+
+def test_another_projects_removed_photo_is_left_to_that_project(drive):
+    """The stream is drive-wide; each project records only its own photos."""
+    root_a = drive.add_folder("Rig A")
+    drive.add_folder("J17", root_a)
+    root_b = drive.add_folder("Rig B")
+    fid = drive.add_file("box.jpg", drive.add_folder("J17", root_b))
+
+    repo = InMemoryRepository()
+    a = _project(repo, root_a)
+    b = repo.create_project("Rig B", "HMF", drive_folder_id=root_b)
+    reconcile_project(repo, drive, a.id)
+    reconcile_project(repo, drive, b.id)
+    photo = repo.get_photo_by_drive_id(fid)
+
+    drive.trash_file(fid)
+
+    assert reconcile_project(repo, drive, a.id).photos_removed == 0
+    assert reconcile_project(repo, drive, b.id).photos_removed == 1
+    assert photo.id in repo.removed_photos
+
+
+# ---------------------------------------------------------------------------
+# A project folder that is no longer where the pass looks
+# ---------------------------------------------------------------------------
+
+
+def test_a_project_folder_moved_out_of_the_shared_drive_is_an_error(drive):
+    """Listings are scoped to the shared drive, so the folder lists as empty.
+
+    Empty looks like "nothing changed": the pass would succeed every hour
+    while the project's photos stopped arriving, and nothing would say why.
+    """
+    root = drive.add_folder("Rig A")
+    drive.add_file("box.jpg", drive.add_folder("J17", root))
+
+    repo = InMemoryRepository()
+    project = _project(repo, root)
+    reconcile_project(repo, drive, project.id)
+    token = repo.get_project_sync(project.id)
+
+    # From where the pass looks, a folder moved elsewhere is simply gone.
+    drive.remove_file(root)
+    result = reconcile_project(repo, drive, project.id)
+
+    assert result.error is not None
+    assert "shared drive" in result.error
+    assert repo.sync[project.id]["error"] == result.error
+    # The stream's position is kept, so nothing is lost when it comes back.
+    assert repo.get_project_sync(project.id) == token
+
+
+def test_a_trashed_project_folder_is_an_error(drive):
+    root = drive.add_folder("Rig A")
+    drive.add_folder("J17", root)
+
+    repo = InMemoryRepository()
+    project = _project(repo, root)
+    reconcile_project(repo, drive, project.id)
+
+    drive.trash_file(root)
+    result = reconcile_project(repo, drive, project.id)
+
+    assert "trash" in (result.error or "")
+
+
+def test_the_error_clears_once_the_folder_is_back(drive):
+    root = drive.add_folder("Rig A")
+    drive.add_folder("J17", root)
+
+    repo = InMemoryRepository()
+    project = _project(repo, root)
+    reconcile_project(repo, drive, project.id)
+    drive.trash_file(root)
+    reconcile_project(repo, drive, project.id)
+
+    drive.trash_file(root, trashed=False)
+    result = reconcile_project(repo, drive, project.id)
+
+    assert result.error is None
+    assert repo.sync[project.id]["error"] is None

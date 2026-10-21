@@ -70,6 +70,9 @@ class Photo:
     type: str | None = None
     # Drive's content marker when last seen; what cached images are keyed on.
     drive_version: str | None = None
+    # Gone from Drive when last looked. Only the Drive-id lookup reads it:
+    # reconcile needs it to notice a photo coming back.
+    removed: bool = False
 
 
 @dataclass(frozen=True)
@@ -460,6 +463,12 @@ class Repository(Protocol):
         removed: bool = False,
     ) -> None:
         """Record what Drive now says about a photo we already know."""
+        ...
+
+    def place_photo(self, photo_id: str, joint_id: str) -> None:
+        """The photo is in this joint's Drive folder now: on this joint, and
+        not removed. For a photo moved between joint folders, or back from
+        the trash."""
         ...
 
     def set_project_sync(

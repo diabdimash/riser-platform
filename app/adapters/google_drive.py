@@ -212,6 +212,29 @@ class GoogleDrive:
                 continue
             return ChangePage(changes=changes, next_token=resp.get("newStartPageToken", page))
 
+    def get_folder(self, folder_id: str) -> DriveFile | None:
+        """The folder, if it is still where the listings look.
+
+        ``files.get`` is not scoped to a drive the way listings are, so a
+        folder moved to someone's My Drive still comes back here; ``driveId``
+        is how that move shows. A folder deleted or no longer shared is a 404.
+        """
+        from googleapiclient.errors import HttpError
+
+        try:
+            payload = (
+                self._svc.files()
+                .get(fileId=folder_id, fields=f"{FILE_FIELDS}, driveId", supportsAllDrives=True)
+                .execute()
+            )
+        except HttpError as e:
+            if e.resp.status == 404:
+                return None
+            raise
+        if self._drive_id and payload.get("driveId") != self._drive_id:
+            return None
+        return _to_file(payload)
+
     def download(self, file_id: str) -> bytes:
         from googleapiclient.http import MediaIoBaseDownload
 

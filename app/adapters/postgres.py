@@ -906,13 +906,14 @@ class PostgresRepository:
     def get_photo_by_drive_id(self, drive_file_id) -> Photo | None:
         with self._conn() as con:
             row = con.execute(
-                "select id, joint_id, filename, drive_file_id, type::text "
+                "select id, joint_id, filename, drive_file_id, type::text, drive_version, "
+                "       removed_at is not null "
                 "from photo where drive_file_id = %s",
                 (drive_file_id,),
             ).fetchone()
         if row is None:
             return None
-        return Photo(str(row[0]), str(row[1]), row[2], row[3], row[4])
+        return Photo(str(row[0]), str(row[1]), row[2], row[3], row[4], row[5], row[6])
 
     def set_photo_drive_state(
         self, photo_id, drive_version=None, filename=None, removed=False
@@ -927,6 +928,13 @@ class PostgresRepository:
                 where id = %s
                 """,
                 (drive_version, filename, removed, photo_id),
+            )
+
+    def place_photo(self, photo_id, joint_id) -> None:
+        with self._conn() as con:
+            con.execute(
+                "update photo set joint_id = %s, removed_at = null where id = %s",
+                (joint_id, photo_id),
             )
 
     def set_project_sync(self, project_id, drive_change_token, error=None) -> None:

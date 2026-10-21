@@ -89,6 +89,16 @@ class Drive(Protocol):
         """Everything changed since ``token``, plus the token to use next."""
         ...
 
+    def get_folder(self, folder_id: str) -> DriveFile | None:
+        """The folder itself, or None if it is not where the system looks.
+
+        None covers deleted, no longer shared, and moved off the configured
+        shared drive: in each the folder's children list as empty rather than
+        as an error, so this is how the pass tells "nothing changed" from
+        "the project is gone". One request.
+        """
+        ...
+
     def download(self, file_id: str) -> bytes: ...
 
     def create_folder(self, parent_id: str, name: str) -> str: ...

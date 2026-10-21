@@ -64,13 +64,39 @@ class FakeDrive:
         self.files.pop(file_id, None)
         self._record(DriveChange(file_id, removed=True))
 
+    def move_file(self, file_id: str, parent_id: str) -> None:
+        """Same file, same content, another folder — Drive keeps the id."""
+        old = self.files[file_id]
+        f = DriveFile(old.id, old.name, old.mime_type, (parent_id,), old.modified_time, old.version)
+        self.files[file_id] = f
+        self._record(DriveChange(file_id, file=f))
+
+    def trash_file(self, file_id: str, trashed: bool = True) -> None:
+        """Into the trash, or back out of it with ``trashed=False``.
+
+        Recorded as Drive sends it, a change carrying the file with
+        ``trashed`` set, not as a removal: the pass must not depend on the
+        adapter having translated it.
+        """
+        old = self.files[file_id]
+        f = DriveFile(
+            old.id, old.name, old.mime_type, old.parents, old.modified_time, old.version, trashed
+        )
+        self.files[file_id] = f
+        self._record(DriveChange(file_id, file=f))
+
     # -- Drive --------------------------------------------------------------
 
     def get_start_token(self) -> str:
         return str(self._seq)
 
     def list_children(self, folder_id: str) -> list:
-        return [f for f in self.files.values() if folder_id in f.parents]
+        # Like the adapter's query: the trash is not listed.
+        return [f for f in self.files.values() if folder_id in f.parents and not f.trashed]
+
+    def get_folder(self, folder_id: str) -> DriveFile | None:
+        f = self.files.get(folder_id)
+        return f if f is not None and f.is_folder else None
 
     def list_changes(self, token: str) -> ChangePage:
         since = int(token or 0)

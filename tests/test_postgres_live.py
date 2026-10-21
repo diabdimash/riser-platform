@@ -212,6 +212,20 @@ def test_the_whole_repository_round_trips(repo):
         assert set(r.emails_for([user])) == {user}
         assert r.emails_for([]) == {}
 
+        # A photo moved to another joint's folder, then trashed and restored.
+        assert r.get_photo_by_drive_id("drive-file-1").removed is False
+        j18 = r.get_or_create_joint(p.id, "J18")
+        r.place_photo(ph.id, j18.id)
+        assert r.get_photo(ph.id).joint_id == j18.id
+        assert set(r.latest_extractions(j18.id)) == {"RH PIN"}
+        assert r.latest_extractions(j.id) == {}
+        r.set_photo_drive_state(ph.id, removed=True)
+        assert r.get_photo_by_drive_id("drive-file-1").removed is True
+        assert r.photos_for(j18.id) == []
+        r.place_photo(ph.id, j18.id)
+        assert r.get_photo_by_drive_id("drive-file-1").removed is False
+        assert [x.id for x in r.photos_for(j18.id)] == [ph.id]
+
         seen["project"] = p.id
         return True
 
