@@ -59,6 +59,10 @@ class Joint:
     project_id: str
     short_number: str
     serial_number: str | None = None
+    # The joint's Drive folder, once a pass has linked it. Joints are named
+    # after their folders, but a folder keeps its id when renamed: this is
+    # how a renamed folder is told from a new one.
+    drive_folder_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -412,6 +416,19 @@ class Repository(Protocol):
         """The joint's photos still in Drive, oldest first."""
         ...
 
+    def set_joint_folder(self, joint_id: str, folder_id: str | None) -> None:
+        """Link the joint to its Drive folder, or unlink it."""
+        ...
+
+    def rename_joint(self, joint_id: str, short_number: str) -> None:
+        """The joint's folder was renamed in Drive; the joint follows it.
+
+        Everything hangs off the joint's id, so photos, findings, sheets and
+        uploads stay with it. The caller makes sure no other joint in the
+        project has the name already.
+        """
+        ...
+
     # -- claims -------------------------------------------------------------
 
     def get_claim(self, joint_id: str):
@@ -484,6 +501,18 @@ class Repository(Protocol):
         not removed. For a photo moved between joint folders, or back from
         the trash."""
         ...
+
+    def claim_drive_check(self, project_id: str, min_age_seconds: int = 0) -> bool:
+        """Take the project for one Drive check, or say another has it.
+
+        False when a check is running, or when one finished less than
+        ``min_age_seconds`` ago: a dashboard opened by five people at once
+        needs one check, not five. The claim expires on its own, so a check
+        that crashed does not hold the project for good.
+        """
+        ...
+
+    def release_drive_check(self, project_id: str) -> None: ...
 
     def set_project_sync(
         self,
@@ -660,6 +689,43 @@ class Repository(Protocol):
     def sheets_for(self, joint_id: str) -> list: ...
 
     def audit_for(self, joint_id: str) -> list: ...
+
+    # -- what each person has seen ------------------------------------------
+    #
+    # A change is new for a person when it happened after the latest of:
+    # their joining the project, their last opening the joint, and their
+    # last "Mark all seen". The changes themselves are audit entries.
+
+    def mark_joint_seen(self, operator_id: str, joint_id: str, at: datetime) -> None:
+        """They opened the joint and were shown it as of ``at``. Never moves back."""
+        ...
+
+    def mark_all_seen(self, operator_id: str, at: datetime) -> None: ...
+
+    def joint_seen_at(self, operator_id: str, joint_id: str) -> datetime | None:
+        """When they last opened the joint, if ever."""
+        ...
+
+    def unseen_changes(
+        self,
+        operator_id: str,
+        events: tuple,
+        project_id: str | None = None,
+        joint_id: str | None = None,
+        limit: int = 100,
+    ) -> list:
+        """Audit entries of these kinds new for the person, newest first.
+
+        From their projects not completed, each with ``project_name``, the
+        project's ``report_timezone`` and the joint's ``short_number`` beside
+        the entry's own fields.
+        """
+        ...
+
+    def sync_errors_for(self, operator_id: str) -> list:
+        """``(project_id, project_name, error, tried_at)`` for each of their
+        projects not completed whose last Drive check failed."""
+        ...
 
     def add_audit(
         self,

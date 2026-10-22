@@ -27,7 +27,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from .. import projects
+from .. import notices, projects
 from ..access import (
     InvalidToken,
     NotAMember,
@@ -38,7 +38,7 @@ from ..access import (
     role_allows,
 )
 from ..deps import get_authenticator, get_drive, get_extractor, get_merit, get_repository
-from ..drive_sync import is_folder_problem
+from ..drive_sync import is_folder_problem, reconcile_project
 from ..inspection.joint import (
     JOINT_STATUSES,
     PHOTO_TYPES,
@@ -443,6 +443,8 @@ def projects_page(
 
 # Filters beyond the statuses themselves.
 ATTENTION = "attention"
+# Changed in Drive, or refused by Merit, since this person last opened it.
+CHANGED = "changed"
 
 
 # What a joint's own trail records but is not a change to it.
@@ -466,16 +468,21 @@ def _dashboard_rows(repo, project_id, operator, status, q):
     rows = review_queue(repo, project_id, operator.id)
     latest = repo.project_latest_extractions(project_id)
     changed = repo.joint_last_change(project_id, skip=NOT_A_CHANGE)
+    marks = notices.by_joint(repo, operator.id, project_id)
     for r in rows:
         r["attention"] = needs_attention(r)
         types = latest.get(r["joint_id"], {})
         r["signed_box"], r["signed_pin"] = _signed(types, BOX_TYPES), _signed(types, PIN_TYPES)
         r["changed_at"] = changed.get(r["joint_id"])
+        r["notice"] = marks.get(r["joint_id"])
     every = sorted(rows, key=lambda r: natural_key(r["short_number"]))
     counts = _counts(rows)
     counts[ATTENTION] = sum(1 for r in rows if r["attention"])
+    counts[CHANGED] = sum(1 for r in rows if r["notice"])
     if status == ATTENTION:
         rows = [r for r in rows if r["attention"]]
+    elif status == CHANGED:
+        rows = [r for r in rows if r["notice"]]
     elif status in JOINT_STATUSES:
         rows = [r for r in rows if r["status"] == status]
     if q:
@@ -546,7 +553,7 @@ def _last_pass(repo, project):
 
 
 def _known_filter(status):
-    return status if status == ATTENTION or status in JOINT_STATUSES else None
+    return status if status in (ATTENTION, CHANGED) or status in JOINT_STATUSES else None
 
 
 def _processing(repo, project_id):
@@ -617,6 +624,50 @@ def dashboard_table(
         processing=_processing(repo, project_id),
         can_edit=role_allows(role, "editor"),
     )
+
+
+@router.get("/notifications", response_class=HTMLResponse)
+def notifications(
+    request: Request,
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+):
+    """The bell's list, asked for by every page as it opens and each minute."""
+    return page(request, "_notices.html", bell=notices.bell(repo, operator.id))
+
+
+@router.post("/notifications/seen", response_class=HTMLResponse)
+def notifications_seen(
+    request: Request,
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+    _=Depends(same_origin),
+):
+    """Mark all seen: the list empties. History keeps every entry."""
+    notices.mark_all_seen(repo, operator.id)
+    return page(request, "_notices.html", bell=notices.bell(repo, operator.id))
+
+
+@router.post("/projects/{project_id}/drive-pass", response_class=HTMLResponse)
+def drive_pass(
+    project_id: str,
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+    drive=Depends(get_drive),
+    _=Depends(same_origin),
+):
+    """Asked by the dashboard as it is shown: check Drive for the project now.
+
+    The change stream only, so one call however large the project, and
+    nothing read or paid for. Skipped when a check ran in the last minute,
+    or is running. What it finds reaches the page with the table's next
+    refresh; there is nothing to say here, so the answer is empty.
+    """
+    require_page_role(repo, project_id, operator, "viewer")
+    project = repo.get_project(project_id)
+    if drive is not None and project is not None and not project.completed_at:
+        reconcile_project(repo, drive, project_id, min_age_seconds=60)
+    return HTMLResponse("")
 
 
 @router.post("/projects/{project_id}/process")

@@ -1,0 +1,4 @@
+{#- What changed on the joint after its page was built, asked for by the open
+    page every half minute (review.js puts it in the Drive banner). -#}
+<div data-kind="warn"><strong>Drive has changed since this page opened:</strong> {% for c in changes %}{{ c.sentence }}{% if not loop.last %}; {% endif %}{% endfor %}.
+  <button type="button" class="button button-small" data-reload>Show the latest</button></div>

@@ -22,12 +22,14 @@
       <h3>{{ day.label }}</h3>
       <ol class="timeline">
         {% for e in day.entries %}
-        <li class="tl-item tl-{{ e.kind }}" data-history-group="{{ e.group }}">
+        {% set is_new = new_moments and e.at in new_moments %}
+        <li class="tl-item tl-{{ e.kind }}{% if is_new %} is-new{% endif %}" data-history-group="{{ e.group }}">
           <span class="tl-time">{{ e.time }}</span>
           <span class="tl-dot" aria-hidden="true"></span>
           <div class="tl-body">
             <div class="tl-line">
               <span><strong>{{ e.who }}</strong> {{ e.what }}</span>
+              {% if is_new %}<span class="tl-tag is-new">new for you</span>{% endif %}
               {% if e.tag %}<span class="tl-tag is-{{ e.tag[1] }}">{{ e.tag[0] }}</span>{% endif %}
               {% if e.version and e.version.current %}<span class="tl-tag is-good">current</span>{% endif %}
               <span class="spacer"></span>

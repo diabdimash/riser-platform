@@ -195,11 +195,11 @@ class PostgresRepository:
                 values (%s, %s)
                 on conflict (project_id, short_number)
                     do update set short_number = excluded.short_number
-                returning id, project_id, short_number, serial_number
+                returning id, project_id, short_number, serial_number, drive_folder_id
                 """,
                 (project_id, short_number),
             ).fetchone()
-        return Joint(str(row[0]), str(row[1]), row[2], row[3])
+        return Joint(str(row[0]), str(row[1]), row[2], row[3], row[4])
 
     def project_access(self, project_id, operator_id):
         with self._conn() as con:
@@ -672,19 +672,20 @@ class PostgresRepository:
     def find_joint(self, project_id, short_number) -> Joint | None:
         with self._conn() as con:
             row = con.execute(
-                "select id, project_id, short_number, serial_number from joint "
+                "select id, project_id, short_number, serial_number, drive_folder_id from joint "
                 "where project_id = %s and short_number = %s",
                 (project_id, short_number),
             ).fetchone()
-        return Joint(str(row[0]), str(row[1]), row[2], row[3]) if row else None
+        return Joint(str(row[0]), str(row[1]), row[2], row[3], row[4]) if row else None
 
     def get_joint(self, joint_id) -> Joint | None:
         with self._conn() as con:
             row = con.execute(
-                "select id, project_id, short_number, serial_number from joint where id = %s",
+                "select id, project_id, short_number, serial_number, drive_folder_id "
+                "from joint where id = %s",
                 (joint_id,),
             ).fetchone()
-        return Joint(str(row[0]), str(row[1]), row[2], row[3]) if row else None
+        return Joint(str(row[0]), str(row[1]), row[2], row[3], row[4]) if row else None
 
     def photos_for(self, joint_id) -> list:
         with self._conn() as con:
@@ -697,14 +698,26 @@ class PostgresRepository:
             ).fetchall()
         return [Photo(str(r[0]), str(r[1]), r[2], r[3], r[4], r[5]) for r in rows]
 
+    def set_joint_folder(self, joint_id, folder_id) -> None:
+        with self._conn() as con:
+            con.execute(
+                "update joint set drive_folder_id = %s where id = %s", (folder_id, joint_id)
+            )
+
+    def rename_joint(self, joint_id, short_number) -> None:
+        with self._conn() as con:
+            con.execute(
+                "update joint set short_number = %s where id = %s", (short_number, joint_id)
+            )
+
     def list_joints(self, project_id: str) -> list:
         with self._conn() as con:
             rows = con.execute(
-                "select id, project_id, short_number, serial_number "
+                "select id, project_id, short_number, serial_number, drive_folder_id "
                 "from joint where project_id = %s order by short_number",
                 (project_id,),
             ).fetchall()
-        return [Joint(str(r[0]), str(r[1]), r[2], r[3]) for r in rows]
+        return [Joint(str(r[0]), str(r[1]), r[2], r[3], r[4]) for r in rows]
 
     # -- claims -------------------------------------------------------------
 
@@ -937,6 +950,26 @@ class PostgresRepository:
                 "update photo set joint_id = %s, removed_at = null where id = %s",
                 (joint_id, photo_id),
             )
+
+    def claim_drive_check(self, project_id, min_age_seconds=0) -> bool:
+        # One statement, so two checks starting together cannot both win.
+        with self._conn() as con:
+            row = con.execute(
+                """
+                update project set drive_check_until = now() + interval '10 minutes'
+                where id = %s
+                  and (drive_check_until is null or drive_check_until < now())
+                  and (last_reconciled_at is null
+                       or last_reconciled_at < now() - make_interval(secs => %s))
+                returning id
+                """,
+                (project_id, min_age_seconds),
+            ).fetchone()
+        return row is not None
+
+    def release_drive_check(self, project_id) -> None:
+        with self._conn() as con:
+            con.execute("update project set drive_check_until = null where id = %s", (project_id,))
 
     def set_project_sync(self, project_id, drive_change_token, error=None) -> None:
         with self._conn() as con:
@@ -1287,6 +1320,104 @@ class PostgresRepository:
             }
             for r in rows
         ]
+
+    # -- what each person has seen ------------------------------------------
+
+    def mark_joint_seen(self, operator_id, joint_id, at) -> None:
+        with self._conn() as con:
+            con.execute(
+                """
+                insert into joint_seen (operator_id, joint_id, seen_at) values (%s, %s, %s)
+                on conflict (operator_id, joint_id)
+                    do update set seen_at = greatest(joint_seen.seen_at, excluded.seen_at)
+                """,
+                (operator_id, joint_id, at),
+            )
+
+    def mark_all_seen(self, operator_id, at) -> None:
+        with self._conn() as con:
+            con.execute(
+                """
+                insert into operator_notice (operator_id, cleared_at) values (%s, %s)
+                on conflict (operator_id)
+                    do update set cleared_at = greatest(operator_notice.cleared_at,
+                                                        excluded.cleared_at)
+                """,
+                (operator_id, at),
+            )
+
+    def joint_seen_at(self, operator_id, joint_id):
+        with self._conn() as con:
+            row = con.execute(
+                "select seen_at from joint_seen where operator_id = %s and joint_id = %s",
+                (operator_id, joint_id),
+            ).fetchone()
+        return row[0] if row else None
+
+    def unseen_changes(
+        self, operator_id, events, project_id=None, joint_id=None, limit=100
+    ) -> list:
+        # greatest() skips nulls: never opened, never cleared.
+        with self._conn() as con:
+            rows = con.execute(
+                """
+                select a.project_id, p.name, a.joint_id, j.short_number,
+                       a.event, a.actor::text, a.operator_id, a.detail, a.occurred_at,
+                       p.report_timezone
+                from project_member m
+                join project p on p.id = m.project_id and p.completed_at is null
+                join audit_entry a on a.project_id = m.project_id
+                join joint j on j.id = a.joint_id
+                left join joint_seen s
+                       on s.operator_id = m.operator_id and s.joint_id = a.joint_id
+                left join operator_notice c on c.operator_id = m.operator_id
+                where m.operator_id = %s
+                  and a.event = any(%s::text[])
+                  and (%s::uuid is null or a.project_id = %s::uuid)
+                  and (%s::uuid is null or a.joint_id = %s::uuid)
+                  and a.occurred_at > greatest(m.added_at, s.seen_at, c.cleared_at)
+                order by a.occurred_at desc, a.id desc
+                limit %s
+                """,
+                (
+                    operator_id,
+                    list(events),
+                    project_id,
+                    project_id,
+                    joint_id,
+                    joint_id,
+                    limit,
+                ),
+            ).fetchall()
+        return [
+            {
+                "project_id": str(r[0]),
+                "project_name": r[1],
+                "joint_id": str(r[2]),
+                "short_number": r[3],
+                "event": r[4],
+                "actor": r[5],
+                "operator_id": str(r[6]) if r[6] else None,
+                "detail": r[7],
+                "occurred_at": r[8],
+                "report_timezone": r[9],
+            }
+            for r in rows
+        ]
+
+    def sync_errors_for(self, operator_id) -> list:
+        with self._conn() as con:
+            rows = con.execute(
+                """
+                select p.id, p.name, p.reconcile_error, p.last_reconciled_at
+                from project_member m join project p on p.id = m.project_id
+                where m.operator_id = %s and p.completed_at is null
+                  and p.reconcile_error is not null
+                order by p.name
+                """,
+                (operator_id,),
+            ).fetchall()
+        return [(str(r[0]), r[1], r[2], r[3]) for r in rows]
 
     def add_audit(
         self, event, actor, project_id=None, joint_id=None, operator_id=None, detail=None

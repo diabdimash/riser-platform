@@ -13,6 +13,7 @@ mirror the schema, and this is where that claim is tested.
 
 import os
 import pathlib
+from datetime import timedelta
 
 import pytest
 
@@ -242,6 +243,43 @@ def test_the_whole_repository_round_trips(repo):
         )
         assert r.get_project_sync(p.id) is None
         assert r.project_sync_status(p.id).error is None
+
+        # One Drive check at a time; one moments after another is skipped.
+        assert r.claim_drive_check(p.id) is True
+        assert r.claim_drive_check(p.id) is False
+        r.release_drive_check(p.id)
+        r.set_project_sync(p.id, None)  # a check just finished
+        assert r.claim_drive_check(p.id, 60) is False
+        assert r.claim_drive_check(p.id, 0) is True
+        r.release_drive_check(p.id)
+
+        # A joint linked to its folder, and renamed with it.
+        r.set_joint_folder(j18.id, "live-test-folder-18")
+        assert r.get_joint(j18.id).drive_folder_id == "live-test-folder-18"
+        r.rename_joint(j18.id, "J18-renamed")
+        assert r.find_joint(p.id, "J18-renamed").id == j18.id
+
+        # What is new for whom: after joining, until the joint is opened.
+        # One transaction has one now(), so joining is moved back first.
+        with r._conn() as con:  # test-only reach-in
+            con.execute(
+                "update project_member set added_at = added_at - interval '1 hour' "
+                "where project_id = %s",
+                (p.id,),
+            )
+        r.add_audit("photo.replaced", "system", project_id=p.id, joint_id=j18.id, detail={"x": 1})
+        events = ("photo.replaced",)
+        [fresh] = r.unseen_changes(user, events, project_id=p.id)
+        assert (fresh["short_number"], fresh["project_name"]) == ("J18-renamed", p.name)
+        assert r.unseen_changes(user, events, joint_id=j.id) == []
+        r.mark_joint_seen(user, j18.id, fresh["occurred_at"])
+        assert r.joint_seen_at(user, j18.id) == fresh["occurred_at"]
+        assert r.unseen_changes(user, events, project_id=p.id) == []
+        r.mark_joint_seen(user, j18.id, fresh["occurred_at"] - timedelta(days=1))
+        assert r.joint_seen_at(user, j18.id) == fresh["occurred_at"]  # never back
+        r.mark_all_seen(user, fresh["occurred_at"])
+        r.set_project_sync(p.id, None, error="folder gone")
+        assert (p.id, p.name, "folder gone") in [row[:3] for row in r.sync_errors_for(user)]
 
         seen["project"] = p.id
         return True

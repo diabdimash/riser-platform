@@ -33,6 +33,9 @@
 {# The config file is checked as the project opens; anything worth saying
    appears here. #}
 <div class="drive-check" data-banner-url="/projects/{{ project.id }}/config-check" aria-live="polite" hidden></div>
+{# Drive itself is checked as the page is shown (once a minute at most,
+   whoever opens it); what it finds arrives with the table's refresh. #}
+{% if not project.completed_at %}<div data-banner-url="/projects/{{ project.id }}/drive-pass" hidden></div>{% endif %}
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
 {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 
@@ -72,6 +75,7 @@
 <div class="status-tabs">
   <nav aria-label="Filter by status">
     <a class="status-tab{% if not status %} is-active{% endif %}" href="?{% if q %}q={{ q | urlencode }}{% endif %}">All <span class="muted">{{ total }}</span></a>
+    {% if counts.changed or status == 'changed' %}<a class="status-tab{% if status == 'changed' %} is-active{% endif %}" href="?status=changed{% if q %}&q={{ q | urlencode }}{% endif %}" title="Changed in Drive, or refused by Merit, since you last opened it"><span class="dot dot-changed"></span>Changed for you <span class="muted">{{ counts.changed }}</span></a>{% endif %}
     {% if counts.attention %}<a class="status-tab{% if status == 'attention' %} is-active{% endif %}" href="?status=attention{% if q %}&q={{ q | urlencode }}{% endif %}"><span class="dot dot-attention"></span>Needs attention <span class="muted">{{ counts.attention }}</span></a>{% endif %}
     {% for s in JOINT_STATUSES | reverse %}{% if counts[s] %}
     <a class="status-tab{% if status == s %} is-active{% endif %}" href="?status={{ s }}{% if q %}&q={{ q | urlencode }}{% endif %}"><span class="dot dot-{{ s }}"></span>{{ STATUS_LABELS[s] }} <span class="muted">{{ counts[s] }}</span></a>

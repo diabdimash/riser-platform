@@ -74,7 +74,14 @@
       <div class="main-card">
         <header class="page-header">
           <nav class="crumbs" aria-label="Where you are">{% block crumbs %}{% endblock %}</nav>
-          <div class="header-actions">{% block actions %}{% endblock %}</div>
+          <div class="header-actions">{% block actions %}{% endblock %}
+            {# What changed since this person last looked, across their
+               projects. Filled and kept current by app.js. #}
+            <details class="notices" data-notices-url="/notifications">
+              <summary class="ghost-icon" aria-label="What changed since you last looked" title="What changed since you last looked">{{ icon("bell") }}<span class="notices-count" data-notices-count hidden></span></summary>
+              <div class="notices-panel" data-notices-panel><p class="muted small">Loading…</p></div>
+            </details>
+          </div>
         </header>
   {% endif %}
         {% if operator and project and project.completed_at %}

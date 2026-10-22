@@ -277,6 +277,17 @@ def _moved(at, who, detail):
     return entry
 
 
+def _renamed_joint(at, who, detail):
+    entry = _entry(
+        at,
+        "drive",
+        "Drive",
+        f"renamed the joint's folder from {detail.get('from')} to {detail.get('to')}",
+    )
+    entry["note"] = "The joint follows its folder: photos, findings and sheets kept."
+    return entry
+
+
 def _upload_started(at, who, detail):
     entry = _entry(at, "merit", who or "System", "started the upload to Merit")
     if detail.get("forced"):
@@ -318,6 +329,7 @@ _DESCRIBE = {
     "joint.synced_from_drive": _drive,
     "photo.replaced": _replaced,
     "photo.moved": _moved,
+    "joint.renamed": _renamed_joint,
     "merit.upload_started": _upload_started,
     "merit.inspection_created": _inspection_created,
     "merit.uploaded": _uploaded,

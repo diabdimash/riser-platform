@@ -73,3 +73,18 @@ services:
       # lost between them.
       - key: WORKER_MAX_EXTRACTIONS_PER_PROJECT
         value: "200"
+
+  - type: cron
+    name: riser-platform-drive-check
+    runtime: python
+    region: virginia
+    plan: starter
+    # Every five minutes: the Drive check alone, so moves, renames and new
+    # photos reach every page within minutes. One change-stream call per
+    # project and no vision requests; reading stays with the hourly pass.
+    schedule: "*/5 * * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m app.worker drive
+    autoDeploy: false
+    envVars:
+      - fromGroup: riser-platform

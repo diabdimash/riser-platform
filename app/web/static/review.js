@@ -396,6 +396,28 @@
       });
   });
 
+  // ---- Drive, while the page stays open ----------------------------------------
+  // Every half minute, while the tab is visible, ask the database whether the
+  // joint has changed since this page was built: the five-minute Drive check
+  // and other people's pages find the changes; this only hears of them. Once
+  // something is said, it stays said until the page is reloaded.
+  var changesUrl = driveBox && driveBox.getAttribute("data-drive-changes");
+  if (changesUrl) whenShown(function () {
+    var told = false;
+    var timer = setInterval(function () {
+      if (document.hidden || told) return;
+      fetch(changesUrl, { credentials: "same-origin", headers: { "X-Requested-With": "refresh" } })
+        .then(function (r) { return r.ok ? r.text() : ""; })
+        .then(function (html) {
+          if (!html.trim()) return;
+          told = true;
+          clearInterval(timer);
+          showDrive(html);
+        })
+        .catch(function () { /* the next tick asks again */ });
+    }, 30000);
+  });
+
   // ---- history: show one kind of event at a time ---------------------------
   $all("[data-history-filter]").forEach(function (b) {
     b.addEventListener("click", function () {

@@ -38,7 +38,7 @@
       {% for r in rows %}
       <tr>
         {% if can_edit %}<td class="check"><input type="checkbox" name="joints" value="{{ r.short_number }}" form="bulk" data-bulk-item aria-label="Select {{ r.short_number }}"></td>{% endif %}
-        <td class="joint"><a href="{{ joint_url(project_id, r.short_number) }}" data-prerender>{{ r.short_number }}</a>{% if r.edited %} <span class="tag" title="Corrected by an operator">edited</span>{% endif %}{% if r.attention %} <span class="tag tag-attention" title="Needs attention">!</span>{% endif %}</td>
+        <td class="joint">{% if r.notice %}<span class="dot {{ 'dot-changed-warn' if r.notice.warn else 'dot-changed' }}" title="Changed since you last opened it"></span>{% endif %}<a href="{{ joint_url(project_id, r.short_number) }}" data-prerender>{{ r.short_number }}</a>{% if r.edited %} <span class="tag" title="Corrected by an operator">edited</span>{% endif %}{% if r.attention %} <span class="tag tag-attention" title="Needs attention">!</span>{% endif %}</td>
         <td class="mono nowrap">{{ r.serial_number or "—" }}</td>
         <td><span class="pill pill-{{ r.status }}">{{ STATUS_LABELS[r.status] }}</span></td>
         <td class="sides">{% for side, letter in (("box", "B"), ("pin", "P")) %}{% set stage = r.sides[side] %}<span class="side-badge side-{{ stage }}" title="{{ side | capitalize }} side: {{ SIDE_WORDS[stage] }}">{{ letter }}</span>{% endfor %}</td>
@@ -46,7 +46,9 @@
         <td class="num">{% if r.warning_count %}<span class="warn">{{ r.warning_count }}</span>{% else %}0{% endif %}</td>
         <td class="num">{% if r.max_condition is not none %}<span class="cond cond-{{ r.max_condition }}">{{ r.max_condition }}</span>{% else %}—{% endif %}</td>
         <td class="small" title="Box side · pin side">{% if r.signed_box or r.signed_pin %}{{ r.signed_box or "—" }} · {{ r.signed_pin or "—" }}{% else %}<span class="muted">—</span>{% endif %}</td>
-        <td class="muted small">{{ local_when(r.changed_at, project.report_timezone) if r.changed_at else "—" }}</td>
+        {# Changed since this person last opened it: what, in place of when. #}
+        {% if r.notice %}<td class="small notice-cell"><span class="tag tag-notice{% if r.notice.warn %} is-warn{% endif %}" title="Since you last opened it: {{ r.notice.sentences | join('; ') }}">{{ r.notice.label }}</span></td>
+        {% else %}<td class="muted small">{{ local_when(r.changed_at, project.report_timezone) if r.changed_at else "—" }}</td>{% endif %}
         <td class="claimed">{{ r.claimed_by_email or ("someone" if r.claimed_by else "—") }}</td>
       </tr>
       {% endfor %}

@@ -326,6 +326,49 @@
     });
   });
 
+  // ---- the bell: what changed since you last looked ---------------------------
+  // The list comes from the server as the page opens, each minute while the
+  // tab is visible, and whenever the bell is opened. Reading it marks nothing:
+  // opening a joint does that, or Mark all seen.
+  function showNotices(bell, html) {
+    var t = document.createElement("template");
+    t.innerHTML = html.trim();
+    var answer = t.content.firstElementChild;
+    if (!answer) return;
+    var count = parseInt(answer.getAttribute("data-count") || "0", 10);
+    var badge = bell.querySelector("[data-notices-count]");
+    badge.textContent = count > 99 ? "99+" : String(count);
+    badge.hidden = count === 0;
+    var panel = bell.querySelector("[data-notices-panel]");
+    panel.replaceChildren(answer);
+    var clear = panel.querySelector("[data-notices-clear]");
+    if (clear) clear.addEventListener("click", function () {
+      fetch("/notifications/seen", {
+        method: "POST", credentials: "same-origin", headers: { "X-Requested-With": "fetch" }
+      })
+        .then(function (r) { return r.ok ? r.text() : ""; })
+        .then(function (text) { if (text) showNotices(bell, text); });
+    });
+  }
+  function loadNotices(bell) {
+    fetch(bell.getAttribute("data-notices-url"), {
+      credentials: "same-origin", headers: { "X-Requested-With": "refresh" }
+    })
+      .then(function (r) { return r.ok && !r.redirected ? r.text() : ""; })
+      .then(function (html) { if (html) showNotices(bell, html); })
+      .catch(function () { /* the bell keeps what it last said */ });
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    var bell = document.querySelector("[data-notices-url]");
+    if (!bell) return;
+    loadNotices(bell);
+    bell.addEventListener("toggle", function () { if (bell.open) loadNotices(bell); });
+    document.addEventListener("click", function (e) {
+      if (bell.open && !bell.contains(e.target)) bell.open = false;
+    });
+    setInterval(function () { if (!document.hidden) loadNotices(bell); }, 60000);
+  });
+
   function watch(el) {
     var url = el.getAttribute("data-refresh-url");
     var seconds = parseInt(el.getAttribute("data-refresh-seconds") || "30", 10);

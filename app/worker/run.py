@@ -35,7 +35,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from ..drive_sync import reconcile_project
+from ..drive_sync import ReconcileResult, reconcile_project
 from ..inspection.extraction import read_photo
 from ..inspection.joint import JointRecord
 from ..inspection.sheets import generate_sheets
@@ -305,6 +305,25 @@ def run_all(
             logger.exception("pass failed for project %s", project.id)
             runs.append(ProjectRun(project.id, name=project.name, errors=[str(e)]))
     return runs
+
+
+def check_drives(repo, drive, min_age_seconds: int = 120) -> list:
+    """Every active project's Drive check, and nothing else: no reading, no
+    sheets, no uploads, so no cost but one change-stream call per project.
+
+    Run every few minutes, so moves, renames and new photos reach every page
+    within minutes rather than at the hourly pass. A project checked moments
+    ago, by a dashboard opening or the hourly pass, is left alone.
+    ``[(project, ReconcileResult)]``.
+    """
+    out = []
+    for project in repo.list_active_projects():
+        try:
+            out.append((project, reconcile_project(repo, drive, project.id, min_age_seconds)))
+        except Exception as e:
+            logger.exception("Drive check failed for project %s", project.id)
+            out.append((project, ReconcileResult(error=str(e))))
+    return out
 
 
 # ---------------------------------------------------------------------------

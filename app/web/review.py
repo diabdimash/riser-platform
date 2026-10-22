@@ -9,6 +9,7 @@ and refuses correctly — even if its script fails to load.
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, Query, Request
@@ -16,7 +17,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from lib.vision import VisionExtractorError
 
-from .. import merit, projects
+from .. import merit, notices, projects
 from ..access import Operator, role_allows
 from ..deps import get_drive, get_extractor, get_merit, get_repository
 from ..drive_sync import check_joint_drive
@@ -277,6 +278,7 @@ def joint_page(
     tab: str = "review",
     notice: str | None = None,
     error: str | None = None,
+    new_since: str | None = None,
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
     merit_client=Depends(get_merit),
@@ -290,6 +292,20 @@ def joint_page(
     history = (
         joint_timeline(repo, project_id, short_number, operator.id) if tab == "history" else None
     )
+    # Read only: building this page may be ahead of a click (prerendering).
+    # The page says it was seen once it is actually shown, as of this moment.
+    fresh = notices.for_joint(repo, operator.id, project_id, data["joint"].id)
+    shown_at = datetime.now(UTC).isoformat()
+    new_moments = fresh["moments"]
+    if new_since and history is not None:
+        try:
+            since = datetime.fromisoformat(new_since)
+        except ValueError:
+            since = None
+        if since is not None:
+            since = since if since.tzinfo else since.replace(tzinfo=UTC)
+            changes = notices.changed_since(repo, operator.id, project_id, data["joint"].id, since)
+            new_moments = new_moments | {e["occurred_at"] for e in changes}
 
     rail = sorted(data["queue"], key=lambda r: natural_key(r["short_number"]))
     names = [r["short_number"] for r in rail]
@@ -347,6 +363,9 @@ def joint_page(
         joint_count=len(names),
         tab=tab if tab == "history" else "review",
         history=history,
+        fresh=fresh,
+        shown_at=shown_at,
+        new_moments=new_moments,
         notice=notice,
         error=error,
         joint_url=joint_url,
@@ -763,14 +782,24 @@ def drive_check(
     request: Request,
     project_id: str,
     short_number: str,
+    shown_at: str | None = None,
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
     drive=Depends(get_drive),
     _=Depends(same_origin),
 ):
-    """Asked by the page as soon as it opens: records what Drive holds now,
-    and answers with the banner that says so."""
+    """Asked by the page as soon as it is shown: records what Drive holds
+    now, and answers with the banner that says so.
+
+    Being shown is also when the person has seen the joint: as it stood when
+    the page was built (``shown_at``), so whatever this check finds is still
+    new for them, and shows as new when they take the latest.
+    """
     role = require_page_role(repo, project_id, operator, "viewer")
+    try:
+        notices.mark_seen(repo, project_id, short_number, operator.id, shown_at)
+    except JointNotFound:
+        raise PageNotFound() from None
     # The project's config file too: this joint's serial number must be the
     # one the file gives it now.
     config = projects.check_config(repo, drive, project_id, operator.id)
@@ -784,10 +813,12 @@ def drive_check(
         raise PageNotFound() from None
     except Exception:
         found, failed = None, True
+    # A renamed folder renames the joint: the page is under the old name.
+    current = (found.renamed_to if found else None) or short_number
     can_edit = (
         not failed
         and role_allows(role, "editor")
-        and not JointRecord.find(repo, project_id, short_number).locked
+        and not JointRecord.find(repo, project_id, current).locked
     )
     return page(
         request,
@@ -796,8 +827,38 @@ def drive_check(
         failed=failed,
         serial_updated=serial_updated,
         can_edit=can_edit,
-        base=joint_url(project_id, short_number),
+        base=joint_url(project_id, current),
     )
+
+
+@router.get(
+    "/projects/{project_id}/joints/{short_number}/drive-changes", response_class=HTMLResponse
+)
+def drive_changes(
+    request: Request,
+    project_id: str,
+    short_number: str,
+    since: str,
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+):
+    """Asked by an open joint page every half minute: has Drive changed the
+    joint since the page was built? The database only, never Drive: the
+    five-minute check and other people's pages are what find the changes."""
+    require_page_role(repo, project_id, operator, "viewer")
+    joint = repo.find_joint(project_id, short_number)
+    try:
+        after = datetime.fromisoformat(since)
+    except ValueError:
+        after = None
+    if joint is None or after is None:
+        return HTMLResponse("")
+    if after.tzinfo is None:
+        after = after.replace(tzinfo=UTC)
+    changes = notices.changed_since(repo, operator.id, project_id, joint.id, after)
+    if not changes:
+        return HTMLResponse("")
+    return page(request, "_drive_changes.html", changes=changes)
 
 
 @router.post("/projects/{project_id}/joints/{short_number}/read-new")

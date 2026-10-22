@@ -1,12 +1,45 @@
-"""``python -m app.worker``: the scheduled job."""
+"""``python -m app.worker``: the scheduled jobs.
+
+``python -m app.worker`` is the hourly pass: Drive, reading, sheets, Merit.
+``python -m app.worker drive`` is the Drive check alone, every few minutes.
+"""
 
 from __future__ import annotations
 
 import logging
+import sys
 
-from .run import run_all
+from .run import check_drives, run_all
 
 logger = logging.getLogger("app.worker")
+
+
+def drive_only() -> int:
+    """Entry point for the frequent job: ``python -m app.worker drive``.
+
+    Needs Drive and the database, and nothing that costs money.
+    """
+    from ..adapters.google_drive import GoogleDrive
+    from ..adapters.postgres import PostgresRepository
+    from ..admin import load_local_env
+
+    load_local_env()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    checked = check_drives(PostgresRepository.from_env(), GoogleDrive.from_env())
+    for project, r in checked:
+        if r.error:
+            logger.warning("%s: %s", project.name, r.error)
+        elif not r.skipped:
+            logger.info(
+                "%s: new=%d moved=%d replaced=%d removed=%d renamed=%d",
+                project.name,
+                r.photos_discovered,
+                r.photos_moved,
+                r.photos_replaced,
+                r.photos_removed,
+                r.joints_renamed,
+            )
+    return 1 if checked and all(r.error for _, r in checked) else 0
 
 
 def main() -> int:
@@ -62,4 +95,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(drive_only() if sys.argv[1:] == ["drive"] else main())

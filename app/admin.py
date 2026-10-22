@@ -209,6 +209,42 @@ def cmd_google_login(args) -> int:
     return 0
 
 
+def cmd_reconcile(args) -> int:
+    """The project's Drive check, now, as the five-minute job runs it.
+
+    Drive and the database only: no photo is read and nothing is uploaded,
+    so it is safe for trying out what a move or a rename in Drive does.
+    """
+    from .adapters.google_drive import GoogleDrive
+    from .drive_sync import reconcile_project
+
+    repo = _repo()
+    project = None
+    try:
+        project = repo.get_project(args.project)
+    except Exception:
+        pass  # not an id: try it as a name
+    if project is None:
+        project = next((p for p in repo.list_active_projects() if p.name == args.project), None)
+    if project is None:
+        print(f"No active project {args.project}.", file=sys.stderr)
+        return 1
+    r = reconcile_project(repo, GoogleDrive.from_env(), project.id)
+    if r.skipped:
+        print("Another Drive check has the project right now; try again in a moment.")
+        return 0
+    if r.error:
+        print(f"{project.name}: {r.error}", file=sys.stderr)
+        return 1
+    print(
+        f"{project.name}: {'full walk' if r.full_sync else 'changes'}; "
+        f"{r.joints_discovered} joint(s) new, {r.joints_renamed} renamed; photos: "
+        f"{r.photos_discovered} new, {r.photos_moved} moved, {r.photos_replaced} replaced, "
+        f"{r.photos_removed} removed, {r.photos_restored} back."
+    )
+    return 0
+
+
 def cmd_check_drive(args) -> int:
     """Show what the system can see in a folder, before it becomes a project.
 
@@ -281,6 +317,11 @@ def main(argv=None) -> int:
     p = sub.add_parser("check-drive", help="list what the system sees in a folder")
     p.add_argument("--folder", required=True)
 
+    p = sub.add_parser(
+        "reconcile", help="check one project's Drive folder now; reads no photos, costs nothing"
+    )
+    p.add_argument("--project", required=True, help="project id, or its exact name")
+
     args = parser.parse_args(argv)
     return {
         "migrate": cmd_migrate,
@@ -291,6 +332,7 @@ def main(argv=None) -> int:
         "check-login": cmd_check_login,
         "google-login": cmd_google_login,
         "check-drive": cmd_check_drive,
+        "reconcile": cmd_reconcile,
     }[args.command](args)
 
 

@@ -3,6 +3,9 @@
 {%- macro count(n, word) %}{{ n }} {{ word }}{{ "" if n == 1 else "s" }}{% endmacro -%}
 {%- if failed -%}
 <div data-kind="quiet"><span class="small">Could not check Drive just now. What you see is from the last check.</span></div>
+{%- elif found.renamed_to -%}
+<div data-kind="warn"><strong>This joint's folder was renamed to {{ found.renamed_to }} in Drive.</strong> The joint is called {{ found.renamed_to }} now, with its photos, findings and sheets.
+  <a class="button button-small" href="{{ base }}">Open {{ found.renamed_to }}</a></div>
 {%- elif not found.found_folder -%}
 <div data-kind="warn"><strong>This joint's folder was not found in Drive.</strong> It may have been renamed or moved.</div>
 {%- elif not found.changed and not found.unread and not serial_updated -%}

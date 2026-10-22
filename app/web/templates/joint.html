@@ -54,10 +54,20 @@
     {# One line: what the joint is waiting for, and whether Drive agrees. #}
     <div class="status-line">
       <div class="next-step"><strong>Next step</strong> <span>{{ next_step }}</span></div>
-      <div class="drive-check" data-drive-check="{{ base }}/drive-check" aria-live="polite">
+      <div class="drive-check" data-drive-check="{{ base }}/drive-check?shown_at={{ shown_at | urlencode }}"
+           data-drive-changes="{{ base }}/drive-changes?since={{ shown_at | urlencode }}" aria-live="polite">
         <span class="muted small">Checking this joint's Drive folder…</span>
       </div>
     </div>
+    {# What changed for this person since they last opened the joint. Opening
+       it is what clears this, and it stays in History. #}
+    {% if fresh and fresh["items"] %}
+    <div class="since-visit{% if fresh['items'] | selectattr('warn') | list %} is-warn{% endif %}" role="status">
+      <strong>Since you {% if fresh.seen_at %}last opened {{ joint.short_number }} ({{ when(fresh.seen_at) }}){% else %}joined the project{% endif %}:</strong>
+      {% for n in fresh["items"] %}{{ n.sentence }}{% if not loop.last %}; {% endif %}{% endfor %}.
+      {% if tab != "history" %}<a href="{{ joint_url(project.id, joint.short_number, tab='history') }}&amp;new_since={{ fresh.since | urlencode }}">See it in History</a>{% endif %}
+    </div>
+    {% endif %}
     {% if locked %}<p class="readonly">This joint has been uploaded to Merit. Its record is locked and can only be viewed.</p>
     {% elif not can_edit %}<p class="readonly">You have view access to this project. Ask a project admin for editor access to make changes.</p>{% endif %}
     {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}

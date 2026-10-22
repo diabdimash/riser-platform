@@ -48,8 +48,21 @@ class InMemoryRepository:
         self.claims: dict = {}  # joint_id -> claim
         self.merit_uploads: list = []
         self.operators: dict = {}  # email -> auth user id (test setup)
+        self.member_since: dict = {}  # (project_id, operator_id) -> added_at
+        self.joint_seen: dict = {}  # (operator_id, joint_id) -> seen_at
+        self.notice_cleared: dict = {}  # operator_id -> cleared_at
+        self.drive_checks: set = set()  # projects claimed for a Drive check
         self._in_transaction = False
         self._n = 0
+        self._last_now = datetime.min.replace(tzinfo=UTC)
+
+    def _now(self) -> datetime:
+        """Now, but never equal to the last one: the Windows clock can tick
+        coarsely, and "after" comparisons between two writes in one test
+        must not depend on it."""
+        now = max(datetime.now(UTC), self._last_now + timedelta(microseconds=1))
+        self._last_now = now
+        return now
 
     @contextmanager
     def transaction(self):
@@ -147,6 +160,7 @@ class InMemoryRepository:
         if role not in self._ROLES:
             raise ValueError(f"invalid input value for enum project_role: {role!r}")
         self.members[(project_id, operator_id)] = role
+        self.member_since.setdefault((project_id, operator_id), self._now())
 
     def project_members(self, project_id):
         emails = self.emails_for([op for (pid, op) in self.members if pid == project_id])
@@ -158,6 +172,7 @@ class InMemoryRepository:
 
     def remove_member(self, project_id, operator_id):
         self.members.pop((project_id, operator_id), None)
+        self.member_since.pop((project_id, operator_id), None)
 
     def project_for_folder(self, drive_folder_id):
         return next(
@@ -333,6 +348,15 @@ class InMemoryRepository:
 
     def get_joint(self, joint_id):
         return self.joints.get(joint_id)
+
+    def set_joint_folder(self, joint_id, folder_id):
+        self.joints[joint_id] = replace(self.joints[joint_id], drive_folder_id=folder_id)
+
+    def rename_joint(self, joint_id, short_number):
+        joint = self.joints[joint_id]
+        if self.find_joint(joint.project_id, short_number) not in (None, joint):
+            raise ValueError("duplicate key: (project_id, short_number)")  # unique
+        self.joints[joint_id] = replace(joint, short_number=short_number)
 
     def photos_for(self, joint_id):
         return [
@@ -599,6 +623,18 @@ class InMemoryRepository:
         p = self.projects[project_id]
         self.projects[project_id] = replace(p, output_drive_folder_id=folder_id)
 
+    def claim_drive_check(self, project_id, min_age_seconds=0):
+        if project_id in self.drive_checks:
+            return False
+        last = (self.sync.get(project_id) or {}).get("at")
+        if last is not None and datetime.now(UTC) - last < timedelta(seconds=min_age_seconds):
+            return False
+        self.drive_checks.add(project_id)
+        return True
+
+    def release_drive_check(self, project_id):
+        self.drive_checks.discard(project_id)
+
     def set_project_sync(self, project_id, drive_change_token, error=None):
         self.sync[project_id] = {
             "drive_change_token": drive_change_token,
@@ -660,6 +696,64 @@ class InMemoryRepository:
     def sheets_for(self, joint_id):
         return [copy.deepcopy(s) for s in self.sheets if s.joint_id == joint_id]
 
+    # -- what each person has seen ------------------------------------------
+
+    def mark_joint_seen(self, operator_id, joint_id, at):
+        held = self.joint_seen.get((operator_id, joint_id))
+        self.joint_seen[(operator_id, joint_id)] = max(held, at) if held else at
+
+    def mark_all_seen(self, operator_id, at):
+        held = self.notice_cleared.get(operator_id)
+        self.notice_cleared[operator_id] = max(held, at) if held else at
+
+    def joint_seen_at(self, operator_id, joint_id):
+        return self.joint_seen.get((operator_id, joint_id))
+
+    def unseen_changes(self, operator_id, events, project_id=None, joint_id=None, limit=100):
+        out = []
+        for order, e in enumerate(self.audit):
+            joint = self.joints.get(e.get("joint_id"))
+            project = self.projects.get(e.get("project_id"))
+            since = self.member_since.get((e.get("project_id"), operator_id))
+            if joint is None or project is None or since is None:
+                continue
+            if project.completed_at is not None or e["event"] not in events:
+                continue
+            if project_id is not None and project.id != project_id:
+                continue
+            if joint_id is not None and joint.id != joint_id:
+                continue
+            marks = (
+                since,
+                self.joint_seen.get((operator_id, joint.id)),
+                self.notice_cleared.get(operator_id),
+            )
+            if e["occurred_at"] <= max(m for m in marks if m is not None):
+                continue
+            out.append(
+                (
+                    e["occurred_at"],
+                    order,
+                    {
+                        **copy.deepcopy(e),
+                        "project_name": project.name,
+                        "short_number": joint.short_number,
+                        "report_timezone": project.report_timezone,
+                    },
+                )
+            )
+        out.sort(key=lambda t: (t[0], t[1]), reverse=True)
+        return [entry for _, _, entry in out[:limit]]
+
+    def sync_errors_for(self, operator_id):
+        rows = []
+        for (pid, op), _role in self.members.items():
+            project = self.projects.get(pid)
+            sync = self.sync.get(pid) or {}
+            if op == operator_id and project and project.completed_at is None and sync.get("error"):
+                rows.append((pid, project.name, sync["error"], sync.get("at")))
+        return sorted(rows, key=lambda r: r[1])
+
     def audit_for(self, joint_id):
         return [e for e in self.audit if e.get("joint_id") == joint_id]
 
@@ -674,6 +768,6 @@ class InMemoryRepository:
                 "joint_id": joint_id,
                 "operator_id": operator_id,
                 "detail": detail or {},
-                "occurred_at": datetime.now(UTC),
+                "occurred_at": self._now(),
             }
         )
