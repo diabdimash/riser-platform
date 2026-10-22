@@ -217,6 +217,20 @@ class DailyReport:
     generated_by: str | None = None
 
 
+@dataclass(frozen=True)
+class ProjectSync:
+    """How the automatic pass last got on with the project's Drive folder.
+
+    ``tried_at`` is the last pass, whether or not it worked; ``error`` why
+    it did not, None when it did. ``succeeded_at`` is the last pass that
+    worked, so a failing project can say how stale its picture is.
+    """
+
+    tried_at: datetime | None = None
+    error: str | None = None
+    succeeded_at: datetime | None = None
+
+
 class UploadInProgress(Exception):
     """Another upload of this joint is pending. Raised by the repository,
     which is the only place that can see it atomically."""
@@ -493,6 +507,10 @@ class Repository(Protocol):
         a pass down the full-walk path. Reading this through anything but the
         protocol is how a pass ends up walking every project every night.
         """
+        ...
+
+    def project_sync_status(self, project_id: str) -> ProjectSync:
+        """The last pass's time and error, and when one last worked."""
         ...
 
     def get_photo(self, photo_id: str) -> Photo | None: ...

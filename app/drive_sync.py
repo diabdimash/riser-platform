@@ -62,6 +62,21 @@ class ProjectFolderUnavailable(Exception):
     """The project's Drive folder is not where the pass looks any more."""
 
 
+# Stored as the project's reconcile error and shown on its dashboard as
+# written, so they say what to do. Fixed text, so the page can tell a folder
+# problem, which a new folder in Settings may be the answer to, from others.
+FOLDER_MISSING = (
+    "The project's Drive folder could not be found. It may have been moved out of the "
+    "shared drive, deleted, or no longer shared with the service account. If it was moved "
+    "or unshared, move it back or share it again in Drive."
+)
+FOLDER_TRASHED = "The project's Drive folder is in the trash. Take it out of the trash in Drive."
+
+
+def is_folder_problem(error: str | None) -> bool:
+    return error in (FOLDER_MISSING, FOLDER_TRASHED)
+
+
 def reconcile_project(
     repo: Repository,
     drive: Drive,
@@ -123,12 +138,9 @@ def _check_project_folder(drive, project) -> None:
     """
     folder = drive.get_folder(project.drive_folder_id)
     if folder is None:
-        raise ProjectFolderUnavailable(
-            "The project's Drive folder could not be found. It may have been moved out of "
-            "the shared drive, deleted, or no longer shared with the service account."
-        )
+        raise ProjectFolderUnavailable(FOLDER_MISSING)
     if folder.trashed:
-        raise ProjectFolderUnavailable("The project's Drive folder is in the trash.")
+        raise ProjectFolderUnavailable(FOLDER_TRASHED)
 
 
 def _first_sync(repo, drive, project) -> ReconcileResult:

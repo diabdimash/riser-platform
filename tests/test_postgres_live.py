@@ -87,6 +87,12 @@ def test_the_whole_repository_round_trips(repo):
         assert r.get_project_sync(p.id) is None
         r.set_project_sync(p.id, "token-1")
         assert r.get_project_sync(p.id) == "token-1"
+        r.set_project_sync(p.id, "token-1", error="folder gone")
+        status = r.project_sync_status(p.id)
+        assert status.tried_at is not None and status.error == "folder gone"
+        assert status.succeeded_at is None  # no project.reconciled entry yet
+        r.set_project_sync(p.id, "token-1")
+        assert r.project_sync_status(p.id).error is None
         ph = r.add_photo(j.id, filename="box.jpg", drive_file_id="drive-file-1")
         assert r.add_photo(j.id, filename="box.jpg", drive_file_id="drive-file-1").id == ph.id
         r.set_photo_drive_state(ph.id, drive_version="md5-a", filename="box.jpg")

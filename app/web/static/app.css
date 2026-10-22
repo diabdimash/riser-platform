@@ -269,6 +269,9 @@ fieldset:disabled select, fieldset:disabled input { background: var(--gray-3); c
 .notice { background: var(--good-soft); color: var(--good); border-color: #c4e8d1; }
 .readonly { background: var(--gray-3); color: var(--muted); border-color: var(--line); }
 .alert form, .notice form { margin: 0; }
+.sync-error { flex-direction: column; gap: 4px; }
+.sync-error p { margin: 0; }
+.sync-error a { color: inherit; text-decoration: underline; }
 .warn { color: var(--warn); font-weight: 600; }
 .bad { color: var(--bad); }
 

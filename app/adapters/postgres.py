@@ -37,6 +37,7 @@ from ..repository import (
     Photo,
     Project,
     ProjectConfig,
+    ProjectSync,
     SheetRecord,
     UploadInProgress,
 )
@@ -1009,6 +1010,22 @@ class PostgresRepository:
                 (project_id,),
             ).fetchone()
         return row[0] if row else None
+
+    def project_sync_status(self, project_id) -> ProjectSync:
+        # The last success from the trail: a failed pass writes no
+        # project.reconciled entry, and the project index finds the newest.
+        with self._conn() as con:
+            row = con.execute(
+                """
+                select p.last_reconciled_at, p.reconcile_error,
+                       (select a.occurred_at from audit_entry a
+                         where a.project_id = p.id and a.event = 'project.reconciled'
+                         order by a.occurred_at desc limit 1)
+                from project p where p.id = %s
+                """,
+                (project_id,),
+            ).fetchone()
+        return ProjectSync(*row) if row else ProjectSync()
 
     def get_photo(self, photo_id) -> Photo | None:
         with self._conn() as con:

@@ -266,6 +266,17 @@ def _replaced(at, who, detail):
     return entry
 
 
+def _moved(at, who, detail):
+    ptype = detail.get("photo_type")
+    route = f"from {detail.get('from_joint') or '?'} to {detail.get('to_joint') or '?'}"
+    entry = _entry(at, "drive", "Drive", f"moved the {ptype or 'unplaced'} photo {route}")
+    entry["note"] = (
+        f"{detail.get('filename') or 'The file'} was moved to another joint's folder. "
+        "Its findings went with it."
+    )
+    return entry
+
+
 def _upload_started(at, who, detail):
     entry = _entry(at, "merit", who or "System", "started the upload to Merit")
     if detail.get("forced"):
@@ -306,6 +317,7 @@ _DESCRIBE = {
     "joint.flagged_for_review": _flagged,
     "joint.synced_from_drive": _drive,
     "photo.replaced": _replaced,
+    "photo.moved": _moved,
     "merit.upload_started": _upload_started,
     "merit.inspection_created": _inspection_created,
     "merit.uploaded": _uploaded,

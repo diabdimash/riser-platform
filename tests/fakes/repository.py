@@ -15,6 +15,7 @@ from app.repository import (
     MeritUpload,
     Photo,
     Project,
+    ProjectSync,
     SheetRecord,
     UploadInProgress,
 )
@@ -497,6 +498,15 @@ class InMemoryRepository:
 
     def get_project_sync(self, project_id):
         return (self.sync.get(project_id) or {}).get("drive_change_token")
+
+    def project_sync_status(self, project_id):
+        sync = self.sync.get(project_id) or {}
+        passes = [
+            e["occurred_at"]
+            for e in self.audit
+            if e.get("project_id") == project_id and e["event"] == "project.reconciled"
+        ]
+        return ProjectSync(sync.get("at"), sync.get("error"), max(passes, default=None))
 
     def get_photo(self, photo_id):
         return self.photos.get(photo_id)

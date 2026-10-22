@@ -3,7 +3,10 @@
 {% block title %}{{ project.name }}{% endblock %}
 {% block crumbs %}<span>{{ project.name }}</span><span class="sep">/</span><span>Joints</span>{% endblock %}
 {% block actions %}
-  {% if not project.completed_at %}<span class="muted small header-note">{% if last_pass %}Drive checked {{ local_when(last_pass, project.report_timezone) }} · {% endif %}automatic pass every hour</span>{% endif %}
+  {% if not project.completed_at %}
+  {% if sync.error %}<span class="small header-note bad">Drive check failed{% if sync.tried_at %} {{ local_when(sync.tried_at, project.report_timezone) }}{% endif %} · automatic pass every hour</span>
+  {% else %}<span class="muted small header-note">{% if last_pass %}Drive checked {{ local_when(last_pass, project.report_timezone) }} · {% endif %}automatic pass every hour</span>{% endif %}
+  {% endif %}
   {% if can_edit and not project.completed_at %}
   <form method="post" action="/projects/{{ project.id }}/process"
         data-confirm="Read new photos and build sheets for {{ project.name }} now? Each photo read is one vision-model request.">
@@ -15,6 +18,17 @@
 {% endblock %}
 {% block content %}
 <p class="page-intro">{{ project.riser_model }} · {{ project.autonomy | capitalize }} approval · You are {{ ROLE_LABELS[role] }}</p>
+
+{# The last automatic pass failed: until it works again nothing new comes in
+   from Drive, and the page would otherwise look current. A completed project
+   is not passed over, so an old error there says nothing. #}
+{% if sync.error and not project.completed_at %}
+<div class="alert sync-error" role="alert">
+  <p><strong>The automatic pass could not check Drive</strong>{% if sync.tried_at %} (last tried {{ local_when(sync.tried_at, project.report_timezone) }}){% endif %}. New and changed photos won't appear until this is fixed.</p>
+  <p>{{ sync.error }}{% if folder_problem and role == "admin" %} <a href="/projects/{{ project.id }}/settings#drive-folder">Point the project at a new folder in Settings.</a>{% endif %}</p>
+  <p class="small">Last successful check: {{ local_when(sync.succeeded_at, project.report_timezone) if sync.succeeded_at else "never" }}</p>
+</div>
+{% endif %}
 
 {# The config file is checked as the project opens; anything worth saying
    appears here. #}

@@ -38,6 +38,7 @@ from ..access import (
     role_allows,
 )
 from ..deps import get_authenticator, get_drive, get_extractor, get_merit, get_repository
+from ..drive_sync import is_folder_problem
 from ..inspection.joint import (
     JOINT_STATUSES,
     PHOTO_TYPES,
@@ -570,11 +571,14 @@ def dashboard_page(
     role = require_page_role(repo, project_id, operator, "viewer")
     rows, counts, every = _dashboard_rows(repo, project_id, operator, status, q)
     project = repo.get_project(project_id)
+    sync = repo.project_sync_status(project_id)
     return page(
         request,
         "dashboard.html",
         needs=_needs(repo, project_id, every),
         last_pass=_last_pass(repo, project),
+        sync=sync,
+        folder_problem=is_folder_problem(sync.error),
         can_review=role_allows(role, "reviewer"),
         merit_configured=merit_client is not None,
         operator=operator,

@@ -252,6 +252,11 @@ def _describe_counted(event: str, d: dict) -> str | None:
         return f"Corrected the {d.get('photo_type')} findings"
     if event == "photo.replaced":
         return f"{d.get('photo_type') or 'A'} photo replaced in Drive: findings out of date"
+    if event == "photo.moved":
+        return (
+            f"{d.get('photo_type') or 'A'} photo moved in Drive "
+            f"from {d.get('from_joint') or '?'} to {d.get('to_joint') or '?'}"
+        )
     if event == "findings.kept":
         return f"Kept the {d.get('photo_type')} findings for the new photo"
     if event == "sheets.generated":
