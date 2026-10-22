@@ -40,6 +40,45 @@
   </form>
 </section>
 
+{# For a project that now lives in another folder. Checking only looks; the
+   switch is a second, confirmed step. #}
+<section class="settings-section" id="drive-folder">
+  <h2>Drive folder</h2>
+  <p>Now: {% if current_folder %}<strong>{{ current_folder.name }}</strong> {% endif %}<span class="mono muted">{{ project.drive_folder_id }}</span>
+    <span class="muted small">· <a href="https://drive.google.com/drive/folders/{{ project.drive_folder_id }}" target="_blank" rel="noopener">Open in Drive</a></span></p>
+  <p class="muted small">For a project that now lives in a different folder. If the folder was only moved or unshared, it keeps its link: move it back to the shared drive or share it again instead.</p>
+
+  {% if folder_preview %}{% set fp = folder_preview %}
+  <div class="folder-preview">
+    <p><strong>{{ fp.name }}</strong> <span class="muted small">· on the shared drive · not used by another project</span></p>
+    <ul class="plan-list">
+      <li>{{ fp.joints_matched | length + fp.joints_new | length }} joint folder{{ "s" if (fp.joints_matched | length + fp.joints_new | length) != 1 }}: {{ fp.joints_matched | length }} match{{ "" if fp.joints_matched | length != 1 else "es" }} joints you already have, {{ fp.joints_new | length }} {{ "is" if fp.joints_new | length == 1 else "are" }} new{% if fp.joints_new %} ({{ fp.joints_new | join(", ") }}){% endif %}</li>
+      {% if fp.photos_same %}<li>{{ fp.photos_same }} photo{{ "s are" if fp.photos_same != 1 else " is" }} the same file{{ "s" if fp.photos_same != 1 }} as now: {{ "their findings stay" if fp.photos_same != 1 else "its findings stay" }} as they are</li>{% endif %}
+      {% if fp.photos_copied %}<li class="copied">{{ fp.photos_copied }} photo{{ "s are copies" if fp.photos_copied != 1 else " is a copy" }}, not the same file{{ "s" if fp.photos_copied != 1 }}. {{ "They'll" if fp.photos_copied != 1 else "It'll" }} be read again as new photos, {{ fp.photos_copied }} vision-model request{{ "s" if fp.photos_copied != 1 }}. Corrections made on the old photos stay in History but don't carry over.</li>{% endif %}
+    </ul>
+    <p class="muted small">On switching, the next automatic pass reads the whole new folder, and the spreadsheets folder is made again inside it. Photos not in the new folder are taken off their joints. The old folder is left as it is.</p>
+    <div class="folder-actions">
+      <form method="post" action="{{ base }}/drive-folder"
+            data-confirm="Point {{ project.name }} at {{ fp.name }}? The next automatic pass reads the whole folder.">
+        <input type="hidden" name="folder" value="{{ fp.folder_id }}">
+        <button class="button button-primary" type="submit" data-busy="Switching…">Switch to this folder</button>
+      </form>
+      <a class="button" href="{{ base }}#drive-folder">Cancel</a>
+    </div>
+  </div>
+  {% else %}
+  {% if folder_error %}<p class="alert" role="alert">{{ folder_error }}</p>{% endif %}
+  <form method="post" action="{{ base }}/drive-folder/check" class="folder-check">
+    <label class="field">
+      <span>New folder</span>
+      <input type="text" name="folder" value="{{ folder or '' }}" class="mono" required
+             placeholder="Paste the new folder's link from Drive">
+    </label>
+    <button class="button" type="submit" data-busy="Checking…">Check folder</button>
+  </form>
+  {% endif %}
+</section>
+
 <section class="settings-section" id="config">
   <h2>Config file</h2>
   <p class="muted small">Serial numbers come from the project's config file: the spreadsheet in its Drive folder whose

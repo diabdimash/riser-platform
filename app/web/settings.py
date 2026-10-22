@@ -29,13 +29,25 @@ def _back(project_id, notice=None, error=None, section=None):
     return RedirectResponse(url + (f"#{section}" if section else ""), status_code=303)
 
 
-def _settings_page(request, repo, project_id, operator, role, **extra):
+def _current_folder(drive, project):
+    """The project's Drive folder as Drive has it now, or None if it cannot say."""
+    if drive is None or project is None or not project.drive_folder_id:
+        return None
+    try:
+        return drive.get_folder(project.drive_folder_id)
+    except Exception:
+        return None  # the page still opens; the dashboard says what failed
+
+
+def _settings_page(request, repo, project_id, operator, role, drive=None, **extra):
+    project = repo.get_project(project_id)
     return page(
         request,
         "settings.html",
         operator=operator,
         role=role,
-        project=repo.get_project(project_id),
+        project=project,
+        current_folder=_current_folder(drive, project),
         members=projects.members(repo, project_id, operator.id),
         config=projects.config_status(repo, project_id, operator.id),
         CONFIG_SUFFIX=projects.CONFIG_SUFFIX,
@@ -64,7 +76,15 @@ def settings_page(
     # Settings show the file as it is now, not as the last check left it.
     checked = projects.check_config(repo, drive, project_id, operator.id)
     return _settings_page(
-        request, repo, project_id, operator, role, notice=notice, error=error, checked=checked
+        request,
+        repo,
+        project_id,
+        operator,
+        role,
+        drive=drive,
+        notice=notice,
+        error=error,
+        checked=checked,
     )
 
 
@@ -168,6 +188,63 @@ def use_config_site(
     except ValueError as e:
         return _back(project_id, error=str(e), section="config")
     return _back(project_id, notice=f"Merit site set to {site}, as the config file says.")
+
+
+# ---------------------------------------------------------------------------
+# The Drive folder: checked and previewed first, switched on confirmation
+# ---------------------------------------------------------------------------
+
+
+@router.post("/projects/{project_id}/settings/drive-folder/check", response_class=HTMLResponse)
+def check_drive_folder(
+    request: Request,
+    project_id: str,
+    folder: str = Form(""),
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+    drive=Depends(get_drive),
+    _=Depends(same_origin),
+):
+    """Answers with the settings page and what switching would do. Changes nothing."""
+    role = require_page_role(repo, project_id, operator, "admin")
+    try:
+        preview = projects.preview_folder(repo, drive, project_id, folder, operator.id)
+    except ValueError as e:
+        return _settings_page(
+            request,
+            repo,
+            project_id,
+            operator,
+            role,
+            drive=drive,
+            folder_error=str(e),
+            folder=folder,
+        )
+    return _settings_page(
+        request, repo, project_id, operator, role, drive=drive, folder_preview=preview
+    )
+
+
+@router.post("/projects/{project_id}/settings/drive-folder")
+def switch_drive_folder(
+    project_id: str,
+    folder: str = Form(...),
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+    drive=Depends(get_drive),
+    _=Depends(same_origin),
+):
+    require_page_role(repo, project_id, operator, "admin")
+    try:
+        found = projects.switch_folder(repo, drive, project_id, folder, operator.id)
+    except ValueError as e:
+        return _back(project_id, error=str(e), section="drive-folder")
+    return _back(
+        project_id,
+        notice=f"The project now uses the Drive folder {found.name}. "
+        "The next automatic pass reads the whole folder.",
+        section="drive-folder",
+    )
 
 
 @router.post("/projects/{project_id}/settings/complete")

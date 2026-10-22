@@ -866,6 +866,12 @@ table.findings { border: 1px solid var(--line); border-radius: var(--radius); ov
 .import-plan { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
 .import-plan h3 { margin: 0 0 6px; font-size: 14px; }
 .plan-list { margin: 0 0 12px; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.folder-check { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+.folder-preview { max-width: 640px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-soft); }
+.folder-preview p { margin: 0 0 8px; }
+.folder-preview .copied { color: var(--warn); }
+.folder-actions { display: flex; gap: 8px; align-items: center; }
+.folder-actions form { margin: 0; }
 
 .uploads-group { margin-bottom: 28px; }
 .uploads-group h2 { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }

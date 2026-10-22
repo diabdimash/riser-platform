@@ -237,6 +237,7 @@ def describe(entry: dict) -> str:
         "report.generated": f"Filed the daily report {d.get('file')}",
         "findings.restored": f"Restored version {d.get('restored_version')} of a photo",
         "project.member_removed": "Removed someone from the project",
+        "project.drive_folder_changed": f"Pointed the project at the Drive folder {d.get('folder_name')}",
     }
     if event in simple:
         return simple[event]

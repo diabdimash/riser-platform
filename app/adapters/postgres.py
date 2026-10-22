@@ -1156,6 +1156,20 @@ class PostgresRepository:
                 (status, Jsonb(payload) if payload is not None else None, error, upload_id),
             )
 
+    def set_project_folder(self, project_id, drive_folder_id, output_drive_folder_id) -> None:
+        with self._conn() as con:
+            con.execute(
+                """
+                update project set
+                    drive_folder_id        = %s,
+                    output_drive_folder_id = %s,
+                    drive_change_token     = null,
+                    reconcile_error        = null
+                where id = %s
+                """,
+                (drive_folder_id, output_drive_folder_id, project_id),
+            )
+
     def set_project_output_folder(self, project_id, folder_id) -> None:
         with self._conn() as con:
             con.execute(

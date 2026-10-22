@@ -154,6 +154,7 @@ def _first_sync(repo, drive, project) -> ReconcileResult:
     result = ReconcileResult(full_sync=True)
     result._token = drive.get_start_token()  # type: ignore[attr-defined]
 
+    present = set()
     for entry in drive.list_children(project.drive_folder_id):
         if not entry.is_folder or _not_a_joint(project, entry):
             continue
@@ -164,7 +165,17 @@ def _first_sync(repo, drive, project) -> ReconcileResult:
         for child in drive.list_children(entry.id):
             if not child.is_image or child.trashed:
                 continue
+            present.add(child.id)
             _seen(repo, joint.id, child, result)
+
+    # A project walked again after it was pointed at another folder: what
+    # the new folder does not hold is gone, as sync_joint would find joint
+    # by joint. A project's first walk has nothing on record to remove.
+    for joint in repo.list_joints(project.id):
+        for photo in repo.photos_for(joint.id):
+            if photo.drive_file_id and photo.drive_file_id not in present:
+                repo.set_photo_drive_state(photo.id, removed=True)
+                result.photos_removed += 1
 
     return result
 

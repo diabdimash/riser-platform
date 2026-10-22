@@ -579,6 +579,22 @@ class InMemoryRepository:
             finished_at=datetime.now(UTC),
         )
 
+    def set_project_folder(self, project_id, drive_folder_id, output_drive_folder_id):
+        if any(
+            p.drive_folder_id == drive_folder_id
+            for p in self.projects.values()
+            if p.id != project_id
+        ):
+            raise ValueError("duplicate key: drive_folder_id")  # unique in the schema
+        self.projects[project_id] = replace(
+            self.projects[project_id],
+            drive_folder_id=drive_folder_id,
+            output_drive_folder_id=output_drive_folder_id,
+        )
+        sync = self.sync.get(project_id)
+        if sync is not None:
+            self.sync[project_id] = {**sync, "drive_change_token": None, "error": None}
+
     def set_project_output_folder(self, project_id, folder_id):
         p = self.projects[project_id]
         self.projects[project_id] = replace(p, output_drive_folder_id=folder_id)

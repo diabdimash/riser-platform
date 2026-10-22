@@ -232,6 +232,17 @@ def test_the_whole_repository_round_trips(repo):
         assert r.get_photo_by_drive_id("drive-file-1").removed is False
         assert [x.id for x in r.photos_for(j18.id)] == [ph.id]
 
+        # Pointed at another folder: the old folder's token and error go.
+        r.set_project_sync(p.id, "token-9", error="folder gone")
+        r.set_project_folder(p.id, "live-test-new-folder", None)
+        moved = r.get_project(p.id)
+        assert (moved.drive_folder_id, moved.output_drive_folder_id) == (
+            "live-test-new-folder",
+            None,
+        )
+        assert r.get_project_sync(p.id) is None
+        assert r.project_sync_status(p.id).error is None
+
         seen["project"] = p.id
         return True
 

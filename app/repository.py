@@ -578,6 +578,16 @@ class Repository(Protocol):
         """Move a pending attempt to saved, failed or abandoned."""
         ...
 
+    def set_project_folder(
+        self, project_id: str, drive_folder_id: str, output_drive_folder_id: str | None
+    ) -> None:
+        """Point the project at another Drive folder.
+
+        Its change token and reconcile error belong to the old folder, so
+        both go: the next pass walks the new folder in full.
+        """
+        ...
+
     def set_project_output_folder(self, project_id: str, folder_id: str) -> None:
         """Remember the output subfolder once it has been resolved.
 

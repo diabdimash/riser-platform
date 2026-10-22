@@ -21,6 +21,7 @@ from lib.riser_model import UnknownRiserModel, get_riser_model
 from .access import ROLES, NotPermitted, checked_access, require_role
 from .inspection.joint import JOINT_STATUSES, needs_attention, same_joint
 from .inspection.review import review_queue
+from .inspection.sheets import SHEETS_SUBFOLDER
 from .repository import ProjectConfig, Repository
 
 AUTONOMY = ("assisted", "autonomous")
@@ -130,6 +131,101 @@ def record_project(
                 detail={"operator_id": operator_id, "role": "admin", "previous_role": None},
             )
     return project
+
+
+# ---------------------------------------------------------------------------
+# Pointing a project at another Drive folder (project admins)
+# ---------------------------------------------------------------------------
+#
+# For a project that now lives in a different folder. A folder that was only
+# moved or unshared keeps its id, and the fix for that is in Drive.
+
+
+@dataclass
+class FolderPreview:
+    """What switching to a folder would do, worked out before anything changes."""
+
+    folder_id: str
+    name: str
+    joints_matched: list = field(default_factory=list)  # short numbers we have
+    joints_new: list = field(default_factory=list)
+    # Photos are matched by Drive file id (ADR-0007). A copy has a new id,
+    # so it is a new photo: read again, one vision request each.
+    photos_same: int = 0
+    photos_copied: int = 0
+
+
+def _new_folder(repo: Repository, drive, project, folder: str):
+    """The folder a person pasted, if the project may move to it."""
+    folder_id = folder_id_from(folder)
+    if folder_id == project.drive_folder_id:
+        raise ValueError("That is the folder the project uses now.")
+    other = repo.project_for_folder(folder_id)
+    if other is not None:
+        raise ValueError(f"That folder already belongs to {other.name}.")
+    found = drive.get_folder(folder_id)
+    if found is None:
+        raise ValueError(
+            "The system can't see that folder on the shared drive. Check the link, move "
+            "the folder to the shared drive, or share it with the service account."
+        )
+    if found.trashed:
+        raise ValueError("That folder is in the trash.")
+    return found
+
+
+def preview_folder(repo: Repository, drive, project_id: str, folder: str, operator_id: str):
+    """Look at the folder as the next full pass would, and change nothing.
+
+    One request per joint folder, as a project's first walk costs; asked for
+    by a person pressing a button, never by the pass.
+    """
+    project, _ = checked_access(repo, project_id, operator_id, "admin")
+    found = _new_folder(repo, drive, project, folder)
+    known = {j.short_number for j in repo.list_joints(project_id)}
+    preview = FolderPreview(found.id, found.name)
+    for entry in drive.list_children(found.id):
+        if not entry.is_folder or entry.name.startswith(("_", ".")):
+            continue
+        if entry.name == SHEETS_SUBFOLDER:
+            continue  # a copied spreadsheets folder, not a joint
+        (preview.joints_matched if entry.name in known else preview.joints_new).append(entry.name)
+        for child in drive.list_children(entry.id):
+            if not child.is_image or child.trashed:
+                continue
+            if repo.get_photo_by_drive_id(child.id) is None:
+                preview.photos_copied += 1
+            else:
+                preview.photos_same += 1
+    preview.joints_matched.sort()
+    preview.joints_new.sort()
+    return preview
+
+
+def switch_folder(repo: Repository, drive, project_id: str, folder: str, operator_id: str):
+    """Point the project at the folder. The next pass walks it in full.
+
+    The spreadsheets folder is the new folder's own if it has one, so a
+    copied one is reused rather than read as a joint; otherwise it is made
+    on first use. Reports and the audit copy find their folders by name.
+    """
+    project, _ = checked_access(repo, project_id, operator_id, "admin")
+    found = _new_folder(repo, drive, project, folder)
+    output = drive.find_folder(found.id, SHEETS_SUBFOLDER)
+    with repo.transaction():
+        repo.set_project_folder(project_id, found.id, output)
+        repo.add_audit(
+            event="project.drive_folder_changed",
+            actor="operator",
+            project_id=project_id,
+            operator_id=operator_id,
+            detail={
+                "drive_folder_id": found.id,
+                "folder_name": found.name,
+                "previous": project.drive_folder_id,
+            },
+        )
+    return found
 
 
 # ---------------------------------------------------------------------------
