@@ -171,3 +171,74 @@ def test_a_link_to_the_old_number_opens_the_joint(client, repo, drive, project):
 
 def test_a_number_that_never_was_is_still_not_found(client, project):
     assert client.get(f"/projects/{project.id}/joints/J404").status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# What the pages say
+# ---------------------------------------------------------------------------
+
+
+def _in_merit(repo, project):
+    joint = repo.find_joint(project.id, SHORT)
+    upload = repo.start_merit_upload(joint.id, "riser-1", [], "op-ana")
+    repo.finish_merit_upload(upload.id, "saved", payload={})
+
+
+def test_after_a_rename_the_joint_page_says_what_followed(client, repo, drive, project):
+    _rename(drive, repo, project)
+
+    page = client.get(f"/projects/{project.id}/joints/{NEW}").text
+
+    assert f"Renamed from {SHORT} in Drive." in page
+    assert "Serial number SER-17 → SER-1700, from the config file." in page
+    assert f"The sheets still show {SHORT}." in page and "Rebuild sheets" in page
+    assert f"These sheets still show {SHORT}, the joint's number before" in page
+
+    generate_sheets(repo, project.id, NEW, drive=drive)
+    page = client.get(f"/projects/{project.id}/joints/{NEW}").text
+    assert "Renamed from" not in page  # nothing is asked of anyone now
+
+
+def test_a_serial_cleared_by_a_rename_is_said(client, repo, drive, project):
+    _rename(drive, repo, project, to="J9999")
+
+    page = client.get(f"/projects/{project.id}/joints/J9999").text
+
+    assert "Serial number cleared: the config file has none for J9999." in page
+
+
+def test_a_held_rename_says_why_and_what_to_do(client, repo, drive, project):
+    _in_merit(repo, project)
+    _rename(drive, repo, project)
+
+    page = client.get(f"/projects/{project.id}/joints/{SHORT}").text
+
+    assert f"folder is now called {NEW} in Drive, but the joint keeps {SHORT}" in page
+    assert "it is already in Merit" in page and "(serial SER-17)" in page
+    assert f"rename the folder back to {SHORT} in Drive" in page
+
+
+def test_the_dashboard_puts_both_on_needs_attention(client, repo, drive, project):
+    other = drive.create_folder(project.drive_folder_id, "J18")
+    drive.add_file("box.png", other)
+    _rename(drive, repo, project)  # J17 -> J1700: sheets show the old number
+    reconcile_project(repo, drive, project.id)
+    drive.rename_file(other, NEW)  # J18 -> J1700: the number is taken
+    reconcile_project(repo, drive, project.id)
+
+    table = client.get(f"/projects/{project.id}/joints-table?status=attention").text
+
+    assert "sheets show old number" in table
+    assert "rename waiting" in table and f"Folder renamed to {NEW} in Drive" in table
+
+
+def test_history_and_the_bell_say_it(client, repo, drive, project):
+    _in_merit(repo, project)
+    _rename(drive, repo, project)
+
+    history = client.get(f"/projects/{project.id}/joints/{SHORT}?tab=history").text
+    assert f"renamed the folder to {NEW} · not applied: already in Merit" in history
+    assert "waiting for a person" in history
+
+    bell = client.get("/notifications").text
+    assert f"folder renamed to {NEW}, waiting (already in Merit)" in bell

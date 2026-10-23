@@ -503,7 +503,7 @@ class PostgresRepository:
             rows = con.execute(
                 """
                 with j as (
-                    select id, short_number, serial_number
+                    select id, short_number, serial_number, drive_folder_name
                     from joint where project_id = %s
                 ),
                 ph as (
@@ -557,14 +557,17 @@ class PostgresRepository:
                 ),
                 sh as (
                     select distinct on (s.joint_id, s.type)
-                           s.joint_id, s.type::text as type, s.approved_at
+                           s.joint_id, s.type::text as type, s.approved_at,
+                           s.short_number is not null
+                               and s.short_number <> j.short_number as old_number
                     from sheet s join j on j.id = s.joint_id
                     order by s.joint_id, s.type, s.generated_at desc
                 ),
                 shagg as (
                     select joint_id,
                            array_agg(type order by type) as types,
-                           bool_and(approved_at is not null) as all_approved
+                           bool_and(approved_at is not null) as all_approved,
+                           bool_or(old_number) as old_number
                     from sh group by joint_id
                 ),
                 mu as (
@@ -586,7 +589,8 @@ class PostgresRepository:
                        lat.max_condition,
                        coalesce(shagg.types, '{}'), coalesce(shagg.all_approved, false),
                        mu.status, cl.operator_id, cl.email,
-                       coalesce(ph.photos_replaced, 0)
+                       coalesce(ph.photos_replaced, 0),
+                       j.drive_folder_name, coalesce(shagg.old_number, false)
                 from j
                 left join ph on ph.joint_id = j.id
                 left join lat on lat.joint_id = j.id
@@ -615,6 +619,8 @@ class PostgresRepository:
                 claimed_by=str(r[13]) if r[13] else None,
                 claimed_by_email=r[14],
                 photos_replaced=r[15],
+                folder_name=r[16],
+                sheets_old_number=r[17],
             )
             for r in rows
         ]

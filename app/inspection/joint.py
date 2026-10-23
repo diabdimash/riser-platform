@@ -422,8 +422,12 @@ def needs_attention(row: dict) -> bool:
     A failed or unresolved upload; a photo replaced after it was read;
     sheets built from findings that carry
     warnings; or every photo read and still a type missing — which means a
-    photo's type was misread, and nothing more will happen on its own.
+    photo's type was misread, and nothing more will happen on its own. And
+    after a folder rename: one that waits for a person, or sheets that still
+    print the old number.
     """
+    if row.get("rename_waiting") or row.get("sheets_old_number"):
+        return True
     if row["status"] in ("upload_failed", "upload_pending", "photo_replaced"):
         return True
     if row["status"] == "sheets_ready" and row["warning_count"]:

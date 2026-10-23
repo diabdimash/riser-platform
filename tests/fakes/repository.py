@@ -305,6 +305,10 @@ class InMemoryRepository:
                     joint_id=joint.id,
                     short_number=joint.short_number,
                     serial_number=joint.serial_number,
+                    folder_name=joint.drive_folder_name,
+                    sheets_old_number=any(
+                        s.short_number not in (None, joint.short_number) for s in current.values()
+                    ),
                     photos=len(photos),
                     photos_read=sum(1 for p in photos if self._read_at_current(p.id)),
                     photos_replaced=sum(

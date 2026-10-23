@@ -269,6 +269,53 @@ def photo_slots(project_id: str, base: str, types: list, unplaced: list) -> list
 # ---------------------------------------------------------------------------
 
 
+def _rename_notes(repo, joint, record) -> tuple:
+    """``(waiting, done)``: what the joint page says about a folder rename.
+
+    ``waiting``: the folder has another name in Drive and the joint did not
+    follow (in Merit, or the number is another joint's). ``done``: a rename
+    that went through and still asks something of a person: sheets that
+    print the old number, or a serial the config file did not give.
+    """
+    audit = repo.audit_for(joint.id)
+    waiting = None
+    if joint.drive_folder_name and joint.drive_folder_name != joint.short_number:
+        held = next(
+            (
+                e
+                for e in reversed(audit)
+                if e["event"] == "joint.rename_held"
+                and (e["detail"] or {}).get("to") == joint.drive_folder_name
+            ),
+            None,
+        )
+        waiting = {
+            "to": joint.drive_folder_name,
+            "reason": ((held or {}).get("detail") or {}).get("reason"),
+        }
+    done = None
+    renamed = next(
+        (
+            e
+            for e in reversed(audit)
+            if e["event"] == "joint.renamed" and (e["detail"] or {}).get("to") == joint.short_number
+        ),
+        None,
+    )
+    if renamed:
+        d = renamed["detail"] or {}
+        cleared = joint.serial_number is None and "serial_to" in d and d["serial_to"] is None
+        if record.sheets_for_old_number or cleared:
+            done = {
+                "from": d.get("from"),
+                "serial_from": d.get("serial_from"),
+                "serial_to": d.get("serial_to"),
+                "serial_cleared": cleared,
+                "old_sheets": record.sheets_for_old_number,
+            }
+    return waiting, done
+
+
 @router.get("/projects/{project_id}/joints/{short_number}", response_class=HTMLResponse)
 def joint_page(
     request: Request,
@@ -302,6 +349,15 @@ def joint_page(
     # The page says it was seen once it is actually shown, as of this moment.
     fresh = notices.for_joint(repo, operator.id, project_id, data["joint"].id)
     shown_at = datetime.now(UTC).isoformat()
+    rename_waiting, rename_done = _rename_notes(repo, data["joint"], data["record"])
+    old_sheet_number = next(
+        (
+            s.short_number
+            for s in data["record"].sheets.values()
+            if s.short_number not in (None, data["joint"].short_number)
+        ),
+        None,
+    )
     new_moments = fresh["moments"]
     if new_since and history is not None:
         try:
@@ -372,6 +428,9 @@ def joint_page(
         fresh=fresh,
         shown_at=shown_at,
         new_moments=new_moments,
+        rename_waiting=rename_waiting,
+        rename_done=rename_done,
+        old_sheet_number=old_sheet_number,
         notice=notice,
         error=error,
         joint_url=joint_url,

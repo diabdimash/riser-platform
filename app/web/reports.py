@@ -239,6 +239,9 @@ def describe(entry: dict) -> str:
         "project.member_removed": "Removed someone from the project",
         "project.drive_folder_changed": f"Pointed the project at the Drive folder {d.get('folder_name')}",
         "joint.renamed": f"Joint folder renamed in Drive from {d.get('from')} to {d.get('to')}",
+        "joint.rename_held": (
+            f"Joint folder renamed in Drive to {d.get('to')}; not applied, waiting for a person"
+        ),
     }
     if event in simple:
         return simple[event]

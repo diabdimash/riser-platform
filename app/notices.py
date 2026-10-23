@@ -26,12 +26,15 @@ NOTICE_EVENTS = (
     "photo.replaced",
     "photo.moved",
     "joint.renamed",
+    "joint.rename_held",
     "merit.upload_failed",
     "merit.upload_abandoned",
 )
 
-# Merit problems are shown as warnings.
-WARNING_EVENTS = ("merit.upload_failed", "merit.upload_abandoned")
+# Shown as warnings: Merit problems, and renames waiting for a person.
+WARNING_EVENTS = ("merit.upload_failed", "merit.upload_abandoned", "joint.rename_held")
+
+_HELD_BECAUSE = {"in_merit": "already in Merit", "taken": "the number is another joint's"}
 
 BELL_LIMIT = 50
 
@@ -52,7 +55,14 @@ def describe(entry: dict) -> tuple[str, str]:
     if event == "photo.replaced":
         return f"{ptype} photo replaced in Drive", "photo replaced"
     if event == "joint.renamed":
-        return f"folder renamed from {d.get('from')}", "renamed"
+        cleared = "serial_to" in d and d["serial_to"] is None and d.get("serial_from")
+        return (
+            f"folder renamed from {d.get('from')}" + ("; serial cleared" if cleared else ""),
+            "renamed",
+        )
+    if event == "joint.rename_held":
+        why = _HELD_BECAUSE.get(d.get("reason") or "", "a person decides")
+        return f"folder renamed to {d.get('to')}, waiting ({why})", "rename waiting"
     if event == "merit.upload_failed":
         return "Merit refused the upload", "Merit refused"
     if event == "merit.upload_abandoned":

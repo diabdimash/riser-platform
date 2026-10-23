@@ -277,14 +277,39 @@ def _moved(at, who, detail):
     return entry
 
 
+def _serial_change(detail) -> str:
+    """`` · serial A → B`` for a rename that changed it, or nothing."""
+    if "serial_to" not in detail or detail.get("serial_to") == detail.get("serial_from"):
+        return ""
+    if detail.get("serial_to") is None:
+        return " · serial cleared"
+    return f" · serial {detail.get('serial_from') or 'none'} → {detail['serial_to']}"
+
+
 def _renamed_joint(at, who, detail):
     entry = _entry(
         at,
         "drive",
         "Drive",
-        f"renamed the joint's folder from {detail.get('from')} to {detail.get('to')}",
+        f"renamed the joint's folder from {detail.get('from')} to {detail.get('to')}"
+        + _serial_change(detail),
     )
-    entry["note"] = "The joint follows its folder: photos, findings and sheets kept."
+    entry["note"] = "Photos and findings stay; the sheets are rebuilt with the new number."
+    return entry
+
+
+_HELD_BECAUSE = {
+    "in_merit": "already in Merit",
+    "taken": "the number is another joint's",
+}
+
+
+def _rename_held(at, who, detail):
+    why = _HELD_BECAUSE.get(detail.get("reason") or "", "waiting for a person")
+    entry = _entry(
+        at, "drive", "Drive", f"renamed the folder to {detail.get('to')} · not applied: {why}"
+    )
+    entry["tag"] = ("waiting for a person", "warn")
     return entry
 
 
@@ -330,6 +355,7 @@ _DESCRIBE = {
     "photo.replaced": _replaced,
     "photo.moved": _moved,
     "joint.renamed": _renamed_joint,
+    "joint.rename_held": _rename_held,
     "merit.upload_started": _upload_started,
     "merit.inspection_created": _inspection_created,
     "merit.uploaded": _uploaded,

@@ -184,6 +184,11 @@ class JointOverview:
     # Of those, read at an earlier content: the photo was replaced in Drive
     # and its findings describe the one that was there before.
     photos_replaced: int = 0
+    # The joint's Drive folder's name; another than the joint's number while
+    # a rename waits for a person.
+    folder_name: str | None = None
+    # A current sheet still carries the number from before a rename.
+    sheets_old_number: bool = False
 
 
 @dataclass(frozen=True)

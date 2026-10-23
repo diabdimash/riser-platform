@@ -1048,6 +1048,15 @@ table.excel-grid { border-collapse: collapse; table-layout: fixed; font-size: 11
 .notices-none, .notices-more { margin: 0; padding: 9px 12px; border-top: 1px solid var(--line-soft); }
 .tag-notice { background: var(--accent-soft); color: var(--accent-text); white-space: nowrap; }
 .joints td.notice-cell { overflow: visible; text-overflow: clip; }
+.joints td.status-cell { white-space: normal; overflow: visible; text-overflow: clip; }
+.joints td.status-cell .tag { display: inline-block; margin-top: 3px; white-space: nowrap; }
+.rename-note {
+  padding: 9px 12px; margin-bottom: 14px; border-radius: var(--radius);
+  background: var(--accent-soft); color: var(--accent-text); border: 1px solid #d2deff;
+}
+.rename-note.is-warn { background: var(--warn-soft); color: var(--warn); border-color: #ffdcb2; }
+.rename-note .inline-form { display: inline-flex; margin: 0 0 0 6px; }
+.rename-warn { color: var(--warn); }
 .tag-notice.is-warn { background: var(--bad-soft); color: var(--bad); }
 .dot-changed { background: var(--accent); }
 .dot-changed-warn { background: var(--bad); }

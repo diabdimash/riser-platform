@@ -91,6 +91,12 @@ def _queue(repo: Repository, project_id: str) -> list:
             "merit_status": o.merit_status,
             "claimed_by": o.claimed_by,
             "claimed_by_email": o.claimed_by_email,
+            # The folder was renamed in Drive and the joint did not follow:
+            # it is in Merit, or the new number is another joint's.
+            "rename_waiting": (
+                o.folder_name if o.folder_name and o.folder_name != o.short_number else None
+            ),
+            "sheets_old_number": o.sheets_old_number,
         }
         for o in repo.joint_overview(project_id)
     ]

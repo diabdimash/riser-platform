@@ -68,6 +68,34 @@
       {% if tab != "history" %}<a href="{{ joint_url(project.id, joint.short_number, tab='history') }}&amp;new_since={{ fresh.since | urlencode }}">See it in History</a>{% endif %}
     </div>
     {% endif %}
+    {# A folder renamed in Drive: a rename waiting for a person, or one that
+       went through and still asks something of them. #}
+    {% if rename_waiting %}{% set to = rename_waiting.to %}
+    <div class="rename-note is-warn" role="status">
+      {%- if rename_waiting.reason == "in_merit" %}
+      <strong>This joint's folder is now called {{ to }} in Drive, but the joint keeps {{ joint.short_number }}:</strong> it is already in Merit as {{ joint.short_number }}{% if joint.serial_number %} (serial {{ joint.serial_number }}){% endif %}, and nothing here changes what was sent. If the number was wrong, correct it in Merit, then rename the folder back to {{ joint.short_number }} in Drive, or ask the office how to proceed.
+      {%- elif rename_waiting.reason == "taken" %}
+      <strong>This joint's folder is now called {{ to }} in Drive, but {{ to }} is another joint:</strong> the joint keeps {{ joint.short_number }} so the two don't get mixed up. Rename one of the two folders in Drive so their numbers differ.
+      {%- else %}
+      <strong>This joint's folder is now called {{ to }} in Drive, but the joint keeps {{ joint.short_number }}</strong> until a person decides. Rename the folder back to {{ joint.short_number }} in Drive if the number was right.
+      {%- endif %}
+    </div>
+    {% endif %}
+    {% if rename_done %}
+    <div class="rename-note" role="status">
+      <strong>Renamed from {{ rename_done.from }} in Drive.</strong>
+      {%- if rename_done.serial_to and rename_done.serial_to != rename_done.serial_from %} Serial number {{ rename_done.serial_from or "none" }} → {{ rename_done.serial_to }}, from the config file.{% endif %}
+      {%- if rename_done.serial_cleared %} <span class="rename-warn">Serial number cleared: the config file has none for {{ joint.short_number }}. Add it to the config file before uploading to Merit.</span>{% endif %}
+      {%- if rename_done.old_sheets %} The sheets still show {{ rename_done.from }}.
+        {%- if can_edit and row.photo_types | length == 4 %}
+        <form method="post" action="{{ base }}/rebuild" class="inline-form">
+          <input type="hidden" name="shown_type" value="{{ selected }}">
+          <button class="button button-small" type="submit" data-busy="Rebuilding…">Rebuild sheets</button>
+        </form>
+        {%- endif %}
+      {%- endif %}
+    </div>
+    {% endif %}
     {% if locked %}<p class="readonly">This joint has been uploaded to Merit. Its record is locked and can only be viewed.</p>
     {% elif not can_edit %}<p class="readonly">You have view access to this project. Ask a project admin for editor access to make changes.</p>{% endif %}
     {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
@@ -191,7 +219,8 @@
           {% endif %}
         </div>
         {% if gate.replaced and sheets %}<p class="card-alert replaced-alert" role="status"><strong>Built from the earlier {{ replaced_types | join(" and ") }} photo{{ "s" if replaced_types | length > 1 }}.</strong> They are rebuilt by themselves once {{ "it is" if replaced_types | length == 1 else "they are" }} read again or the findings are kept.</p>{% endif %}
-        {% if sheets_stale %}<p class="alert card-alert">These sheets were built from earlier findings. Rebuild them so they match the findings{% if can_approve %}, then approve{% endif %}.</p>{% endif %}
+        {% if sheets_stale and old_sheet_number %}<p class="alert card-alert">These sheets still show {{ old_sheet_number }}, the joint's number before its folder was renamed. Rebuild them{% if can_approve %}, then approve{% endif %}.</p>
+        {% elif sheets_stale %}<p class="alert card-alert">These sheets were built from earlier findings. Rebuild them so they match the findings{% if can_approve %}, then approve{% endif %}.</p>{% endif %}
         <div class="card-gate">{% include "_gate.html" %}</div>
         {% if not sheets %}
         <div class="card-body"><div class="empty empty-compact"><p>Sheets are built once all four photo types are read.</p></div></div>
