@@ -231,16 +231,29 @@ class JointRecord:
     def current_ids(self) -> set:
         return {rec.id for rec in self.latest.values()}
 
+    def _other_number(self, sheet) -> bool:
+        """Built for the number the joint had before its folder was renamed:
+        the number printed on it and in its file name is not this joint's."""
+        return sheet.short_number not in (None, self.joint.short_number)
+
     @property
     def sheets_stale(self) -> bool:
-        """Sheets exist, and one was built from findings that have changed."""
+        """Sheets exist, and one was built from findings that have changed,
+        or for the joint's old number."""
         return bool(self.sheets) and any(
             {b.get("extraction_id") for b in (s.built_from or [])} != self.current_ids
+            or self._other_number(s)
             for s in self.sheets.values()
         )
 
+    @property
+    def sheets_for_old_number(self) -> bool:
+        """Some current sheet still carries the number from before a rename."""
+        return any(self._other_number(s) for s in self.sheets.values())
+
     def needs_sheets(self) -> bool:
-        """Complete, and no sheet was ever built from exactly these findings.
+        """Complete, and no sheet was ever built from exactly these findings,
+        for this number.
 
         Compared by extraction id, not timestamp or version: ids involve no
         clock, and unlike a version — which counts per photo — cannot
@@ -252,6 +265,7 @@ class JointRecord:
         current = {(t, rec.id) for t, rec in self.latest.items()}
         return not any(
             {(b.get("photo_type"), b.get("extraction_id")) for b in (s.built_from or [])} == current
+            and not self._other_number(s)
             for s in self.all_sheets
         )
 

@@ -101,6 +101,10 @@ class Drive(Protocol):
 
     def download(self, file_id: str) -> bytes: ...
 
+    def rename_file(self, file_id: str, name: str) -> None:
+        """Give a file another name, keeping its id and content."""
+        ...
+
     def create_folder(self, parent_id: str, name: str) -> str: ...
 
     def find_folder(self, parent_id: str, name: str) -> str | None:

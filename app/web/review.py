@@ -287,7 +287,13 @@ def joint_page(
     try:
         data = joint_review(repo, project_id, short_number, operator.id)
     except JointNotFound:
-        raise PageNotFound() from None
+        # A link or bookmark from before the joint's folder was renamed.
+        renamed = repo.joint_renamed_from(project_id, short_number)
+        joint = repo.get_joint(renamed) if renamed else None
+        if joint is None or joint.project_id != project_id:
+            raise PageNotFound() from None
+        query = f"?{request.url.query}" if request.url.query else ""
+        return RedirectResponse(joint_url(project_id, joint.short_number) + query, status_code=303)
 
     history = (
         joint_timeline(repo, project_id, short_number, operator.id) if tab == "history" else None

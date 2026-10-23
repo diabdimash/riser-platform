@@ -349,8 +349,22 @@ class InMemoryRepository:
     def get_joint(self, joint_id):
         return self.joints.get(joint_id)
 
-    def set_joint_folder(self, joint_id, folder_id):
-        self.joints[joint_id] = replace(self.joints[joint_id], drive_folder_id=folder_id)
+    def set_joint_folder(self, joint_id, folder_id, folder_name=None):
+        self.joints[joint_id] = replace(
+            self.joints[joint_id],
+            drive_folder_id=folder_id,
+            drive_folder_name=folder_name if folder_id else None,
+        )
+
+    def joint_renamed_from(self, project_id, short_number):
+        for e in reversed(self.audit):
+            if (
+                e["event"] == "joint.renamed"
+                and e.get("project_id") == project_id
+                and (e.get("detail") or {}).get("from") == short_number
+            ):
+                return e.get("joint_id")
+        return None
 
     def rename_joint(self, joint_id, short_number):
         joint = self.joints[joint_id]
@@ -675,6 +689,7 @@ class InMemoryRepository:
         generated_by="system",
         generator_id=None,
         drive_file_id=None,
+        short_number=None,
     ):
         s = SheetRecord(
             self._id("sheet"),
@@ -684,6 +699,7 @@ class InMemoryRepository:
             list(built_from),
             generated_by,
             drive_file_id,
+            short_number=short_number,
         )
         self.sheets.append(s)
         return s

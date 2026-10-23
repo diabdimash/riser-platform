@@ -82,7 +82,7 @@ def test_a_renamed_joint_folder_renames_the_joint(repo, drive, rig):
     assert repo.get_photo_by_drive_id(rig["box"]).joint_id == box.joint_id == after.id
     assert sorted(j.short_number for j in repo.list_joints(p.id)) == ["J18", "PAR-1233"]
     [entry] = [e for e in repo.audit if e["event"] == "joint.renamed"]
-    assert entry["detail"] == {"from": "PAR-123", "to": "PAR-1233"}
+    assert (entry["detail"]["from"], entry["detail"]["to"]) == ("PAR-123", "PAR-1233")
 
 
 def test_opening_the_old_joint_page_finds_the_rename(repo, drive, rig):
@@ -96,19 +96,28 @@ def test_opening_the_old_joint_page_finds_the_rename(repo, drive, rig):
     assert _joint(repo, rig, "PAR-1233") is not None
 
 
-def test_a_rename_onto_a_joint_that_exists_moves_the_photos_there(repo, drive, rig):
-    """A joint made for the new name before the rename could be seen, as the
-    old pass did, cannot also take the name: the folder becomes its, and the
-    photos move to it."""
+def test_a_rename_onto_a_number_another_joint_has_waits_for_a_person(repo, drive, rig):
+    """Two joints, one number: merging them is not the pass's decision. The
+    joint keeps its number and its photos; the folder's new name is kept,
+    so the joint can say it is waiting."""
     p = rig["project"]
-    stray = repo.get_or_create_joint(p.id, "PAR-1233")
+    other = repo.get_or_create_joint(p.id, "PAR-1233")
+    before = _joint(repo, rig, "PAR-123")
 
     drive.rename_file(rig["j17"], "PAR-1233")
     reconcile_project(repo, drive, p.id)
+    reconcile_project(repo, drive, p.id)  # said once, not every pass
 
-    assert repo.get_photo_by_drive_id(rig["box"]).joint_id == stray.id
-    assert repo.get_photo_by_drive_id(rig["pin"]).joint_id == stray.id
-    assert repo.find_joint(p.id, "PAR-1233").drive_folder_id == rig["j17"]
+    held = _joint(repo, rig, "PAR-123")
+    assert held.id == before.id and held.drive_folder_name == "PAR-1233"
+    assert repo.get_photo_by_drive_id(rig["box"]).joint_id == held.id
+    assert repo.photos_for(other.id) == []
+    [entry] = [e for e in repo.audit if e["event"] == "joint.rename_held"]
+    assert entry["detail"] == {"from": "PAR-123", "to": "PAR-1233", "reason": "taken"}
+
+    drive.rename_file(rig["j17"], "PAR-123")  # undone in Drive
+    reconcile_project(repo, drive, p.id)
+    assert _joint(repo, rig, "PAR-123").drive_folder_name == "PAR-123"
 
 
 def test_joints_from_before_are_linked_and_stranded_photos_recovered(repo, drive, rig):

@@ -258,6 +258,22 @@ def test_the_whole_repository_round_trips(repo):
         assert r.get_joint(j18.id).drive_folder_id == "live-test-folder-18"
         r.rename_joint(j18.id, "J18-renamed")
         assert r.find_joint(p.id, "J18-renamed").id == j18.id
+        r.set_joint_folder(j18.id, "live-test-folder-18", "J18-renamed")
+        assert r.get_joint(j18.id).drive_folder_name == "J18-renamed"
+        r.add_audit(
+            "joint.renamed",
+            "system",
+            project_id=p.id,
+            joint_id=j18.id,
+            detail={"from": "J18", "to": "J18-renamed"},
+        )
+        assert r.joint_renamed_from(p.id, "J18") == j18.id
+        assert r.joint_renamed_from(p.id, "J404") is None
+        r.set_joint_serial(j18.id, None)
+        assert r.get_joint(j18.id).serial_number is None
+        built = r.add_sheet(j.id, "PIN", "b" * 64, [], short_number="J17")
+        assert built.short_number == "J17"
+        assert r.sheets_for(j.id)[-1].short_number == "J17"
 
         # What is new for whom: after joining, until the joint is opened.
         # One transaction has one now(), so joining is moved back first.

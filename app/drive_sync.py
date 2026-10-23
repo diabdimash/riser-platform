@@ -27,7 +27,7 @@ from dataclasses import dataclass, field, replace
 
 from .access import checked_access
 from .drive import Drive, DriveFile
-from .inspection.joint import JointNotFound
+from .inspection.joint import JointNotFound, JointRecord, same_joint
 from .repository import Repository
 
 logger = logging.getLogger(__name__)
@@ -335,7 +335,12 @@ class _ProjectJoints:
         """The joint this folder belongs to: linked, renamed or made as needed."""
         joint = self.by_folder.get(folder.id)
         if joint is not None:
-            return self._renamed(joint, folder) if joint.short_number != folder.name else joint
+            if joint.short_number != folder.name:
+                return self._renamed(joint, folder)
+            if joint.drive_folder_name != folder.name:
+                # A held rename, undone in Drive: nothing is waiting any more.
+                return self._remember(joint, folder)
+            return joint
         joint = self.by_name.get(folder.name)
         if joint is None:
             if not create:
@@ -349,41 +354,118 @@ class _ProjectJoints:
         held = self.by_folder.get(joint.drive_folder_id)
         if held is not None and held.id == joint.id:
             del self.by_folder[joint.drive_folder_id]
-        self.repo.set_joint_folder(joint.id, folder.id)
-        joint = replace(joint, drive_folder_id=folder.id)
-        self.by_name[joint.short_number] = joint
-        self.by_folder[folder.id] = joint
+        self.repo.set_joint_folder(joint.id, folder.id, folder.name)
+        joint = replace(joint, drive_folder_id=folder.id, drive_folder_name=folder.name)
+        self._keep(joint)
         if walk:
             for child in self.drive.list_children(folder.id):
                 if child.is_image and not child.trashed:
                     _seen(self.repo, joint.id, child, self.result)
         return joint
 
+    def _keep(self, joint) -> None:
+        self.by_name[joint.short_number] = joint
+        self.by_folder[joint.drive_folder_id] = joint
+
+    def _remember(self, joint, folder: DriveFile):
+        self.repo.set_joint_folder(joint.id, folder.id, folder.name)
+        joint = replace(joint, drive_folder_name=folder.name)
+        self._keep(joint)
+        return joint
+
     def _renamed(self, joint, folder: DriveFile):
+        """The joint's number changed. What came from the photos stays with
+        it; what came from the number follows the new one: the serial, which
+        the config file gives by number, and the sheets, which print it."""
         taken = self.by_name.get(folder.name)
-        if taken is not None:
-            # Another joint has the name already, as one made for the new
-            # name before the rename could be seen. Renaming would collide;
-            # the folder becomes that joint's, and its photos move there.
-            self.repo.set_joint_folder(joint.id, None)
-            del self.by_folder[folder.id]
-            self.by_name[joint.short_number] = replace(joint, drive_folder_id=None)
-            return self._link(taken, folder, walk=True)
+        if taken is not None and taken.id != joint.id:
+            # Two joints, one number: merging them is a person's decision.
+            return self._held(joint, folder, "taken")
+        if JointRecord(self.repo, joint).locked:
+            # Merit has it under the old number and serial, and nothing here
+            # changes what was sent: a person decides.
+            return self._held(joint, folder, "in_merit")
+
+        old = joint.short_number
+        serial = serial_for(self.repo, self.project.id, folder.name)
         with self.repo.transaction():
             self.repo.rename_joint(joint.id, folder.name)
+            self.repo.set_joint_folder(joint.id, folder.id, folder.name)
+            if serial != joint.serial_number:
+                self.repo.set_joint_serial(joint.id, serial)
             self.repo.add_audit(
                 event="joint.renamed",
                 actor="system",
                 project_id=self.project.id,
                 joint_id=joint.id,
-                detail={"from": joint.short_number, "to": folder.name},
+                detail={
+                    "from": old,
+                    "to": folder.name,
+                    "serial_from": joint.serial_number,
+                    "serial_to": serial,
+                },
             )
-        del self.by_name[joint.short_number]
-        joint = replace(joint, short_number=folder.name)
-        self.by_name[joint.short_number] = joint
-        self.by_folder[folder.id] = joint
+        _rename_sheet_files(self.repo, self.drive, joint.id, folder.name)
+        del self.by_name[old]
+        joint = replace(
+            joint, short_number=folder.name, drive_folder_name=folder.name, serial_number=serial
+        )
+        self._keep(joint)
         self.result.joints_renamed += 1
         return joint
+
+    def _held(self, joint, folder: DriveFile, reason: str):
+        """Keep the joint as it is, remember the folder's new name, and say
+        so once: the joint waits for a person until the names agree again."""
+        if joint.drive_folder_name != folder.name:
+            with self.repo.transaction():
+                self.repo.set_joint_folder(joint.id, folder.id, folder.name)
+                self.repo.add_audit(
+                    event="joint.rename_held",
+                    actor="system",
+                    project_id=self.project.id,
+                    joint_id=joint.id,
+                    detail={"from": joint.short_number, "to": folder.name, "reason": reason},
+                )
+        joint = replace(joint, drive_folder_name=folder.name)
+        self._keep(joint)
+        return joint
+
+
+def serial_for(repo, project_id: str, short_number: str) -> str | None:
+    """The serial the project's config file gives this joint number, if any.
+
+    Matched as the config check matches it (``same_joint``). None when the
+    file has no entry, or no file is read: a serial kept from the old number
+    would belong to another joint, and Merit matches joints on it.
+    """
+    config = repo.get_project_config(project_id)
+    serials = (config.serials if config else None) or {}
+    if short_number in serials:
+        return serials[short_number]
+    found = [s for written, s in serials.items() if same_joint(written, short_number)]
+    return found[0] if len(found) == 1 else None
+
+
+def _rename_sheet_files(repo, drive, joint_id: str, short_number: str) -> None:
+    """Give the joint's filed sheets their new number's names, in place.
+
+    Rebuilding then writes into the same files (upload replaces by name), so
+    nothing is left behind under the old number and links to the files keep
+    working. The content says the old number until then, and the sheets show
+    as out of date. A file that cannot be renamed is left as it is; the
+    rebuild files a new one beside it.
+    """
+    current: dict = {}
+    for sheet in repo.sheets_for(joint_id):
+        current[sheet.type] = sheet  # oldest first: the last one stands
+    for sheet in current.values():
+        if not sheet.drive_file_id:
+            continue
+        try:
+            drive.rename_file(sheet.drive_file_id, f"{sheet.type}_{short_number}.xlsx")
+        except Exception:
+            logger.exception("could not rename sheet file %s", sheet.drive_file_id)
 
 
 def _gone(repo, file_id: str, joint_ids: set, result: ReconcileResult) -> None:

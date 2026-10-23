@@ -63,6 +63,10 @@ class Joint:
     # after their folders, but a folder keeps its id when renamed: this is
     # how a renamed folder is told from a new one.
     drive_folder_id: str | None = None
+    # The folder's name as Drive last gave it. The joint's own number,
+    # except while a rename waits for a person (in Merit, or the number is
+    # another joint's).
+    drive_folder_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -118,6 +122,9 @@ class SheetRecord:
     # (Autonomous, no warnings); an unapproved sheet has no approved_at.
     approved_at: datetime | None = None
     approved_by: str | None = None
+    # The joint number the sheet was built for: printed on it and in its file
+    # name. Built for another number, it is out of date whatever it says.
+    short_number: str | None = None
 
 
 @dataclass(frozen=True)
@@ -416,8 +423,15 @@ class Repository(Protocol):
         """The joint's photos still in Drive, oldest first."""
         ...
 
-    def set_joint_folder(self, joint_id: str, folder_id: str | None) -> None:
-        """Link the joint to its Drive folder, or unlink it."""
+    def set_joint_folder(
+        self, joint_id: str, folder_id: str | None, folder_name: str | None = None
+    ) -> None:
+        """Link the joint to its Drive folder, with the folder's name, or unlink it."""
+        ...
+
+    def joint_renamed_from(self, project_id: str, short_number: str) -> str | None:
+        """The id of the joint last renamed away from this number, if any:
+        where a link or a bookmark to the old number should go."""
         ...
 
     def rename_joint(self, joint_id: str, short_number: str) -> None:
@@ -570,8 +584,9 @@ class Repository(Protocol):
 
     def set_project_merit_site(self, project_id: str, site_id: str) -> None: ...
 
-    def set_joint_serial(self, joint_id: str, serial_number: str) -> None:
-        """The manufacturer's serial — what Merit matches the joint on."""
+    def set_joint_serial(self, joint_id: str, serial_number: str | None) -> None:
+        """The manufacturer's serial — what Merit matches the joint on. None
+        when nothing gives one for the joint's number."""
         ...
 
     def merit_uploads_for(self, joint_id: str) -> list:
@@ -665,13 +680,15 @@ class Repository(Protocol):
         generated_by: str = "system",
         generator_id: str | None = None,
         drive_file_id: str | None = None,
+        short_number: str | None = None,
     ) -> SheetRecord:
         """Record a spreadsheet that was produced.
 
         ``drive_file_id`` is where it was filed, and is written only after the
         upload succeeds — a row claiming a file that does not exist is worse
         than a file nothing points at, because the audit trail repeats the
-        claim (ADR-0011).
+        claim (ADR-0011). ``short_number`` is the joint number it was built
+        for.
         """
         ...
 

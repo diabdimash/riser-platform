@@ -195,11 +195,12 @@ class PostgresRepository:
                 values (%s, %s)
                 on conflict (project_id, short_number)
                     do update set short_number = excluded.short_number
-                returning id, project_id, short_number, serial_number, drive_folder_id
+                returning id, project_id, short_number, serial_number, drive_folder_id,
+                          drive_folder_name
                 """,
                 (project_id, short_number),
             ).fetchone()
-        return Joint(str(row[0]), str(row[1]), row[2], row[3], row[4])
+        return Joint(str(row[0]), str(row[1]), row[2], row[3], row[4], row[5])
 
     def project_access(self, project_id, operator_id):
         with self._conn() as con:
@@ -672,20 +673,21 @@ class PostgresRepository:
     def find_joint(self, project_id, short_number) -> Joint | None:
         with self._conn() as con:
             row = con.execute(
-                "select id, project_id, short_number, serial_number, drive_folder_id from joint "
+                "select id, project_id, short_number, serial_number, drive_folder_id, "
+                "       drive_folder_name from joint "
                 "where project_id = %s and short_number = %s",
                 (project_id, short_number),
             ).fetchone()
-        return Joint(str(row[0]), str(row[1]), row[2], row[3], row[4]) if row else None
+        return Joint(str(row[0]), str(row[1]), row[2], row[3], row[4], row[5]) if row else None
 
     def get_joint(self, joint_id) -> Joint | None:
         with self._conn() as con:
             row = con.execute(
-                "select id, project_id, short_number, serial_number, drive_folder_id "
-                "from joint where id = %s",
+                "select id, project_id, short_number, serial_number, drive_folder_id, "
+                "       drive_folder_name from joint where id = %s",
                 (joint_id,),
             ).fetchone()
-        return Joint(str(row[0]), str(row[1]), row[2], row[3], row[4]) if row else None
+        return Joint(str(row[0]), str(row[1]), row[2], row[3], row[4], row[5]) if row else None
 
     def photos_for(self, joint_id) -> list:
         with self._conn() as con:
@@ -698,11 +700,25 @@ class PostgresRepository:
             ).fetchall()
         return [Photo(str(r[0]), str(r[1]), r[2], r[3], r[4], r[5]) for r in rows]
 
-    def set_joint_folder(self, joint_id, folder_id) -> None:
+    def set_joint_folder(self, joint_id, folder_id, folder_name=None) -> None:
         with self._conn() as con:
             con.execute(
-                "update joint set drive_folder_id = %s where id = %s", (folder_id, joint_id)
+                "update joint set drive_folder_id = %s, drive_folder_name = %s where id = %s",
+                (folder_id, folder_name if folder_id else None, joint_id),
             )
+
+    def joint_renamed_from(self, project_id, short_number):
+        with self._conn() as con:
+            row = con.execute(
+                """
+                select joint_id from audit_entry
+                where project_id = %s and event = 'joint.renamed'
+                  and detail ->> 'from' = %s
+                order by occurred_at desc limit 1
+                """,
+                (project_id, short_number),
+            ).fetchone()
+        return str(row[0]) if row and row[0] else None
 
     def rename_joint(self, joint_id, short_number) -> None:
         with self._conn() as con:
@@ -713,11 +729,12 @@ class PostgresRepository:
     def list_joints(self, project_id: str) -> list:
         with self._conn() as con:
             rows = con.execute(
-                "select id, project_id, short_number, serial_number, drive_folder_id "
-                "from joint where project_id = %s order by short_number",
+                "select id, project_id, short_number, serial_number, drive_folder_id, "
+                "       drive_folder_name from joint where project_id = %s "
+                "order by short_number",
                 (project_id,),
             ).fetchall()
-        return [Joint(str(r[0]), str(r[1]), r[2], r[3], r[4]) for r in rows]
+        return [Joint(str(r[0]), str(r[1]), r[2], r[3], r[4], r[5]) for r in rows]
 
     # -- claims -------------------------------------------------------------
 
@@ -1219,13 +1236,15 @@ class PostgresRepository:
         generated_by="system",
         generator_id=None,
         drive_file_id=None,
+        short_number=None,
     ) -> SheetRecord:
         with self._conn() as con:
             row = con.execute(
                 """
                 insert into sheet (joint_id, type, content_hash, built_from,
-                                   generated_by, generator_id, drive_file_id)
-                values (%s, %s::sheet_type, %s, %s, %s::actor_type, %s, %s)
+                                   generated_by, generator_id, drive_file_id,
+                                   short_number)
+                values (%s, %s::sheet_type, %s, %s, %s::actor_type, %s, %s, %s)
                 returning id
                 """,
                 (
@@ -1236,6 +1255,7 @@ class PostgresRepository:
                     generated_by,
                     generator_id,
                     drive_file_id,
+                    short_number,
                 ),
             ).fetchone()
         return SheetRecord(
@@ -1246,6 +1266,7 @@ class PostgresRepository:
             list(built_from),
             generated_by,
             drive_file_id,
+            short_number=short_number,
         )
 
     def extraction_history(self, joint_id: str) -> list:
@@ -1284,7 +1305,7 @@ class PostgresRepository:
             rows = con.execute(
                 "select id, joint_id, type::text, content_hash, built_from, "
                 "       generated_by::text, drive_file_id, approved_at, "
-                "       approved_by "
+                "       approved_by, short_number "
                 "from sheet where joint_id = %s order by generated_at",
                 (joint_id,),
             ).fetchall()
@@ -1299,6 +1320,7 @@ class PostgresRepository:
                 r[6],
                 r[7],
                 str(r[8]) if r[8] else None,
+                r[9],
             )
             for r in rows
         ]

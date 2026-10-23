@@ -252,6 +252,12 @@ class GoogleDrive:
             return None
         return _to_file(payload)
 
+    def rename_file(self, file_id: str, name: str) -> None:
+        """Metadata only: the id and the bytes stay, so links keep working."""
+        self._svc.files().update(
+            fileId=file_id, body={"name": name}, fields="id", supportsAllDrives=True
+        ).execute()
+
     def download(self, file_id: str) -> bytes:
         from googleapiclient.http import MediaIoBaseDownload
 

@@ -354,6 +354,7 @@ def test_every_call_is_one_the_real_drive_api_accepts():
             {"id": "made"},
             {"files": []},
             {"id": "uploaded"},
+            {"id": "uploaded"},
         ),
         drive_id="drive-1",
     )
@@ -365,6 +366,7 @@ def test_every_call_is_one_the_real_drive_api_accepts():
     assert drive.find_folder("parent", "J17") == "root"
     assert drive.create_folder("parent", "spreadsheets") == "made"
     assert drive.upload("parent", "BOX.xlsx", b"x", "application/octet-stream") == "uploaded"
+    drive.rename_file("uploaded", "BOX_PAR-1233.xlsx")
 
 
 def test_a_project_folder_drive_cannot_find_is_not_found():

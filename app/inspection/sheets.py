@@ -151,6 +151,7 @@ def generate_sheets(
                     generated_by="operator" if operator_id else "system",
                     generator_id=operator_id,
                     drive_file_id=drive_file_id,
+                    short_number=joint.short_number,
                 )
                 produced.append(
                     GeneratedSheet(
