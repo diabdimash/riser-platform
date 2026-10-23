@@ -12,7 +12,10 @@
   {% if next_joint %}<a class="nav-arrow" href="{{ joint_url(project.id, next_joint) }}" data-prerender="adjacent" title="Next joint: {{ next_joint }}" aria-label="Next joint">{{ icon("right") }}</a>{% else %}<span class="nav-arrow is-off" aria-hidden="true">{{ icon("right") }}</span>{% endif %}
   <a href="/projects/{{ project.id }}">{{ project.name }}</a><span class="sep">/</span><a href="/projects/{{ project.id }}">Joints</a><span class="sep">/</span><span class="here">{{ joint.short_number }}</span>
   <span class="pill pill-{{ row.status }}">{{ STATUS_LABELS[row.status] }}</span>
-  <span class="crumb-meta">Serial <span class="mono">{{ joint.serial_number or "not set" }}</span> · {{ row.photos_read }}/{{ row.photos }} photos read · joint {{ position }} of {{ joint_count }}</span>
+  {%- set SIDE_STATE = {"none": "to come", "photos": "photos in", "read": "read", "sheets": "✓", "approved": "✓", "uploaded": "✓"} %}
+  {% for side, label in (("box", "Box"), ("pin", "Pin")) %}{% set stage = row.sides[side] %}
+  <span class="chip{% if stage in ('sheets', 'approved', 'uploaded') %} is-done{% endif %}" title="{{ label }} side">{{ label }}{% if SIDE_STATE[stage] == "✓" %} ✓{% else %} · {{ SIDE_STATE[stage] }}{% endif %}</span>
+  {% endfor %}
 {% endblock %}
 {% block actions %}
   {# Claimed automatically by the page on the first edit, released on save,
@@ -51,53 +54,57 @@
 
   <section class="work">
    <div class="work-inner">
-    {# One line: what the joint is waiting for, and whether Drive agrees. #}
-    <div class="status-line">
-      <div class="next-step"><strong>Next step</strong> <span>{{ next_step }}</span></div>
-      <div class="drive-check" data-drive-check="{{ base }}/drive-check?shown_at={{ shown_at | urlencode }}"
-           data-drive-changes="{{ base }}/drive-changes?since={{ shown_at | urlencode }}" aria-live="polite">
-        <span class="muted small">Checking this joint's Drive folder…</span>
-      </div>
+    {# The joint's properties in one row, and whether Drive agrees, quietly:
+       anything Drive's check has to say goes into the panel below. #}
+    <div class="record-props">
+      <span>Serial <b class="mono">{{ joint.serial_number or "not set" }}</b></span>
+      <span>Photos <b>{{ row.photos_read }}/{{ row.photos }} read</b></span>
+      <span>Joint <b>{{ position }} of {{ joint_count }}</b></span>
+      <span class="record-next">Next step <b>{{ next_step }}</b></span>
+      <span class="drive-check" data-drive-check="{{ base }}/drive-check?shown_at={{ shown_at | urlencode }}"
+            data-drive-changes="{{ base }}/drive-changes?since={{ shown_at | urlencode }}" aria-live="polite">
+        <span class="muted small">Checking Drive…</span>
+      </span>
     </div>
-    {# What changed for this person since they last opened the joint. Opening
-       it is what clears this, and it stays in History. #}
-    {% if fresh and fresh["items"] %}
-    <div class="since-visit{% if fresh['items'] | selectattr('warn') | list %} is-warn{% endif %}" role="status">
-      <strong>Since you {% if fresh.seen_at %}last opened {{ joint.short_number }} ({{ when(fresh.seen_at) }}){% else %}joined the project{% endif %}:</strong>
-      {% for n in fresh["items"] %}{{ n.sentence }}{% if not loop.last %}; {% endif %}{% endfor %}.
-      {% if tab != "history" %}<a href="{{ joint_url(project.id, joint.short_number, tab='history') }}&amp;new_since={{ fresh.since | urlencode }}">See it in History</a>{% endif %}
-    </div>
-    {% endif %}
-    {# A folder renamed in Drive: a rename waiting for a person, or one that
-       went through and still asks something of them. #}
-    {% if rename_waiting %}{% set to = rename_waiting.to %}
-    <div class="rename-note is-warn" role="status">
-      {%- if rename_waiting.reason == "in_merit" %}
-      <strong>This joint's folder is now called {{ to }} in Drive, but the joint keeps {{ joint.short_number }}:</strong> it is already in Merit as {{ joint.short_number }}{% if joint.serial_number %} (serial {{ joint.serial_number }}){% endif %}, and nothing here changes what was sent. If the number was wrong, correct it in Merit, then rename the folder back to {{ joint.short_number }} in Drive, or ask the office how to proceed.
-      {%- elif rename_waiting.reason == "taken" %}
-      <strong>This joint's folder is now called {{ to }} in Drive, but {{ to }} is another joint:</strong> the joint keeps {{ joint.short_number }} so the two don't get mixed up. Rename one of the two folders in Drive so their numbers differ.
-      {%- else %}
-      <strong>This joint's folder is now called {{ to }} in Drive, but the joint keeps {{ joint.short_number }}</strong> until a person decides. Rename the folder back to {{ joint.short_number }} in Drive if the number was right.
-      {%- endif %}
-    </div>
-    {% endif %}
-    {% if rename_done %}
-    <div class="rename-note" role="status">
-      <strong>Renamed from {{ rename_done.from }} in Drive.</strong>
-      {%- if rename_done.serial_to and rename_done.serial_to != rename_done.serial_from %} Serial number {{ rename_done.serial_from or "none" }} → {{ rename_done.serial_to }}, from the config file.{% endif %}
-      {%- if rename_done.serial_cleared %} <span class="rename-warn">Serial number cleared: the config file has none for {{ joint.short_number }}. Add it to the config file before uploading to Merit.</span>{% endif %}
-      {%- if rename_done.old_sheets %} The sheets still show {{ rename_done.from }}.
-        {%- if can_edit and row.photo_types | length == 4 %}
-        <form method="post" action="{{ base }}/rebuild" class="inline-form">
-          <input type="hidden" name="shown_type" value="{{ selected }}">
-          <button class="button button-small" type="submit" data-busy="Rebuilding…">Rebuild sheets</button>
-        </form>
-        {%- endif %}
-      {%- endif %}
-    </div>
-    {% endif %}
-    {% if locked %}<p class="readonly">This joint has been uploaded to Merit. Its record is locked and can only be viewed.</p>
-    {% elif not can_edit %}<p class="readonly">You have view access to this project. Ask a project admin for editor access to make changes.</p>{% endif %}
+    {# Everything the joint has to say, in one place, most urgent first. The
+       first line is Drive's own check, when it has something to say. #}
+    {% macro attention_action(a) -%}
+      {%- if a.action == "remove" -%}
+      <form method="post" action="{{ base }}/remove"
+            data-confirm="Take {{ joint.short_number }} out of the project?&#10;&#10;It leaves the dashboard, the counts and Merit. Nothing is deleted: its history is kept, and if its folder comes back to Drive, so does the joint.">
+        <button class="button button-small button-danger-quiet" type="submit" data-busy="Removing…">Remove from project…</button>
+      </form>
+      {%- elif a.action == "choose" -%}
+      <a class="button button-small" href="#photos">Choose…</a>
+      {%- elif a.action == "rebuild" -%}
+      <form method="post" action="{{ base }}/rebuild">
+        <input type="hidden" name="shown_type" value="{{ selected }}">
+        <button class="button button-small" type="submit" data-busy="Rebuilding…">Rebuild sheets</button>
+      </form>
+      {%- elif a.action == "history" and tab != "history" -%}
+      <a class="button button-small" href="{{ joint_url(project.id, joint.short_number, tab='history') }}&amp;new_since={{ fresh.since | urlencode }}">See in History</a>
+      {%- endif -%}
+    {%- endmacro %}
+    <section class="attention" data-attention{% if not attention %} hidden{% endif %} aria-label="Needs attention">
+      <div class="attention-head"><strong>Needs attention</strong><span class="attention-count" data-attention-count>{{ attention | length }}</span><span class="spacer"></span><span class="muted small">Most urgent first</span></div>
+      {% macro attention_line(a) %}
+        <li class="att att-{{ a.level }}">
+          <span class="att-dot" aria-hidden="true"></span>
+          <div class="att-body">
+            <div><strong>{{ a.lead }}</strong> {{ a.text }}</div>
+            {% if a.detail %}<div class="att-detail">{{ a.detail }}</div>{% endif %}
+          </div>
+          <div class="att-action">{{ attention_action(a) }}</div>
+        </li>
+      {% endmacro %}
+      <ul class="attention-list">
+        {% for a in attention if a.level == "crit" %}{{ attention_line(a) }}{% endfor %}
+        {# Drive's own check, when it asks something of someone: after what
+           cannot be trusted, before the rest. #}
+        <li class="att att-warn" data-drive-item hidden><span class="att-dot" aria-hidden="true"></span><div class="att-body" data-drive-item-body></div><div class="att-action"></div></li>
+        {% for a in attention if a.level != "crit" %}{{ attention_line(a) }}{% endfor %}
+      </ul>
+    </section>
     {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
     {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 
@@ -116,7 +123,7 @@
        the sheets below (on big screens, below the findings). Each photo has
        a part in each panel; picking a photo shows its parts together. #}
     <div class="review-layout">
-      <section class="photo-panel" aria-label="Photos">
+      <section class="photo-panel" id="photos" aria-label="Photos">
         {% if not slots %}
         <div class="viewer viewer-empty"><p>No photos in this joint's Drive folder yet.</p></div>
         {% else %}
@@ -156,6 +163,16 @@
         {% for s in slots %}
         <div class="record-col"{% if s.prefix %} data-record="{{ s.prefix }}" data-preview-url="{{ s.preview_url }}"{% endif %} {% if s.key != selected %}hidden {% endif %}data-type-panel="{{ s.key }}">
           {% if s.state == "read" %}
+            {% if s.photo_type in duplicate_types %}
+            <div class="choose-bar">
+              <span><strong>Two photos read as {{ s.photo_type }}.</strong> This is {{ s.filename }}.</span>
+              {% if can_edit %}
+              <form method="post" action="{{ base }}/photos/{{ s.photo.id }}/choose">
+                <button class="button button-small" type="submit" data-busy="Choosing…">Use this one</button>
+              </form>
+              {% endif %}
+            </div>
+            {% endif %}
             {% if can_edit %}<input type="hidden" name="{{ s.prefix }}::expected" value="{{ s.extraction.id }}" form="joint-form">{% endif %}
             {% include "_photo_change.html" %}
             {% set c = s.change or {} %}
@@ -174,9 +191,22 @@
               {% if not s.read %}
               <p>This photo has not been read yet.</p>
               <p class="muted small">Read it, and its type is usually found from the photo.</p>
+              {% elif s.photo.set_aside %}
+              <p>Set aside: another {{ s.photo_type }} photo counts.</p>
+              <p class="muted small">It stays in Drive and on record. Choose it instead if it's the right one.</p>
+              {% if can_edit %}
+              <form method="post" action="{{ base }}/photos/{{ s.photo.id }}/choose" class="inline-form">
+                <button class="button button-small" type="submit" data-busy="Choosing…">Use this one instead</button>
+              </form>
+              {% endif %}
               {% elif s.photo_type %}
               <p>A second {{ s.photo_type }} photo.</p>
-              <p class="muted small">Only one photo of each type goes on the sheets. If this one is another type, set it here.</p>
+              <p class="muted small">Only one photo of each type counts. Choose the one that does, or if this one is another type, set it here.</p>
+              {% if can_edit %}
+              <form method="post" action="{{ base }}/photos/{{ s.photo.id }}/choose" class="inline-form">
+                <button class="button button-small" type="submit" data-busy="Choosing…">Use this one</button>
+              </form>
+              {% endif %}
               {% else %}
               <p>The type of this photo is not known.</p>
               <p class="muted small">Set its type and it takes that place in the joint.</p>
@@ -218,9 +248,6 @@
           </form>
           {% endif %}
         </div>
-        {% if gate.replaced and sheets %}<p class="card-alert replaced-alert" role="status"><strong>Built from the earlier {{ replaced_types | join(" and ") }} photo{{ "s" if replaced_types | length > 1 }}.</strong> They are rebuilt by themselves once {{ "it is" if replaced_types | length == 1 else "they are" }} read again or the findings are kept.</p>{% endif %}
-        {% if sheets_stale and old_sheet_number %}<p class="alert card-alert">These sheets still show {{ old_sheet_number }}, the joint's number before its folder was renamed. Rebuild them{% if can_approve %}, then approve{% endif %}.</p>
-        {% elif sheets_stale %}<p class="alert card-alert">These sheets were built from earlier findings. Rebuild them so they match the findings{% if can_approve %}, then approve{% endif %}.</p>{% endif %}
         <div class="card-gate">{% include "_gate.html" %}</div>
         {% if not sheets %}
         <div class="card-body"><div class="empty empty-compact"><p>Sheets are built once all four photo types are read.</p></div></div>

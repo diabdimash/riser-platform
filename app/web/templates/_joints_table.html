@@ -22,7 +22,7 @@
   <table class="joints">
     <colgroup>
       {% if can_edit %}<col class="col-check">{% endif %}
-      <col class="col-joint"><col class="col-serial"><col class="col-status"><col class="col-sides">
+      <col class="col-joint"><col class="col-serial"><col class="col-status"><col class="col-sides"><col class="col-flags">
       <col class="col-num"><col class="col-num"><col class="col-num"><col class="col-signed"><col class="col-changed"><col>
     </colgroup>
     <thead>
@@ -30,6 +30,7 @@
         {% if can_edit %}<th class="check"><input type="checkbox" data-bulk-all aria-label="Select every joint shown"></th>{% endif %}
         <th>Joint</th><th>Serial</th><th>Status</th>
         <th title="B = box side, P = pin side">Sides</th>
+        <th>Flags</th>
         <th class="num">Photos</th><th class="num">Warnings</th><th class="num">Worst</th>
         <th title="Who signed the box side · the pin side">Inspectors</th><th>Last change</th><th>Working on it</th>
       </tr>
@@ -38,19 +39,17 @@
       {% for r in rows %}
       <tr>
         {% if can_edit %}<td class="check"><input type="checkbox" name="joints" value="{{ r.short_number }}" form="bulk" data-bulk-item aria-label="Select {{ r.short_number }}"></td>{% endif %}
-        <td class="joint">{% if r.notice %}<span class="dot {{ 'dot-changed-warn' if r.notice.warn else 'dot-changed' }}" title="Changed since you last opened it"></span>{% endif %}<a href="{{ joint_url(project_id, r.short_number) }}" data-prerender>{{ r.short_number }}</a>{% if r.edited %} <span class="tag" title="Corrected by an operator">edited</span>{% endif %}{% if r.attention %} <span class="tag tag-attention" title="Needs attention">!</span>{% endif %}</td>
+        <td class="joint"><a href="{{ joint_url(project_id, r.short_number) }}" data-prerender>{{ r.short_number }}</a>{% if r.edited %} <span class="tag" title="Corrected by an operator">edited</span>{% endif %}{% if r.attention %} <span class="tag tag-attention" title="Needs attention">!</span>{% endif %}</td>
         <td class="mono nowrap">{{ r.serial_number or "—" }}</td>
-        <td class="status-cell"><span class="pill pill-{{ r.status }}">{{ STATUS_LABELS[r.status] }}</span>
-          {%- if r.rename_waiting %} <span class="tag tag-attention" title="Folder renamed to {{ r.rename_waiting }} in Drive; the joint keeps {{ r.short_number }} until a person decides. Open the joint for why.">rename waiting</span>{% endif %}
-          {%- if r.sheets_old_number %} <span class="tag tag-attention" title="The sheets still show the joint's number from before its folder was renamed. Rebuild them.">sheets show old number</span>{% endif %}</td>
+        <td><span class="pill pill-{{ r.status }}">{{ STATUS_LABELS[r.status] }}</span></td>
         <td class="sides">{% for side, letter in (("box", "B"), ("pin", "P")) %}{% set stage = r.sides[side] %}<span class="side-badge side-{{ stage }}" title="{{ side | capitalize }} side: {{ SIDE_WORDS[stage] }}">{{ letter }}</span>{% endfor %}</td>
+        {# Everything flagged on the joint, in one place: red, amber, blue. #}
+        <td class="flags-cell">{% for label, level, title in r.flags %}<span class="flag flag-{{ level }}" title="{{ title }}">{{ label }}</span>{% else %}<span class="muted">—</span>{% endfor %}</td>
         <td class="num">{{ r.photos_read }}/{{ r.photos }}</td>
         <td class="num">{% if r.warning_count %}<span class="warn">{{ r.warning_count }}</span>{% else %}0{% endif %}</td>
         <td class="num">{% if r.max_condition is not none %}<span class="cond cond-{{ r.max_condition }}">{{ r.max_condition }}</span>{% else %}—{% endif %}</td>
         <td class="small" title="Box side · pin side">{% if r.signed_box or r.signed_pin %}{{ r.signed_box or "—" }} · {{ r.signed_pin or "—" }}{% else %}<span class="muted">—</span>{% endif %}</td>
-        {# Changed since this person last opened it: what, in place of when. #}
-        {% if r.notice %}<td class="small notice-cell"><span class="tag tag-notice{% if r.notice.warn %} is-warn{% endif %}" title="Since you last opened it: {{ r.notice.sentences | join('; ') }}">{{ r.notice.label }}</span></td>
-        {% else %}<td class="muted small">{{ local_when(r.changed_at, project.report_timezone) if r.changed_at else "—" }}</td>{% endif %}
+        <td class="muted small">{{ local_when(r.changed_at, project.report_timezone) if r.changed_at else "—" }}</td>
         <td class="claimed">{{ r.claimed_by_email or ("someone" if r.claimed_by else "—") }}</td>
       </tr>
       {% endfor %}

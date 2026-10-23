@@ -190,9 +190,9 @@ def test_after_a_rename_the_joint_page_says_what_followed(client, repo, drive, p
     page = client.get(f"/projects/{project.id}/joints/{NEW}").text
 
     assert f"Renamed from {SHORT} in Drive." in page
-    assert "Serial number SER-17 → SER-1700, from the config file." in page
-    assert f"The sheets still show {SHORT}." in page and "Rebuild sheets" in page
-    assert f"These sheets still show {SHORT}, the joint's number before" in page
+    assert "Serial SER-17 → SER-1700, from the config file." in page
+    assert "Sheets show the old number." in page and f"They still show {SHORT}." in page
+    assert "Rebuild sheets" in page
 
     generate_sheets(repo, project.id, NEW, drive=drive)
     page = client.get(f"/projects/{project.id}/joints/{NEW}").text
@@ -204,7 +204,7 @@ def test_a_serial_cleared_by_a_rename_is_said(client, repo, drive, project):
 
     page = client.get(f"/projects/{project.id}/joints/J9999").text
 
-    assert "Serial number cleared: the config file has none for J9999." in page
+    assert "No serial number." in page and "The config file has none for J9999." in page
 
 
 def test_a_held_rename_says_why_and_what_to_do(client, repo, drive, project):
@@ -213,9 +213,9 @@ def test_a_held_rename_says_why_and_what_to_do(client, repo, drive, project):
 
     page = client.get(f"/projects/{project.id}/joints/{SHORT}").text
 
-    assert f"folder is now called {NEW} in Drive, but the joint keeps {SHORT}" in page
-    assert "it is already in Merit" in page and "(serial SER-17)" in page
-    assert f"rename the folder back to {SHORT} in Drive" in page
+    assert "Rename waiting." in page
+    assert f"The folder is {NEW} in Drive; the joint keeps {SHORT}, already in Merit." in page
+    assert "(serial SER-17)" in page and f"rename the folder back to {SHORT}" in page
 
 
 def test_the_dashboard_puts_both_on_needs_attention(client, repo, drive, project):

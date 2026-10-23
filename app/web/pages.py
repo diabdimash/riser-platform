@@ -447,6 +447,52 @@ ATTENTION = "attention"
 CHANGED = "changed"
 
 
+def _flags(r: dict) -> list:
+    """``[(label, level, title)]``: the joint's chips in the table's Flags
+    column, most urgent first. One column for all of them, so a row is read
+    in one place: crit (red), warn (amber), info (blue), as on the joint page."""
+    out = []
+    if r.get("folder_missing"):
+        out.append(
+            ("folder gone", "crit", "Its folder is no longer in the project's Drive folder.")
+        )
+    for t in r.get("duplicate_types") or []:
+        out.append(
+            (f"two {t} photos", "warn", f"Two photos read as {t}: choose the one that counts.")
+        )
+    if r.get("rename_waiting"):
+        out.append(
+            (
+                "rename waiting",
+                "warn",
+                f"Folder renamed to {r['rename_waiting']} in Drive; the joint keeps "
+                f"{r['short_number']} until a person decides. Open the joint for why.",
+            )
+        )
+    if r.get("sheets_old_number"):
+        out.append(
+            ("sheets show old number", "warn", "Built for the joint's number before a rename.")
+        )
+    if r["status"] in ("read", "side_done"):
+        types = set(r["photo_types"])
+        if any(len(types & set(pair)) == 1 for pair in (BOX_TYPES, PIN_TYPES)):
+            out.append(("half a side", "warn", "One of a side's two photos is missing or misread."))
+        if r.get("untyped"):
+            out.append(("type not found", "warn", "A photo was read without its type being found."))
+    notice = r.get("notice")
+    # What changed since you looked, unless it is what a flag already says.
+    if notice and notice["label"] not in {label for label, _, _ in out}:
+        out.append(
+            (
+                notice["label"],
+                "crit" if notice["warn"] else "info",
+                "Since you last opened it: " + "; ".join(notice["sentences"]),
+            )
+        )
+    levels = ("crit", "warn", "info")
+    return sorted(out, key=lambda f: levels.index(f[1]))
+
+
 # What a joint's own trail records but is not a change to it.
 NOT_A_CHANGE = ("joint.claimed", "joint.released")
 BOX_TYPES, PIN_TYPES = ("BOX", "RH BOX"), ("PIN", "RH PIN")
@@ -475,6 +521,7 @@ def _dashboard_rows(repo, project_id, operator, status, q):
         r["signed_box"], r["signed_pin"] = _signed(types, BOX_TYPES), _signed(types, PIN_TYPES)
         r["changed_at"] = changed.get(r["joint_id"])
         r["notice"] = marks.get(r["joint_id"])
+        r["flags"] = _flags(r)
     every = sorted(rows, key=lambda r: natural_key(r["short_number"]))
     counts = _counts(rows)
     counts[ATTENTION] = sum(1 for r in rows if r["attention"])

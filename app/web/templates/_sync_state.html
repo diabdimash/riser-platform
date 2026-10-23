@@ -19,13 +19,16 @@
    and the page would otherwise look current. A completed project is not
    checked, so an old error there says nothing. #}
 {% macro banner(sync, project, folder_problem, role) -%}
-<div data-sync-banner>
-  {%- if sync.error and not project.completed_at %}
-  <div class="alert sync-error" role="alert">
-    <p><strong>The automatic pass could not check Drive</strong>{% if sync.tried_at %} (last tried {{ local_when(sync.tried_at, project.report_timezone) }}){% endif %}. New and changed photos won't appear until this is fixed.</p>
-    <p>{{ sync.error }}{% if folder_problem and role == "admin" %} <a href="/projects/{{ project.id }}/settings#drive-folder">Point the project at a new folder in Settings.</a>{% endif %}</p>
-    <p class="small">Last successful check: {{ local_when(sync.succeeded_at, project.report_timezone) if sync.succeeded_at else "never" }}</p>
+{%- if sync.error and not project.completed_at %}
+<li class="att att-crit" data-sync-banner role="alert">
+  <span class="att-dot" aria-hidden="true"></span>
+  <div class="att-body">
+    <div><strong>The automatic pass could not check Drive</strong>{% if sync.tried_at %} (last tried {{ local_when(sync.tried_at, project.report_timezone) }}){% endif %}. New and changed photos won't appear until this is fixed.</div>
+    <div class="att-detail">{{ sync.error }} · Last successful check: {{ local_when(sync.succeeded_at, project.report_timezone) if sync.succeeded_at else "never" }}</div>
   </div>
-  {%- endif %}
-</div>
+  <div class="att-action">{% if folder_problem and role == "admin" %}<a class="button button-small" href="/projects/{{ project.id }}/settings#drive-folder" title="Point the project at a new folder in Settings">Point at a new folder</a>{% endif %}</div>
+</li>
+{%- else %}
+<li data-sync-banner hidden></li>
+{%- endif %}
 {%- endmacro %}

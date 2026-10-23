@@ -480,6 +480,7 @@ table.joints { table-layout: fixed; min-width: 1080px; }
 .joints .col-changed { width: 116px; }
 .joints .col-status { width: 146px; }
 .joints .col-sides { width: 70px; }
+.joints .col-flags { width: 220px; }
 .joints .col-num { width: 78px; }
 .joints th.check, .joints td.check { padding-right: 0; }
 .check input { width: 15px; height: 15px; margin: 0; vertical-align: middle; cursor: pointer; }
@@ -547,6 +548,50 @@ table.joints { table-layout: fixed; min-width: 1080px; }
 }
 .next-step { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
 .next-step strong { white-space: nowrap; color: var(--text); }
+
+/* ======================= a record's header, and what it has to say =======================
+   One row of properties, then one panel for everything that needs saying,
+   most urgent first: a line each, its action on the right. Three levels only:
+   crit (red) cannot be trusted as it stands, warn (amber) a person has
+   something to do, info (blue) what happened. */
+.chip {
+  display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; margin-left: 4px;
+  border-radius: 6px; border: 1px solid var(--line); background: var(--surface);
+  font-size: 11.5px; font-weight: 500; color: var(--muted); white-space: nowrap;
+}
+.chip.is-done { color: var(--accent-text); background: var(--accent-faint); border-color: #d2deff; }
+.record-props {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px;
+  padding: 2px 2px 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line-soft);
+  font-size: 12.5px; color: var(--muted);
+}
+.record-props b { font-weight: 500; color: var(--text); margin-left: 4px; }
+.record-props .record-next { flex: 1 1 260px; min-width: 0; }
+.record-props .drive-check { margin-left: auto; font-size: 12px; }
+.attention { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 14px; background: var(--surface); }
+.attention-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); font-size: 12.5px; }
+.attention-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--gray-4); color: var(--muted); font-size: 11px; font-weight: 600; text-align: center; line-height: 18px; }
+.attention-list { list-style: none; margin: 0; padding: 0; }
+.att { display: grid; grid-template-columns: 10px 1fr auto; gap: 10px; align-items: center; padding: 8px 12px; font-size: 13px; }
+.att + .att, .att[hidden] + .att { border-top: 1px solid var(--line-soft); }
+.att[hidden] + .att:first-of-type { border-top: 0; }
+.att-dot { width: 8px; height: 8px; border-radius: 50%; align-self: start; margin-top: 6px; background: var(--accent); }
+.att-crit .att-dot { background: var(--bad); }
+.att-crit strong { color: var(--bad); }
+.att-warn .att-dot { background: var(--warn); }
+.att-info .att-dot { background: var(--accent); }
+.att-detail { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.att-body form, .att-action form { margin: 0; display: inline-flex; }
+.att-body .button { margin-left: 6px; }
+.att-action:empty { display: none; }
+.button-danger-quiet { color: var(--bad); border-color: #ffcdce; background: var(--surface); }
+.button-danger-quiet:hover { background: var(--bad-soft); border-color: var(--bad); }
+.choose-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 8px 10px; margin-bottom: 10px; border-radius: var(--radius);
+  background: var(--warn-soft); color: var(--warn); border: 1px solid #ffdcb2; font-size: 12.5px;
+}
+.choose-bar form { margin: 0; }
 
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 4px 0 16px; }
 .tab {
@@ -1048,9 +1093,6 @@ table.excel-grid { border-collapse: collapse; table-layout: fixed; font-size: 11
 .notice-item.is-warn { color: var(--bad); }
 .notices-none, .notices-more { margin: 0; padding: 9px 12px; border-top: 1px solid var(--line-soft); }
 .tag-notice { background: var(--accent-soft); color: var(--accent-text); white-space: nowrap; }
-.joints td.notice-cell { overflow: visible; text-overflow: clip; }
-.joints td.status-cell { white-space: normal; overflow: visible; text-overflow: clip; }
-.joints td.status-cell .tag { display: inline-block; margin-top: 3px; white-space: nowrap; }
 .rename-note {
   padding: 9px 12px; margin-bottom: 14px; border-radius: var(--radius);
   background: var(--accent-soft); color: var(--accent-text); border: 1px solid #d2deff;
@@ -1068,4 +1110,12 @@ table.excel-grid { border-collapse: collapse; table-layout: fixed; font-size: 11
 .since-visit.is-warn { background: var(--bad-soft); color: var(--bad); border-color: #ffcdce; }
 .since-visit a { color: inherit; text-decoration: underline; margin-left: 4px; }
 .tl-item.is-new { background: var(--accent-faint); }
+.joints td.flags-cell { white-space: normal; overflow: visible; text-overflow: clip; }
+.flag {
+  display: inline-block; margin: 1px 4px 1px 0; padding: 0 7px; height: 20px; line-height: 18px;
+  border-radius: 6px; border: 1px solid; font-size: 11.5px; font-weight: 500; white-space: nowrap;
+}
+.flag-crit { color: var(--bad); background: var(--bad-soft); border-color: #ffcdce; }
+.flag-warn { color: var(--warn); background: var(--warn-soft); border-color: #ffdcb2; }
+.flag-info { color: var(--accent-text); background: var(--accent-soft); border-color: #d2deff; }
 .tl-tag.is-new { color: var(--accent-text); background: var(--accent-soft); }

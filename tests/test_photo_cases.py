@@ -274,6 +274,44 @@ def test_choosing_on_the_page(client, repo, project, two_boxes):
     assert JointRecord.find(repo, project.id, SHORT).latest["BOX"].photo_id == chosen.id
 
 
+def test_the_joint_page_says_it_all_in_one_panel(client, repo, drive, project, two_boxes):
+    folder = _folder(drive, project)
+    drive.trash_file(folder)
+    reconcile_project(repo, drive, project.id)
+
+    page = _as(client, "op-admin").get(f"/projects/{project.id}/joints/{SHORT}").text
+
+    panel = page[page.index('aria-label="Needs attention"') :]
+    gone, two = panel.index("Folder gone from Drive."), panel.index("Two photos read as BOX.")
+    assert gone < two  # most urgent first
+    assert "att att-crit" in panel and "Remove from project…" in panel
+    assert "Choose…" in panel and page.count("Use this one") == 2
+
+
+def test_only_an_admin_is_offered_removal(client, repo, drive, project, read_joint):
+    drive.trash_file(_folder(drive, project))
+    reconcile_project(repo, drive, project.id)
+
+    page = _as(client, "op-ed").get(f"/projects/{project.id}/joints/{SHORT}").text
+
+    assert "Folder gone from Drive." in page and "Remove from project…" not in page
+
+
+def test_the_dashboard_has_one_project_panel_and_one_flags_column(
+    client, repo, drive, project, two_boxes
+):
+    drive.add_file("IMG_3001.jpg", project.drive_folder_id)
+    reconcile_project(repo, drive, project.id)
+
+    page = _as(client, "op-admin").get(f"/projects/{project.id}").text
+    assert 'aria-label="Project"' in page
+    assert "1 photo outside any joint folder" in page and "IMG_3001.jpg" in page
+
+    table = _as(client, "op-admin").get(f"/projects/{project.id}/joints-table").text
+    assert "<th>Flags</th>" in table
+    assert 'class="flag flag-warn"' in table and "two BOX photos" in table
+
+
 def test_removing_on_the_page_is_for_admins(client, repo, drive, project, read_joint):
     drive.trash_file(_folder(drive, project))
     reconcile_project(repo, drive, project.id)

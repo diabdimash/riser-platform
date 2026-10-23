@@ -241,6 +241,8 @@ def photo_slots(project_id: str, base: str, types: list, unplaced: list) -> list
         photo = u["photo"]
         if not u["read"]:
             caption = ("off", "not read")
+        elif photo.set_aside:
+            caption = ("off", "set aside")
         elif photo.type:
             caption = ("off", f"second {photo.type}")
         else:
@@ -268,6 +270,186 @@ def photo_slots(project_id: str, base: str, types: list, unplaced: list) -> list
 # ---------------------------------------------------------------------------
 # The page
 # ---------------------------------------------------------------------------
+
+
+_LEVELS = ("crit", "warn", "info")
+
+
+def _item(level, lead, text="", detail="", action=None) -> dict:
+    """One line of the joint page's attention panel. ``action`` names what
+    the line's button does; the template draws it."""
+    return {"level": level, "lead": lead, "text": text, "detail": detail, "action": action}
+
+
+def _attention(data, gate, role, can_edit, rename_waiting, rename_done, fresh, when) -> list:
+    """Everything the joint page has to say, in one list, most urgent first.
+
+    crit: the joint cannot be trusted as it stands (folder gone, Merit
+    refused). warn: a person has something to do. info: what happened.
+    """
+    record, joint = data["record"], data["joint"]
+    items = [
+        *_folder_items(joint, role),
+        *_photo_items(data, record, gate, can_edit),
+        *_rename_items(joint, rename_waiting, rename_done),
+        *_sheet_items(joint, record, can_edit),
+        *_visit_items(joint, fresh, when, rename_waiting),
+        *_access_items(data["locked"], role, can_edit),
+    ]
+    return sorted(items, key=lambda i: _LEVELS.index(i["level"]))
+
+
+def _folder_items(joint, role) -> list:
+    if not joint.folder_missing:
+        return []
+    return [
+        _item(
+            "crit",
+            "Folder gone from Drive.",
+            "Deleted, in the trash, or moved out of the project.",
+            "Photos, findings and sheets are kept. Restore the folder in Drive and the joint "
+            "picks it up again.",
+            "remove" if role == "admin" else None,
+        )
+    ]
+
+
+def _photo_items(data, record, gate, can_edit) -> list:
+    items = []
+    for ptype in record.duplicate_types:
+        names = [p.filename for p in record.photos.values() if p.type == ptype and not p.set_aside]
+        items.append(
+            _item(
+                "warn",
+                f"Two photos read as {ptype}.",
+                "Choose the one that counts.",
+                " · ".join(names) + ". The sheets they feed wait.",
+                "choose" if can_edit else None,
+            )
+        )
+    if gate["replaced"]:
+        types = record.replaced_types
+        rebuilt = (
+            f"Built from the earlier {' and '.join(types)} photo{'s' if len(types) > 1 else ''}: "
+            "the sheets are rebuilt by themselves once read again or the findings are kept."
+        )
+        items.append(
+            _item(
+                "warn",
+                "Photo replaced in Drive.",
+                gate["replaced"],
+                rebuilt if record.sheets else "",
+            )
+        )
+    types = set(record.latest)
+    for side, pair in (("box", ("BOX", "RH BOX")), ("pin", ("PIN", "RH PIN"))):
+        present = [t for t in pair if t in types]
+        if len(present) == 1:
+            missing = next(t for t in pair if t not in types)
+            items.append(
+                _item(
+                    "warn",
+                    "Half a side read.",
+                    f"{present[0]} is read but {missing} is not: a photo is missing or was misread.",
+                    f"The {side} side's sheet waits for both.",
+                )
+            )
+    untyped = sum(1 for u in data["unplaced"] if u["read"] and not u["photo"].type)
+    if untyped:
+        items.append(
+            _item(
+                "warn",
+                "Photo type not found.",
+                f"{untyped} photo{'s' if untyped != 1 else ''} read without a type.",
+                "Open it in the strip and set its type.",
+            )
+        )
+    return items
+
+
+def _rename_items(joint, rename_waiting, rename_done) -> list:
+    items = []
+    short = joint.short_number
+    if rename_waiting:
+        to, reason = rename_waiting["to"], rename_waiting["reason"]
+        if reason == "in_merit":
+            serial = f" (serial {joint.serial_number})" if joint.serial_number else ""
+            text = f"The folder is {to} in Drive; the joint keeps {short}, already in Merit."
+            detail = (
+                f"Nothing here changes what was sent{serial}. If the number was wrong, correct it "
+                f"in Merit, then rename the folder back to {short}, or ask the office how to proceed."
+            )
+        elif reason == "taken":
+            text = f"The folder is {to} in Drive, but {to} is another joint."
+            detail = f"The joint keeps {short}. Rename one of the two folders so they differ."
+        else:
+            text = f"The folder is {to} in Drive; the joint keeps {short} until a person decides."
+            detail = f"Rename the folder back to {short} if the number was right."
+        items.append(_item("warn", "Rename waiting.", text, detail))
+    if rename_done:
+        if rename_done["serial_cleared"]:
+            items.append(
+                _item(
+                    "warn",
+                    "No serial number.",
+                    f"The config file has none for {short}.",
+                    "Add it to the config file before uploading to Merit.",
+                )
+            )
+        to, frm = rename_done["serial_to"], rename_done["serial_from"]
+        serial = f"Serial {frm or 'none'} → {to}, from the config file." if to and to != frm else ""
+        items.append(_item("info", f"Renamed from {rename_done['from']} in Drive.", serial))
+    return items
+
+
+def _sheet_items(joint, record, can_edit) -> list:
+    if not record.sheets_stale:
+        return []
+    old = next(
+        (
+            s.short_number
+            for s in record.sheets.values()
+            if s.short_number not in (None, joint.short_number)
+        ),
+        None,
+    )
+    rebuild = "rebuild" if can_edit and record.buildable_sheets else None
+    if old:
+        return [
+            _item("warn", "Sheets show the old number.", f"They still show {old}.", "", rebuild)
+        ]
+    return [_item("warn", "Sheets out of date.", "Built from earlier findings.", "", rebuild)]
+
+
+def _visit_items(joint, fresh, when, rename_waiting) -> list:
+    # What a line of its own already says is not said again here.
+    said = set()
+    if joint.folder_missing:
+        said.add("joint.folder_gone")
+    if rename_waiting:
+        said.add("joint.rename_held")
+    news = [n for n in (fresh or {}).get("items") or [] if n["event"] not in said]
+    if not news:
+        return []
+    fresh = {**fresh, "items": news}
+    since = (
+        f"Since you last opened {joint.short_number} ({when(fresh['seen_at'])}):"
+        if fresh["seen_at"]
+        else "Since you joined the project:"
+    )
+    level = "crit" if any(n["warn"] for n in fresh["items"]) else "info"
+    text = "; ".join(n["sentence"] for n in fresh["items"]) + "."
+    return [_item(level, since, text, "", "history")]
+
+
+def _access_items(locked, role, can_edit) -> list:
+    if locked:
+        return [_item("info", "Uploaded to Merit.", "The record is locked and can only be viewed.")]
+    if not can_edit and not role_allows(role, "editor"):
+        return [
+            _item("info", "View access.", "Ask a project admin for editor access to make changes.")
+        ]
+    return []
 
 
 def _rename_notes(repo, joint, record) -> tuple:
@@ -395,12 +577,19 @@ def joint_page(
     people |= {n.get("by") or n.get("corrected_by") for n in notes}
     people.discard(None)
     zone = data["project"].report_timezone
+
+    def when(at):
+        return short_time(at, zone) if at else ""
+
+    attention = _attention(data, gate, role, can_edit, rename_waiting, rename_done, fresh, when)
     return page(
         request,
         "joint.html",
         operator=operator,
         role=role,
         can_edit=can_edit,
+        attention=attention,
+        duplicate_types=data["record"].duplicate_types,
         locked=data["locked"],
         project=data["project"],
         joint=data["joint"],
@@ -413,7 +602,7 @@ def joint_page(
         claimed_by=claimed_by,
         gate=gate,
         people=repo.emails_for(list(people)) if people else {},
-        when=lambda at: short_time(at, zone) if at else "",
+        when=when,
         can_approve=role_allows(role, "reviewer"),
         merit_configured=merit_client is not None,
         next_step=next_step(data["row"]),
@@ -936,6 +1125,7 @@ def drive_check(
         and role_allows(role, "editor")
         and not JointRecord.find(repo, project_id, current).locked
     )
+    joint = repo.find_joint(project_id, current)
     return page(
         request,
         "_drive_check.html",
@@ -944,6 +1134,8 @@ def drive_check(
         serial_updated=serial_updated,
         can_edit=can_edit,
         base=joint_url(project_id, current),
+        # The page already has a line for a joint whose folder has gone.
+        folder_gone=bool(joint and joint.folder_missing),
     )
 
 

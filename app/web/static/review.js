@@ -362,16 +362,31 @@
   // joint's folder right now. The server records any difference and answers
   // with the banner to show.
   var driveBox = $("[data-drive-check]");
+  // What Drive's check says goes where the page says everything else: as the
+  // first line of the attention panel when it asks something of someone, as
+  // a quiet word in the property row when it doesn't.
   function showDrive(html) {
     var t = document.createElement("template");
     t.innerHTML = html.trim();
     var answer = t.content.firstElementChild;
     if (!answer) return;
-    driveBox.className = "drive-check is-" + (answer.getAttribute("data-kind") || "quiet");
-    driveBox.replaceChildren.apply(driveBox, Array.prototype.slice.call(answer.childNodes));
-    var reload = $("[data-reload]", driveBox);
+    var kind = answer.getAttribute("data-kind") || "quiet";
+    var item = $("[data-drive-item]");
+    var panel = $("[data-attention]");
+    var target = driveBox;
+    if (kind === "warn" && item && panel) {
+      target = $("[data-drive-item-body]", item);
+      item.hidden = false;
+      if (window.refreshAttention) window.refreshAttention(panel);
+      driveBox.className = "drive-check is-warn";
+      driveBox.innerHTML = '<span class="small">Drive changed: see below</span>';
+    } else {
+      driveBox.className = "drive-check is-" + kind;
+    }
+    target.replaceChildren.apply(target, Array.prototype.slice.call(answer.childNodes));
+    var reload = $("[data-reload]", target);
     if (reload) reload.addEventListener("click", function () { window.location.reload(); });
-    var form = $("form", driveBox);
+    var form = $("form", target);
     if (form) {
       form.addEventListener("submit", function () {
         var copy = $("[data-shown-copy]", form);

@@ -17,14 +17,34 @@
 {% block content %}
 <p class="page-intro">{{ project.riser_model }} · {{ project.autonomy | capitalize }} approval · You are {{ ROLE_LABELS[role] }}</p>
 
-{{ banner(sync, project, folder_problem, role) }}
-
-{# The config file is checked as the project opens; anything worth saying
-   appears here. #}
-<div class="drive-check" data-banner-url="/projects/{{ project.id }}/config-check" aria-live="polite" hidden></div>
+{# Everything the project as a whole has to say, in one place, most urgent
+   first: a failed Drive check, photos no joint folder holds, the config
+   file. Shown when it has a line. #}
+{% set loose = sync.loose_photos %}
+<section class="attention" data-attention{% if not (sync.error and not project.completed_at) and not loose %} hidden{% endif %} aria-label="Project">
+  <div class="attention-head"><strong>Project</strong><span class="attention-count" data-attention-count></span></div>
+  <ul class="attention-list">
+    {{ banner(sync, project, folder_problem, role) }}
+    {% if loose %}
+    <li class="att att-warn">
+      <span class="att-dot" aria-hidden="true"></span>
+      <div class="att-body">
+        <div><strong>{{ loose | length }} photo{{ "s" if loose | length != 1 }} outside any joint folder</strong>, so {{ "they aren't" if loose | length != 1 else "it isn't" }} read: {{ loose[:5] | join(", ") }}{% if loose | length > 5 %} and {{ loose | length - 5 }} more{% endif %}</div>
+        <div class="att-detail">Move each into its joint's folder in Drive.</div>
+      </div>
+    </li>
+    {% endif %}
+    {# The config file, checked as the page opens: filled in if it has
+       something to say. #}
+    <li class="att att-info" data-config-item hidden>
+      <span class="att-dot" aria-hidden="true"></span>
+      <div class="att-body"><div data-banner-url="/projects/{{ project.id }}/config-check" aria-live="polite" hidden></div></div>
+    </li>
+  </ul>
+</section>
 {# Drive itself is checked as the page is shown (once a minute at most,
-   whoever opens it). When it finishes, the note and banner above are
-   drawn again and the table refreshes. #}
+   whoever opens it). When it finishes, the header note and the panel
+   above are drawn again and the table refreshes. #}
 {% if not project.completed_at %}<div data-drive-pass="/projects/{{ project.id }}/drive-pass" hidden></div>{% endif %}
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
 {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}

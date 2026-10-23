@@ -349,7 +349,7 @@ def test_a_check_that_works_takes_the_failed_banner_away(client, repo, drive, ri
     answer = client.post(f"/projects/{p.id}/drive-pass", headers=SAME_SITE).text
 
     assert "could not check Drive" not in answer
-    assert re.search(r"<div data-sync-banner>\s*</div>", answer)
+    assert "<li data-sync-banner hidden></li>" in answer  # the line, empty and hidden
     assert "Drive checked today " in answer and "Drive check failed" not in answer
 
 

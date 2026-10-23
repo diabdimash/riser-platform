@@ -298,6 +298,22 @@
   // An element with data-banner-url is filled with what the server answers,
   // if anything; data-kind on the answer sets its colour. Not while the page
   // is only being built ahead of a click: then when it is shown.
+  // ---- attention panels: one place per page for what needs saying ---------
+  // A panel shows when one of its lines does, and counts them. Lines come and
+  // go as the page's own checks answer, so the count is kept here.
+  function refreshAttention(panel) {
+    var shown = Array.prototype.filter.call(
+      panel.querySelectorAll(".attention-list > li"), function (li) { return !li.hidden; }
+    ).length;
+    var count = panel.querySelector("[data-attention-count]");
+    if (count) count.textContent = String(shown);
+    panel.hidden = shown === 0;
+  }
+  window.refreshAttention = refreshAttention;
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("[data-attention]").forEach(refreshAttention);
+  });
+
   function fillBanner(box) {
     fetch(box.getAttribute("data-banner-url"), {
       method: "POST", credentials: "same-origin", headers: { "X-Requested-With": "fetch" }
@@ -308,9 +324,17 @@
         t.innerHTML = html.trim();
         var answer = t.content.firstElementChild;
         if (!answer) return;
-        box.className = "drive-check is-" + (answer.getAttribute("data-kind") || "quiet");
+        var kind = answer.getAttribute("data-kind") || "quiet";
+        box.className = "drive-check is-" + kind;
         box.replaceChildren.apply(box, Array.prototype.slice.call(answer.childNodes));
         box.hidden = false;
+        // A line of an attention panel: shown, coloured by what it says.
+        var line = box.closest("[data-config-item]");
+        if (line) {
+          line.hidden = false;
+          line.className = "att att-" + (kind === "warn" ? "warn" : "info");
+          refreshAttention(line.closest("[data-attention]"));
+        }
         var reload = box.querySelector("[data-reload]");
         if (reload) reload.addEventListener("click", function () { window.location.reload(); });
       })
@@ -427,6 +451,7 @@
           var replacement = fresh && fresh.content.firstElementChild;
           if (here && replacement) here.replaceWith(replacement);
         });
+        document.querySelectorAll("[data-attention]").forEach(refreshAttention);
         var table = document.querySelector("[data-refresh-url]");
         if (table && table.refreshNow) table.refreshNow();
       })
