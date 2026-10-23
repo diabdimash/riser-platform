@@ -11,6 +11,7 @@ repository; this decides whether they may.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from functools import cached_property
 
 from lib.notation import parse_photo_type
@@ -231,12 +232,6 @@ class JointRecord:
         return [t for t in PHOTO_TYPES if t not in self.latest]
 
     @property
-    def complete(self) -> bool:
-        """Every photo type read. A partial set makes a sheet that is wrong,
-        not incomplete: a component nobody photographed reads as a finding."""
-        return not self.missing_types
-
-    @property
     def current_ids(self) -> set:
         return {rec.id for rec in self.latest.values()}
 
@@ -290,9 +285,9 @@ class JointRecord:
         return any(not self._current(s) for s in self.sheets.values())
 
     @property
-    def sheets_for_old_number(self) -> bool:
-        """Some current sheet still carries the number from before a rename."""
-        return any(self._other_number(s) for s in self.sheets.values())
+    def old_sheet_number(self) -> str | None:
+        """The number a current sheet still carries from before a rename, if any."""
+        return next((s.short_number for s in self.sheets.values() if self._other_number(s)), None)
 
     def needs_sheets(self) -> bool:
         """Some sheet could be built and none was ever built from exactly
@@ -421,8 +416,9 @@ def joint_status(o) -> str:
     return "no_photos"
 
 
-# A joint's two sides: what each is made of, and the sheet it ends on.
-SIDES = (("box", ("BOX", "RH BOX"), "BOX"), ("pin", ("PIN", "RH PIN"), "PIN"))
+# A joint's two sides: what each is made of (the photos its sheet is filled
+# from), and the sheet it ends on.
+SIDES = (("box", SHEET_INPUTS["BOX"], "BOX"), ("pin", SHEET_INPUTS["PIN"], "PIN"))
 
 # Where one side has got to, furthest last. Keys are stable; labels are the
 # page's.
@@ -454,28 +450,109 @@ def side_stages(row: dict) -> dict:
     return out
 
 
+@dataclass(frozen=True)
+class Flag:
+    """Something about a joint a person should hear about.
+
+    ``key`` is stable; ``label`` is a chip's few words, ``title`` a sentence.
+    ``level``: crit (the joint cannot be trusted as it stands), warn (a person
+    has something to do). ``subject`` is what it is about, where that varies:
+    the photo type read twice, the side half read.
+    """
+
+    key: str
+    level: str
+    label: str
+    title: str
+    subject: str | None = None
+
+
+def joint_flags(row: dict) -> list:
+    """What a joint asks of a person, decided once, from its overview row.
+
+    The dashboard's Flags column, needs_attention and the joint page's panel
+    all read this, so a flag cannot mean one thing in one place and another
+    elsewhere. Most urgent first.
+    """
+    flags = []
+    if row.get("folder_missing"):
+        flags.append(
+            Flag(
+                "folder_gone",
+                "crit",
+                "folder gone",
+                "Its folder is no longer in the project's Drive folder.",
+            )
+        )
+    for ptype in row.get("duplicate_types") or []:
+        flags.append(
+            Flag(
+                "two_photos",
+                "warn",
+                f"two {ptype} photos",
+                f"Two photos read as {ptype}: choose the one that counts.",
+                ptype,
+            )
+        )
+    if row.get("rename_waiting"):
+        flags.append(
+            Flag(
+                "rename_waiting",
+                "warn",
+                "rename waiting",
+                f"Folder renamed to {row['rename_waiting']} in Drive; the joint keeps "
+                f"{row['short_number']} until a person decides.",
+            )
+        )
+    if row.get("sheets_old_number"):
+        flags.append(
+            Flag(
+                "old_number",
+                "warn",
+                "sheets show old number",
+                "Built for the joint's number before its folder was renamed.",
+            )
+        )
+    if row["status"] in ("read", "side_done"):
+        # Every photo read, something off. One whole side with the other not
+        # photographed yet is not: that side is often inspected days later.
+        types = set(row["photo_types"])
+        for side, pair, _sheet in SIDES:
+            present = [t for t in pair if t in types]
+            if len(present) == 1:
+                missing = next(t for t in pair if t not in types)
+                flags.append(
+                    Flag(
+                        "half_side",
+                        "warn",
+                        "half a side",
+                        f"{present[0]} is read but {missing} is not: a photo is missing "
+                        "or was misread.",
+                        side,
+                    )
+                )
+        if row.get("untyped"):
+            n = row["untyped"]
+            flags.append(
+                Flag(
+                    "untyped",
+                    "warn",
+                    "type not found",
+                    f"{n} photo{'s' if n != 1 else ''} read without a type.",
+                )
+            )
+    return sorted(flags, key=lambda f: f.level != "crit")
+
+
 def needs_attention(row: dict) -> bool:
     """Whether a person should look at this joint before anything moves on.
 
-    A failed or unresolved upload; a photo replaced after it was read;
-    sheets built from findings that carry warnings; its folder gone from
-    Drive; two photos counting as one type; after a folder rename, one that
-    waits for a person, or sheets that still print the old number. And every
-    photo read with something off: a photo whose type was not found, or half
-    a side (one of a side's two photos), which means a photo was misread or
-    is missing. One whole side with the other not photographed yet is not a
-    problem: that side is often inspected days later.
+    Anything joint_flags raises; a failed or unresolved upload; a photo
+    replaced after it was read; sheets built from findings that carry
+    warnings.
     """
-    if row.get("folder_missing") or row.get("duplicate_types"):
-        return True
-    if row.get("rename_waiting") or row.get("sheets_old_number"):
+    if joint_flags(row):
         return True
     if row["status"] in ("upload_failed", "upload_pending", "photo_replaced"):
         return True
-    if row["status"] == "sheets_ready" and row["warning_count"]:
-        return True
-    if row["status"] not in ("read", "side_done"):
-        return False
-    types = set(row["photo_types"])
-    half_a_side = any(len(types & set(side)) == 1 for _, side, _ in SIDES)
-    return half_a_side or bool(row.get("untyped"))
+    return row["status"] == "sheets_ready" and bool(row["warning_count"])

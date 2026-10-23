@@ -7,7 +7,8 @@ technical layers. Ports and adapters sit at the edges.
 ```
 inspection/   the core: a joint, its photos, readings, corrections, sheets
 merit.py      the gate: approval, then upload to Merit
-drive_sync.py keeping the record in step with Drive
+drive_sync.py keeping the record in step with Drive, and the words for what it changed
+notices.py    what each person has not seen yet: the audit trail, filtered
 projects.py   projects: creating them, settings, members
 reports/      alerts and the daily report
 scratch.py    single test mode: nothing kept but its cost
@@ -37,9 +38,10 @@ kept:
 - the glossary's language, used in module and function names;
 - one area per module;
 - the rules that protect a joint's record (an uploaded joint is locked; an
-  edit to a version that has moved on is refused; sheets need all four photo
-  types) live with the joint in `inspection/joint.py`, not in whichever
-  function needed them first;
+  edit to a version that has moved on is refused; a side's sheet needs both
+  of that side's photos and approval needs every sheet, ADR-0018) and what a
+  joint asks of a person (`joint_flags`) live with the joint in
+  `inspection/joint.py`, not in whichever function needed them first;
 - ports (`repository.py`, `drive.py`, `merit.Merit`, `access.Authenticator`)
   with the real implementations in `adapters/` and stand-ins in
   `tests/fakes/`. Production code cannot import a fake.

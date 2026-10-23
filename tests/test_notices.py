@@ -209,7 +209,9 @@ def test_a_change_after_joining_is_new_until_the_joint_is_opened(repo, drive, ri
 
     bell = notices.bell(repo, "op-ana")
     sentences = sorted(n["sentence"] for n in bell["items"])
-    assert sentences == ["A photo moved in from PAR-123", "A photo moved to J18"]
+    # The same sentence on both joints; the labels say in and out.
+    assert sentences == ["A photo moved from PAR-123 to J18"] * 2
+    assert sorted(n["label"] for n in bell["items"]) == ["photo moved in", "photo moved out"]
     assert bell["count"] == 2
 
     notices.mark_seen(repo, p.id, "J18", "op-ana", datetime.now(UTC).isoformat())
@@ -360,7 +362,7 @@ def test_a_joint_page_says_what_changed_since_the_last_visit(client, repo, drive
 
     page = client.get(f"/projects/{p.id}/joints/J18").text
     assert "Since you joined the project:" in page
-    assert "A photo moved in from PAR-123" in page
+    assert "A photo moved from PAR-123 to J18" in page
     # Building the page marks nothing: it may be a prerender nobody sees.
     assert notices.bell(repo, "op-ana")["count"] == 2
 
@@ -385,7 +387,7 @@ def test_history_highlights_what_is_new(client, repo, drive, rig):
     history = client.get(link.replace("&amp;", "&")).text
 
     assert "new for you" in history
-    assert "moved the unplaced photo from PAR-123 to J18" in history
+    assert "A photo moved from PAR-123 to J18" in history
 
 
 def test_an_open_page_hears_of_changes_from_the_database(client, repo, drive, rig):

@@ -539,7 +539,11 @@ class InMemoryRepository:
     def get_photo_by_drive_id(self, drive_file_id):
         for p in self.photos.values():
             if p.drive_file_id == drive_file_id:
-                return replace(p, removed=p.id in self.removed_photos)
+                return replace(
+                    p,
+                    removed=p.id in self.removed_photos,
+                    drive_version=self.photo_versions.get(p.id),
+                )
         return None
 
     def place_photo(self, photo_id, joint_id):

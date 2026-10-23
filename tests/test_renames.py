@@ -85,7 +85,7 @@ def test_sheets_built_for_the_old_number_are_out_of_date(repo, drive, project):
     _rename(drive, repo, project)
 
     record = JointRecord.find(repo, project.id, NEW)
-    assert record.sheets_stale and record.sheets_for_old_number
+    assert record.sheets_stale and record.old_sheet_number == SHORT
     assert record.needs_sheets()  # free: the findings are read already
 
 
@@ -237,7 +237,7 @@ def test_history_and_the_bell_say_it(client, repo, drive, project):
     _rename(drive, repo, project)
 
     history = client.get(f"/projects/{project.id}/joints/{SHORT}?tab=history").text
-    assert f"renamed the folder to {NEW} · not applied: already in Merit" in history
+    assert f"folder renamed to {NEW}, waiting (already in Merit)" in history
     assert "waiting for a person" in history
 
     bell = client.get("/notifications").text

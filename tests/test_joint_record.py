@@ -83,7 +83,7 @@ def test_one_whole_side_makes_its_own_sheet(repo, joint):
     _read(repo, joint, "BOX", "PIN", "RH BOX")
     record = JointRecord(repo, joint)
 
-    assert not record.complete and record.missing_types == ["RH PIN"]
+    assert record.missing_types == ["RH PIN"]
     assert record.buildable_sheets == ["BOX"]
     assert record.needs_sheets()
 

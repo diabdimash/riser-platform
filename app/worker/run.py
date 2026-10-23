@@ -174,10 +174,12 @@ def _autonomous_gate(repo, project, record, run) -> None:
     """Earned autonomy is not blanket autonomy: a joint the model was unsure
     about still goes to a person (ADR-0009)."""
     joint = record.joint
-    if JointRecord(repo, joint).missing_sheets:
+    # Fresh: the sheets were built after the record was first read.
+    fresh = JointRecord(repo, joint)
+    if fresh.missing_sheets:
         # One side done: approval, by anyone, waits for the whole joint.
         return
-    warnings = record.warnings()
+    warnings = fresh.warnings()
     if warnings:
         run.flagged += 1
         repo.add_audit(
@@ -188,8 +190,6 @@ def _autonomous_gate(repo, project, record, run) -> None:
             detail={"warnings": warnings},
         )
         return
-    # Fresh: the sheets were built after the record was first read.
-    fresh = JointRecord(repo, joint)
     if fresh.replaced_types:
         # Replaced while this pass worked on it: the next pass reads it.
         return

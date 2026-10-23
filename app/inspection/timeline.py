@@ -16,6 +16,7 @@ from lib.notation import resolve_component
 from lib.riser_model import get_riser_model
 
 from ..access import checked_access
+from ..drive_sync import DRIVE_EVENTS, drive_sentence
 from ..repository import Repository
 from .joint import JointNotFound, JointRecord
 
@@ -241,90 +242,43 @@ def _flagged(at, who, detail):
     return entry
 
 
-def _drive(at, who, detail):
-    # Replacements recorded one by one (photo.replaced) are not counted twice.
-    replaced = 0 if detail.get("replacements_listed") else detail.get("photos_replaced") or 0
-    parts = [
-        _count(detail.get("photos_discovered") or 0, "new photo"),
-        _count(replaced, "replaced photo"),
-        _count(detail.get("photos_removed") or 0, "removed photo"),
-    ]
-    said = [p for p in parts if not p.startswith("0 ")]
-    if not said:
-        return None
-    return _entry(at, "drive", "Drive", ", ".join(said) + " in the joint's folder")
-
-
-def _replaced(at, who, detail):
-    ptype = detail.get("photo_type")
-    entry = _entry(at, "replaced", "Drive", f"replaced the {ptype or 'unplaced'} photo")
-    entry["tag"] = ("findings out of date", "warn")
-    entry["note"] = (
-        f"{detail.get('filename') or 'The file'} has new content. Its findings describe the "
-        "photo that was there before until it is read again or they are kept."
-    )
-    return entry
-
-
-def _moved(at, who, detail):
-    ptype = detail.get("photo_type")
-    route = f"from {detail.get('from_joint') or '?'} to {detail.get('to_joint') or '?'}"
-    entry = _entry(at, "drive", "Drive", f"moved the {ptype or 'unplaced'} photo {route}")
-    entry["note"] = (
-        f"{detail.get('filename') or 'The file'} was moved to another joint's folder. "
-        "Its findings went with it."
-    )
-    return entry
-
-
-def _serial_change(detail) -> str:
-    """`` · serial A → B`` for a rename that changed it, or nothing."""
-    if "serial_to" not in detail or detail.get("serial_to") == detail.get("serial_from"):
-        return ""
-    if detail.get("serial_to") is None:
-        return " · serial cleared"
-    return f" · serial {detail.get('serial_from') or 'none'} → {detail['serial_to']}"
-
-
-def _renamed_joint(at, who, detail):
-    entry = _entry(
-        at,
-        "drive",
-        "Drive",
-        f"renamed the joint's folder from {detail.get('from')} to {detail.get('to')}"
-        + _serial_change(detail),
-    )
-    entry["note"] = "Photos and findings stay; the sheets are rebuilt with the new number."
-    return entry
-
-
-_HELD_BECAUSE = {
-    "in_merit": "already in Merit",
-    "taken": "the number is another joint's",
+# Changes Drive made: the sentence is drive_sync's, the same one the bell and
+# Reports use; what History adds is a tag and a line of explanation.
+_DRIVE_EXTRA = {
+    "photo.replaced": (
+        ("findings out of date", "warn"),
+        "{filename} has new content. Its findings describe the photo that was there before "
+        "until it is read again or they are kept.",
+    ),
+    "photo.moved": (
+        None,
+        "{filename} was moved to another joint's folder. Its findings went with it.",
+    ),
+    "joint.renamed": (
+        None,
+        "Photos and findings stay; the sheets are rebuilt with the new number.",
+    ),
+    "joint.rename_held": (("waiting for a person", "warn"), ""),
+    "joint.folder_gone": (
+        ("folder gone", "bad"),
+        "Deleted, in the trash, or moved elsewhere. Photos, findings and sheets are kept.",
+    ),
 }
 
 
-def _rename_held(at, who, detail):
-    why = _HELD_BECAUSE.get(detail.get("reason") or "", "waiting for a person")
-    entry = _entry(
-        at, "drive", "Drive", f"renamed the folder to {detail.get('to')} · not applied: {why}"
-    )
-    entry["tag"] = ("waiting for a person", "warn")
-    return entry
+def _from_drive(event):
+    def describe(at, who, detail):
+        sentence = drive_sentence(event, detail)
+        if not sentence:
+            return None  # a sync that, once replacements are left out, changed nothing
+        kind = "replaced" if event == "photo.replaced" else "drive"
+        entry = _entry(at, kind, "Drive", sentence)
+        tag, note = _DRIVE_EXTRA.get(event, (None, ""))
+        entry["tag"] = tag
+        entry["note"] = note.format(filename=detail.get("filename") or "The file")
+        return entry
 
-
-def _folder_gone(at, who, detail):
-    entry = _entry(at, "drive", "Drive", "no longer holds the joint's folder in the project")
-    entry["tag"] = ("folder gone", "bad")
-    entry["note"] = (
-        "Deleted, in the trash, or moved elsewhere. Photos, findings and sheets are kept."
-    )
-    return entry
-
-
-def _folder_back(at, who, detail):
-    back = "the joint is back in the project" if detail.get("was_removed") else "flag cleared"
-    return _entry(at, "drive", "Drive", f"has the joint's folder again · {back}")
+    return describe
 
 
 def _photo_chosen(at, who, detail):
@@ -385,13 +339,7 @@ _DESCRIBE = {
     "joint.approved": _approved,
     "joint.auto_approved": _auto_approved,
     "joint.flagged_for_review": _flagged,
-    "joint.synced_from_drive": _drive,
-    "photo.replaced": _replaced,
-    "photo.moved": _moved,
-    "joint.renamed": _renamed_joint,
-    "joint.rename_held": _rename_held,
-    "joint.folder_gone": _folder_gone,
-    "joint.folder_back": _folder_back,
+    **{event: _from_drive(event) for event in DRIVE_EVENTS},
     "photo.chosen": _photo_chosen,
     "joint.removed": _joint_removed,
     "merit.upload_started": _upload_started,

@@ -18,20 +18,11 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from .access import checked_access
+from .drive_sync import DRIVE_EVENTS, drive_sentence
 from .inspection.joint import JointNotFound
 from .repository import Repository
 
-NOTICE_EVENTS = (
-    "joint.synced_from_drive",
-    "photo.replaced",
-    "photo.moved",
-    "joint.renamed",
-    "joint.rename_held",
-    "joint.folder_gone",
-    "joint.folder_back",
-    "merit.upload_failed",
-    "merit.upload_abandoned",
-)
+NOTICE_EVENTS = (*DRIVE_EVENTS, "merit.upload_failed", "merit.upload_abandoned")
 
 # Shown as warnings: Merit problems, renames waiting for a person, and a
 # joint's folder gone from Drive.
@@ -42,51 +33,31 @@ WARNING_EVENTS = (
     "joint.folder_gone",
 )
 
-_HELD_BECAUSE = {"in_merit": "already in Merit", "taken": "the number is another joint's"}
-
 BELL_LIMIT = 50
 
 
-def _plural(n: int, word: str) -> str:
-    return f"{n} {word}{'' if n == 1 else 's'}"
-
-
 def describe(entry: dict) -> tuple[str, str]:
-    """``(sentence, short label)`` for one change, from the joint's side."""
+    """``(sentence, short label)`` for one change; the label from the side of
+    the joint it is shown on, when the entry names it."""
     d = entry.get("detail") or {}
     event = entry["event"]
-    ptype = d.get("photo_type") or "A"
-    if event == "photo.moved":
-        if d.get("to_joint") == entry.get("short_number"):
-            return f"{ptype} photo moved in from {d.get('from_joint') or '?'}", "photo moved in"
-        return f"{ptype} photo moved to {d.get('to_joint') or '?'}", "photo moved out"
-    if event == "photo.replaced":
-        return f"{ptype} photo replaced in Drive", "photo replaced"
-    if event == "joint.renamed":
-        cleared = "serial_to" in d and d["serial_to"] is None and d.get("serial_from")
-        return (
-            f"folder renamed from {d.get('from')}" + ("; serial cleared" if cleared else ""),
-            "renamed",
-        )
-    if event == "joint.folder_gone":
-        return "folder gone from Drive", "folder gone"
-    if event == "joint.folder_back":
-        return "folder back in Drive", "folder back"
-    if event == "joint.rename_held":
-        why = _HELD_BECAUSE.get(d.get("reason") or "", "a person decides")
-        return f"folder renamed to {d.get('to')}, waiting ({why})", "rename waiting"
     if event == "merit.upload_failed":
         return "Merit refused the upload", "Merit refused"
     if event == "merit.upload_abandoned":
         return "the Merit upload never reported back", "Merit no answer"
-    arrived, removed = d.get("photos_discovered") or 0, d.get("photos_removed") or 0
-    parts = [
-        _plural(arrived, "new photo") if arrived else "",
-        f"{_plural(removed, 'photo')} removed" if removed else "",
-    ]
-    said = " and ".join(p for p in parts if p) or "photos changed in Drive"
-    label = _plural(arrived, "new photo") if arrived and not removed else said
-    return said, label
+    sentence = drive_sentence(event, d) or "photos changed in Drive"
+    if event == "photo.moved":
+        moved_in = d.get("to_joint") == entry.get("short_number")
+        return sentence, "photo moved in" if moved_in else "photo moved out"
+    labels = {
+        "photo.replaced": "photo replaced",
+        "joint.renamed": "renamed",
+        "joint.rename_held": "rename waiting",
+        "joint.folder_gone": "folder gone",
+        "joint.folder_back": "folder back",
+    }
+    # Photos that arrived or went: the sentence is short enough to be its label.
+    return sentence, labels.get(event, sentence)
 
 
 def _item(entry: dict) -> dict:
@@ -152,9 +123,7 @@ def for_joint(repo: Repository, operator_id: str, project_id: str, joint_id: str
     }
 
 
-def changed_since(
-    repo: Repository, operator_id: str, project_id: str, joint_id: str, since: datetime
-) -> list:
+def changed_since(repo: Repository, project_id: str, joint_id: str, since: datetime) -> list:
     """Changes to the joint after ``since``, whoever has seen them: what an
     open page has not shown yet."""
     return [

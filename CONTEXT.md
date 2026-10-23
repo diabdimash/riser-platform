@@ -22,9 +22,17 @@ _Avoid_: joint id, joint number
 
 **Photo type**:
 Which face of the joint a photo shows: BOX, PIN, RH BOX or RH PIN. Read off
-the paint by the vision model, never from the filename. A joint needs all
-four before its sheets can be built.
+the paint by the vision model, never from the filename. Each belongs to one
+**Side**.
 _Avoid_: angle, view
+
+**Side**:
+The box side (its BOX and RH BOX photos) or the pin side (PIN and RH PIN).
+Each side ends on its own sheet, built once both of its photos are read; the
+main tube sheet needs the RH photo of both sides, and approval needs every
+sheet (ADR-0018). One side is often inspected days before the other, so one
+side done is normal; half a side is not: a photo is missing or was misread.
+_Avoid_: end, half
 
 **Serial number**:
 The manufacturer's full identifier for a joint, held in the project's
@@ -196,6 +204,57 @@ until it is read again or a person keeps the findings for the new photo; an
 approval given before the change no longer counts. Every version of the
 findings records the Drive content it describes.
 _Avoid_: stale photo, outdated photo
+
+**Set-aside photo**:
+A photo of a type another photo of the same joint was chosen for. When two
+photos are read as one type, a person chooses the one that counts; the other
+stays in Drive and on the record, and is left out of the findings, the sheets
+and reading. Either can be chosen instead later.
+_Avoid_: duplicate, discarded photo, deleted photo
+
+**Loose photo**:
+A photo in the project's own Drive folder rather than in a joint's folder. It
+belongs to no joint, so it is not read; the dashboard names it so someone
+moves it.
+_Avoid_: orphan, stray
+
+### Joints and their folders
+
+A joint is its Drive folder: the folder's name is the joint's short number,
+and its id is how the joint knows the folder when the name changes.
+
+**Folder gone**:
+A joint whose folder is no longer in the project's folder: deleted, in the
+trash, moved away, or renamed to be skipped. The joint keeps its record and
+is flagged; the folder coming back clears it.
+_Avoid_: missing joint (**Missing** is a component's condition)
+
+**Removed joint**:
+A joint a project admin took out of the project after its folder was removed
+on purpose. Out of the dashboard, the counts, reading and Merit; not deleted,
+since its audit trail cannot be rebuilt from Drive (ADR-0008). Its folder
+coming back brings it back.
+_Avoid_: deleted joint, archived joint
+
+**Held rename**:
+A joint folder renamed in Drive that the joint did not follow, waiting for a
+person: the joint is already in Merit under its number, or the new number is
+another joint's. A rename that goes through moves the serial and the sheets
+to the new number.
+_Avoid_: failed rename
+
+**Flag**:
+Something about a joint a person should hear about: its folder gone, two
+photos read as one type, half a side, a held rename, sheets showing an old
+number, a photo whose type was not found. Decided once, for every page.
+_Avoid_: warning (a warning is the vision model's, on a finding), issue
+
+**Notice**:
+A change to a joint a person has not seen: an audit-trail entry of a kind
+they hear about (a change Drive made, Merit refusing an upload), after they
+joined the project and after they last opened the joint. Shown on the bell
+until they open the joint or mark all seen; the audit trail keeps it either way.
+_Avoid_: notification, alert (an **Alert** is a condition 4 or 5 finding)
 
 **Alert**:
 A finding at condition 4 (re-inspect) or 5 (replace) in a joint's current

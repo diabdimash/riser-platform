@@ -28,6 +28,7 @@ from dataclasses import dataclass, field, replace
 from .access import checked_access
 from .drive import Drive, DriveFile
 from .inspection.joint import JointNotFound, JointRecord, same_joint
+from .inspection.renames import HELD_BECAUSE, serial_change
 from .repository import Repository
 
 logger = logging.getLogger(__name__)
@@ -557,15 +558,23 @@ def _gone(repo, file_id: str, joint_ids: set, result: ReconcileResult) -> None:
     result.count(existing.joint_id, "removed")
 
 
-def _not_a_joint(project, folder: DriveFile) -> bool:
-    """Folders in the project root that hold something other than photos.
+def is_joint_folder(folder: DriveFile, output_folder_id: str | None) -> bool:
+    """Whether a folder in a project's folder is a joint's.
 
     The output folder is matched by id, not name: this system created it,
     its id is stored, and an operator may rename it. Before this check the
     spreadsheets folder was discovered as a joint called "spreadsheets".
     Anything else is skipped by the underscore convention.
     """
-    return folder.id == project.output_drive_folder_id or folder.name.startswith(("_", "."))
+    return (
+        folder.is_folder
+        and folder.id != output_folder_id
+        and not folder.name.startswith(("_", "."))
+    )
+
+
+def _not_a_joint(project, folder: DriveFile) -> bool:
+    return not is_joint_folder(folder, project.output_drive_folder_id)
 
 
 def _seen(repo, joint_id: str, f: DriveFile, result: ReconcileResult) -> None:
@@ -597,7 +606,7 @@ def _seen(repo, joint_id: str, f: DriveFile, result: ReconcileResult) -> None:
     if existing.joint_id != joint_id or existing.removed:
         _place(repo, existing, joint_id, f, result)
 
-    known_version = repo.get_photo_drive_version(existing.id)
+    known_version = existing.drive_version  # read with the photo, no second query
     if f.version is not None and known_version != f.version:
         joint = repo.get_joint(joint_id)
         # Each replacement on the joint's own trail, whichever pass found it:
@@ -767,6 +776,58 @@ def _joint_folder(repo, drive, project, joint, pass_result: ReconcileResult):
     if folder_id is not None and folder_id != joint.drive_folder_id:
         repo.set_joint_folder(joint.id, folder_id)
     return folder_id, joint
+
+
+# ---------------------------------------------------------------------------
+# What the pass records, in words
+# ---------------------------------------------------------------------------
+
+# Changes Drive made to a joint, as the pass records them. Put into words
+# here, once, for the bell, the joint's History and Reports alike.
+DRIVE_EVENTS = (
+    "joint.synced_from_drive",
+    "photo.replaced",
+    "photo.moved",
+    "joint.renamed",
+    "joint.rename_held",
+    "joint.folder_gone",
+    "joint.folder_back",
+)
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def drive_sentence(event: str, d: dict) -> str:
+    """One Drive change as a sentence, the same on whichever joint it is
+    shown: a move names both joints."""
+    ptype = d.get("photo_type") or "A"
+    if event == "photo.moved":
+        return (
+            f"{ptype} photo moved from {d.get('from_joint') or '?'} to {d.get('to_joint') or '?'}"
+        )
+    if event == "photo.replaced":
+        return f"{ptype} photo replaced in Drive"
+    if event == "joint.renamed":
+        return f"folder renamed from {d.get('from')} to {d.get('to')}" + serial_change(d)
+    if event == "joint.rename_held":
+        why = HELD_BECAUSE.get(d.get("reason") or "", "a person decides")
+        return f"folder renamed to {d.get('to')}, waiting ({why})"
+    if event == "joint.folder_gone":
+        return "folder gone from Drive"
+    if event == "joint.folder_back":
+        return "folder back in Drive" + (" · back in the project" if d.get("was_removed") else "")
+    # joint.synced_from_drive. Replacements recorded one by one (photo.replaced)
+    # are not counted again; older entries counted them here.
+    replaced = 0 if d.get("replacements_listed") else d.get("photos_replaced") or 0
+    arrived, removed = d.get("photos_discovered") or 0, d.get("photos_removed") or 0
+    parts = [
+        _plural(arrived, "new photo") if arrived else "",
+        _plural(replaced, "replaced photo") if replaced else "",
+        f"{_plural(removed, 'photo')} removed" if removed else "",
+    ]
+    return " and ".join(p for p in parts if p) or ""
 
 
 def check_joint_drive(

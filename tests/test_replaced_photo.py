@@ -276,7 +276,7 @@ def test_history_tells_the_replacement_and_the_new_reading(client, repo, drive, 
     _replace(repo, drive, project)
 
     text = _as(client, "viewer").get(_url(project, "?tab=history")).text
-    assert "replaced the BOX photo" in text and "findings out of date" in text
+    assert "BOX photo replaced in Drive" in text and "findings out of date" in text
     assert "from the earlier photo" in text
 
     run_project(repo, drive, ByWidth({"BOX": reading("BOX", condition=4)}), project.id)

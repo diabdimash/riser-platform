@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from ..access import Operator, role_allows
 from ..deps import get_drive, get_repository
+from ..drive_sync import DRIVE_EVENTS, drive_sentence
 from ..inspection.joint import natural_key
 from ..inspection.sheets import XLSX_MIME
 from ..reports import content, daily, day
@@ -238,20 +239,18 @@ def describe(entry: dict) -> str:
         "findings.restored": f"Restored version {d.get('restored_version')} of a photo",
         "project.member_removed": "Removed someone from the project",
         "project.drive_folder_changed": f"Pointed the project at the Drive folder {d.get('folder_name')}",
-        "joint.renamed": f"Joint folder renamed in Drive from {d.get('from')} to {d.get('to')}",
-        "joint.folder_gone": "Joint folder gone from Drive; the joint is kept and flagged",
-        "joint.folder_back": "Joint folder back in Drive",
         "joint.removed": f"Took {d.get('short_number')} out of the project; its history is kept",
         "photo.chosen": (
             f"Chose {d.get('filename')} as the {d.get('photo_type')} photo; "
             f"set aside {', '.join(d.get('set_aside') or []) or 'none'}"
         ),
-        "joint.rename_held": (
-            f"Joint folder renamed in Drive to {d.get('to')}; not applied, waiting for a person"
-        ),
     }
     if event in simple:
         return simple[event]
+    if event in DRIVE_EVENTS:
+        # Worded once, by the area that records them.
+        sentence = drive_sentence(event, d) or "nothing changed"
+        return "Drive: " + sentence
     return _describe_counted(event, d) or event
 
 
@@ -262,13 +261,6 @@ def _describe_counted(event: str, d: dict) -> str | None:
         if d.get("moved_from"):
             return f"Changed a photo from {d['moved_from']} to {d.get('photo_type')}"
         return f"Corrected the {d.get('photo_type')} findings"
-    if event == "photo.replaced":
-        return f"{d.get('photo_type') or 'A'} photo replaced in Drive: findings out of date"
-    if event == "photo.moved":
-        return (
-            f"{d.get('photo_type') or 'A'} photo moved in Drive "
-            f"from {d.get('from_joint') or '?'} to {d.get('to_joint') or '?'}"
-        )
     if event == "findings.kept":
         return f"Kept the {d.get('photo_type')} findings for the new photo"
     if event == "sheets.generated":
@@ -278,11 +270,6 @@ def _describe_counted(event: str, d: dict) -> str | None:
         return "Built sheets: " + (", ".join(names) or "none")
     if event == "joint.flagged_for_review":
         return f"Sent to a reviewer: {len(d.get('warnings') or [])} warning(s)"
-    if event == "joint.synced_from_drive":
-        return (
-            f"Drive changed: {d.get('photos_discovered', 0)} new, "
-            f"{d.get('photos_replaced', 0)} replaced, {d.get('photos_removed', 0)} removed"
-        )
     if event in ("project.serials_synced", "project.serials_imported"):
         count = len(d.get("changes") or []) or d.get("count", 0)
         source = f" from {d['file']}" if d.get("file") else ""

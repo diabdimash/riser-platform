@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from lib.riser_model import UnknownRiserModel, get_riser_model
 
 from .access import ROLES, NotPermitted, checked_access, require_role
+from .drive_sync import is_joint_folder
 from .inspection.joint import JOINT_STATUSES, needs_attention, same_joint
 from .inspection.review import review_queue
 from .inspection.sheets import SHEETS_SUBFOLDER
@@ -184,11 +185,12 @@ def preview_folder(repo: Repository, drive, project_id: str, folder: str, operat
     found = _new_folder(repo, drive, project, folder)
     known = {j.short_number for j in repo.list_joints(project_id)}
     preview = FolderPreview(found.id, found.name)
-    for entry in drive.list_children(found.id):
-        if not entry.is_folder or entry.name.startswith(("_", ".")):
+    entries = drive.list_children(found.id)
+    # The spreadsheets folder the switch would take as the output folder.
+    output = next((e.id for e in entries if e.is_folder and e.name == SHEETS_SUBFOLDER), None)
+    for entry in entries:
+        if not is_joint_folder(entry, output):
             continue
-        if entry.name == SHEETS_SUBFOLDER:
-            continue  # a copied spreadsheets folder, not a joint
         (preview.joints_matched if entry.name in known else preview.joints_new).append(entry.name)
         for child in drive.list_children(entry.id):
             if not child.is_image or child.trashed:

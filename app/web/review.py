@@ -37,9 +37,11 @@ from ..inspection.joint import (
     JointNotFound,
     JointRecord,
     StaleEdit,
+    joint_flags,
     natural_key,
     normalise_photo_type,
 )
+from ..inspection.renames import rename_state
 from ..inspection.review import claim_joint, joint_review, release_joint
 from ..inspection.sheets import rebuild_sheets
 from ..inspection.timeline import joint_timeline, short_time
@@ -284,26 +286,27 @@ def _item(level, lead, text="", detail="", action=None) -> dict:
 def _attention(data, gate, role, can_edit, rename_waiting, rename_done, fresh, when) -> list:
     """Everything the joint page has to say, in one list, most urgent first.
 
-    crit: the joint cannot be trusted as it stands (folder gone, Merit
-    refused). warn: a person has something to do. info: what happened.
+    What is wrong is decided once, by joint_flags, for the dashboard and this
+    page alike; this only words it for the page and offers what to do.
     """
     record, joint = data["record"], data["joint"]
     items = [
-        *_folder_items(joint, role),
-        *_photo_items(data, record, gate, can_edit),
-        *_rename_items(joint, rename_waiting, rename_done),
-        *_sheet_items(joint, record, can_edit),
+        _flag_item(f, record, joint, role, can_edit, rename_waiting)
+        for f in joint_flags(data["row"])
+    ]
+    items += [
+        *_photo_items(record, gate),
+        *_rename_items(joint, rename_done),
+        *_sheet_items(record, can_edit),
         *_visit_items(joint, fresh, when, rename_waiting),
         *_access_items(data["locked"], role, can_edit),
     ]
     return sorted(items, key=lambda i: _LEVELS.index(i["level"]))
 
 
-def _folder_items(joint, role) -> list:
-    if not joint.folder_missing:
-        return []
-    return [
-        _item(
+def _flag_item(flag, record, joint, role, can_edit, rename_waiting) -> dict:
+    if flag.key == "folder_gone":
+        return _item(
             "crit",
             "Folder gone from Drive.",
             "Deleted, in the trash, or moved out of the project.",
@@ -311,113 +314,100 @@ def _folder_items(joint, role) -> list:
             "picks it up again.",
             "remove" if role == "admin" else None,
         )
+    if flag.key == "two_photos":
+        names = [
+            p.filename for p in record.photos.values() if p.type == flag.subject and not p.set_aside
+        ]
+        return _item(
+            "warn",
+            f"Two photos read as {flag.subject}.",
+            "Choose the one that counts.",
+            " · ".join(names) + ". The sheets they feed wait.",
+            "choose" if can_edit else None,
+        )
+    if flag.key == "rename_waiting":
+        return _item("warn", "Rename waiting.", *_held_words(joint, rename_waiting))
+    if flag.key == "old_number":
+        rebuild = "rebuild" if can_edit and record.buildable_sheets else None
+        return _item(
+            "warn",
+            "Sheets show the old number.",
+            f"They still show {record.old_sheet_number}.",
+            "",
+            rebuild,
+        )
+    if flag.key == "half_side":
+        return _item(
+            "warn",
+            "Half a side read.",
+            flag.title,
+            f"The {flag.subject} side's sheet waits for both.",
+        )
+    return _item(
+        "warn", "Photo type not found.", flag.title, "Open it in the strip and set its type."
+    )
+
+
+def _held_words(joint, rename_waiting) -> tuple:
+    """``(text, detail)`` for a rename waiting for a person, by its reason."""
+    to, short = rename_waiting["to"], joint.short_number
+    if rename_waiting["reason"] == "in_merit":
+        serial = f" (serial {joint.serial_number})" if joint.serial_number else ""
+        return (
+            f"The folder is {to} in Drive; the joint keeps {short}, already in Merit.",
+            f"Nothing here changes what was sent{serial}. If the number was wrong, correct it "
+            f"in Merit, then rename the folder back to {short}, or ask the office how to proceed.",
+        )
+    if rename_waiting["reason"] == "taken":
+        return (
+            f"The folder is {to} in Drive, but {to} is another joint.",
+            f"The joint keeps {short}. Rename one of the two folders so they differ.",
+        )
+    return (
+        f"The folder is {to} in Drive; the joint keeps {short} until a person decides.",
+        f"Rename the folder back to {short} if the number was right.",
+    )
+
+
+def _photo_items(record, gate) -> list:
+    if not gate["replaced"]:
+        return []
+    types = record.replaced_types
+    rebuilt = (
+        f"Built from the earlier {' and '.join(types)} photo{'s' if len(types) > 1 else ''}: "
+        "the sheets are rebuilt by themselves once read again or the findings are kept."
+    )
+    return [
+        _item(
+            "warn", "Photo replaced in Drive.", gate["replaced"], rebuilt if record.sheets else ""
+        )
     ]
 
 
-def _photo_items(data, record, gate, can_edit) -> list:
-    items = []
-    for ptype in record.duplicate_types:
-        names = [p.filename for p in record.photos.values() if p.type == ptype and not p.set_aside]
-        items.append(
-            _item(
-                "warn",
-                f"Two photos read as {ptype}.",
-                "Choose the one that counts.",
-                " · ".join(names) + ". The sheets they feed wait.",
-                "choose" if can_edit else None,
-            )
-        )
-    if gate["replaced"]:
-        types = record.replaced_types
-        rebuilt = (
-            f"Built from the earlier {' and '.join(types)} photo{'s' if len(types) > 1 else ''}: "
-            "the sheets are rebuilt by themselves once read again or the findings are kept."
-        )
-        items.append(
-            _item(
-                "warn",
-                "Photo replaced in Drive.",
-                gate["replaced"],
-                rebuilt if record.sheets else "",
-            )
-        )
-    types = set(record.latest)
-    for side, pair in (("box", ("BOX", "RH BOX")), ("pin", ("PIN", "RH PIN"))):
-        present = [t for t in pair if t in types]
-        if len(present) == 1:
-            missing = next(t for t in pair if t not in types)
-            items.append(
-                _item(
-                    "warn",
-                    "Half a side read.",
-                    f"{present[0]} is read but {missing} is not: a photo is missing or was misread.",
-                    f"The {side} side's sheet waits for both.",
-                )
-            )
-    untyped = sum(1 for u in data["unplaced"] if u["read"] and not u["photo"].type)
-    if untyped:
-        items.append(
-            _item(
-                "warn",
-                "Photo type not found.",
-                f"{untyped} photo{'s' if untyped != 1 else ''} read without a type.",
-                "Open it in the strip and set its type.",
-            )
-        )
-    return items
-
-
-def _rename_items(joint, rename_waiting, rename_done) -> list:
-    items = []
-    short = joint.short_number
-    if rename_waiting:
-        to, reason = rename_waiting["to"], rename_waiting["reason"]
-        if reason == "in_merit":
-            serial = f" (serial {joint.serial_number})" if joint.serial_number else ""
-            text = f"The folder is {to} in Drive; the joint keeps {short}, already in Merit."
-            detail = (
-                f"Nothing here changes what was sent{serial}. If the number was wrong, correct it "
-                f"in Merit, then rename the folder back to {short}, or ask the office how to proceed."
-            )
-        elif reason == "taken":
-            text = f"The folder is {to} in Drive, but {to} is another joint."
-            detail = f"The joint keeps {short}. Rename one of the two folders so they differ."
-        else:
-            text = f"The folder is {to} in Drive; the joint keeps {short} until a person decides."
-            detail = f"Rename the folder back to {short} if the number was right."
-        items.append(_item("warn", "Rename waiting.", text, detail))
-    if rename_done:
-        if rename_done["serial_cleared"]:
-            items.append(
-                _item(
-                    "warn",
-                    "No serial number.",
-                    f"The config file has none for {short}.",
-                    "Add it to the config file before uploading to Merit.",
-                )
-            )
-        to, frm = rename_done["serial_to"], rename_done["serial_from"]
-        serial = f"Serial {frm or 'none'} → {to}, from the config file." if to and to != frm else ""
-        items.append(_item("info", f"Renamed from {rename_done['from']} in Drive.", serial))
-    return items
-
-
-def _sheet_items(joint, record, can_edit) -> list:
-    if not record.sheets_stale:
+def _rename_items(joint, rename_done) -> list:
+    if not rename_done:
         return []
-    old = next(
-        (
-            s.short_number
-            for s in record.sheets.values()
-            if s.short_number not in (None, joint.short_number)
-        ),
-        None,
-    )
+    items = []
+    if rename_done["serial_cleared"]:
+        items.append(
+            _item(
+                "warn",
+                "No serial number.",
+                f"The config file has none for {joint.short_number}.",
+                "Add it to the config file before uploading to Merit.",
+            )
+        )
+    to, frm = rename_done["serial_to"], rename_done["serial_from"]
+    serial = f"Serial {frm or 'none'} → {to}, from the config file." if to and to != frm else ""
+    items.append(_item("info", f"Renamed from {rename_done['from']} in Drive.", serial))
+    return items
+
+
+def _sheet_items(record, can_edit) -> list:
+    # Sheets printing an old number are a flag of their own (joint_flags).
+    if not record.sheets_stale or record.old_sheet_number:
+        return []
     rebuild = "rebuild" if can_edit and record.buildable_sheets else None
-    if old:
-        return [
-            _item("warn", "Sheets show the old number.", f"They still show {old}.", "", rebuild)
-        ]
     return [_item("warn", "Sheets out of date.", "Built from earlier findings.", "", rebuild)]
 
 
@@ -431,14 +421,13 @@ def _visit_items(joint, fresh, when, rename_waiting) -> list:
     news = [n for n in (fresh or {}).get("items") or [] if n["event"] not in said]
     if not news:
         return []
-    fresh = {**fresh, "items": news}
     since = (
         f"Since you last opened {joint.short_number} ({when(fresh['seen_at'])}):"
         if fresh["seen_at"]
         else "Since you joined the project:"
     )
-    level = "crit" if any(n["warn"] for n in fresh["items"]) else "info"
-    text = "; ".join(n["sentence"] for n in fresh["items"]) + "."
+    level = "crit" if any(n["warn"] for n in news) else "info"
+    text = "; ".join(n["sentence"] for n in news) + "."
     return [_item(level, since, text, "", "history")]
 
 
@@ -450,53 +439,6 @@ def _access_items(locked, role, can_edit) -> list:
             _item("info", "View access.", "Ask a project admin for editor access to make changes.")
         ]
     return []
-
-
-def _rename_notes(repo, joint, record) -> tuple:
-    """``(waiting, done)``: what the joint page says about a folder rename.
-
-    ``waiting``: the folder has another name in Drive and the joint did not
-    follow (in Merit, or the number is another joint's). ``done``: a rename
-    that went through and still asks something of a person: sheets that
-    print the old number, or a serial the config file did not give.
-    """
-    audit = repo.audit_for(joint.id)
-    waiting = None
-    if joint.drive_folder_name and joint.drive_folder_name != joint.short_number:
-        held = next(
-            (
-                e
-                for e in reversed(audit)
-                if e["event"] == "joint.rename_held"
-                and (e["detail"] or {}).get("to") == joint.drive_folder_name
-            ),
-            None,
-        )
-        waiting = {
-            "to": joint.drive_folder_name,
-            "reason": ((held or {}).get("detail") or {}).get("reason"),
-        }
-    done = None
-    renamed = next(
-        (
-            e
-            for e in reversed(audit)
-            if e["event"] == "joint.renamed" and (e["detail"] or {}).get("to") == joint.short_number
-        ),
-        None,
-    )
-    if renamed:
-        d = renamed["detail"] or {}
-        cleared = joint.serial_number is None and "serial_to" in d and d["serial_to"] is None
-        if record.sheets_for_old_number or cleared:
-            done = {
-                "from": d.get("from"),
-                "serial_from": d.get("serial_from"),
-                "serial_to": d.get("serial_to"),
-                "serial_cleared": cleared,
-                "old_sheets": record.sheets_for_old_number,
-            }
-    return waiting, done
 
 
 @router.get("/projects/{project_id}/joints/{short_number}", response_class=HTMLResponse)
@@ -532,15 +474,7 @@ def joint_page(
     # The page says it was seen once it is actually shown, as of this moment.
     fresh = notices.for_joint(repo, operator.id, project_id, data["joint"].id)
     shown_at = datetime.now(UTC).isoformat()
-    rename_waiting, rename_done = _rename_notes(repo, data["joint"], data["record"])
-    old_sheet_number = next(
-        (
-            s.short_number
-            for s in data["record"].sheets.values()
-            if s.short_number not in (None, data["joint"].short_number)
-        ),
-        None,
-    )
+    rename_waiting, rename_done = rename_state(repo, data["joint"], data["record"])
     new_moments = fresh["moments"]
     if new_since and history is not None:
         try:
@@ -549,7 +483,7 @@ def joint_page(
             since = None
         if since is not None:
             since = since if since.tzinfo else since.replace(tzinfo=UTC)
-            changes = notices.changed_since(repo, operator.id, project_id, data["joint"].id, since)
+            changes = notices.changed_since(repo, project_id, data["joint"].id, since)
             new_moments = new_moments | {e["occurred_at"] for e in changes}
 
     rail = sorted(data["queue"], key=lambda r: natural_key(r["short_number"]))
@@ -620,7 +554,6 @@ def joint_page(
         new_moments=new_moments,
         rename_waiting=rename_waiting,
         rename_done=rename_done,
-        old_sheet_number=old_sheet_number,
         notice=notice,
         error=error,
         joint_url=joint_url,
@@ -1163,7 +1096,7 @@ def drive_changes(
         return HTMLResponse("")
     if after.tzinfo is None:
         after = after.replace(tzinfo=UTC)
-    changes = notices.changed_since(repo, operator.id, project_id, joint.id, after)
+    changes = notices.changed_since(repo, project_id, joint.id, after)
     if not changes:
         return HTMLResponse("")
     return page(request, "_drive_changes.html", changes=changes)
