@@ -27,12 +27,20 @@ NOTICE_EVENTS = (
     "photo.moved",
     "joint.renamed",
     "joint.rename_held",
+    "joint.folder_gone",
+    "joint.folder_back",
     "merit.upload_failed",
     "merit.upload_abandoned",
 )
 
-# Shown as warnings: Merit problems, and renames waiting for a person.
-WARNING_EVENTS = ("merit.upload_failed", "merit.upload_abandoned", "joint.rename_held")
+# Shown as warnings: Merit problems, renames waiting for a person, and a
+# joint's folder gone from Drive.
+WARNING_EVENTS = (
+    "merit.upload_failed",
+    "merit.upload_abandoned",
+    "joint.rename_held",
+    "joint.folder_gone",
+)
 
 _HELD_BECAUSE = {"in_merit": "already in Merit", "taken": "the number is another joint's"}
 
@@ -60,6 +68,10 @@ def describe(entry: dict) -> tuple[str, str]:
             f"folder renamed from {d.get('from')}" + ("; serial cleared" if cleared else ""),
             "renamed",
         )
+    if event == "joint.folder_gone":
+        return "folder gone from Drive", "folder gone"
+    if event == "joint.folder_back":
+        return "folder back in Drive", "folder back"
     if event == "joint.rename_held":
         why = _HELD_BECAUSE.get(d.get("reason") or "", "a person decides")
         return f"folder renamed to {d.get('to')}, waiting ({why})", "rename waiting"

@@ -97,6 +97,9 @@ def _queue(repo: Repository, project_id: str) -> list:
                 o.folder_name if o.folder_name and o.folder_name != o.short_number else None
             ),
             "sheets_old_number": o.sheets_old_number,
+            "duplicate_types": list(o.duplicate_types),
+            "untyped": o.untyped,
+            "folder_missing": o.folder_missing,
         }
         for o in repo.joint_overview(project_id)
     ]

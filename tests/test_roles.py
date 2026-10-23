@@ -189,8 +189,9 @@ ALL = ("BOX", "MAIN_TUBE", "PIN")
         (_row(photos=4, photos_read=4, sheet_types=ALL), "sheets_ready"),
         (
             _row(photos=4, photos_read=4, sheet_types=("BOX", "PIN"), all_approved=True),
-            "sheets_ready",
-        ),  # approved, but not a full set
+            "side_done",
+        ),  # approved, but not a full set: a sheet is still to come
+        (_row(photos=2, photos_read=2, sheet_types=("BOX",)), "side_done"),
         (_row(photos=4, photos_read=4, sheet_types=ALL, all_approved=True), "approved"),
         (_row(sheet_types=ALL, all_approved=True, merit_status="pending"), "upload_pending"),
         (_row(sheet_types=ALL, all_approved=True, merit_status="failed"), "upload_failed"),

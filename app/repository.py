@@ -67,6 +67,12 @@ class Joint:
     # except while a rename waits for a person (in Merit, or the number is
     # another joint's).
     drive_folder_name: str | None = None
+    # The folder is no longer in the project's folder (deleted, trashed,
+    # moved away): the joint is kept and flagged.
+    folder_missing: bool = False
+    # Taken out of the project by an admin after its folder was removed on
+    # purpose. Kept for its history; found by nothing but the Drive check.
+    removed: bool = False
 
 
 @dataclass(frozen=True)
@@ -81,6 +87,9 @@ class Photo:
     # Gone from Drive when last looked. Only the Drive-id lookup reads it:
     # reconcile needs it to notice a photo coming back.
     removed: bool = False
+    # Another photo of its type was chosen to count. Still in Drive and on
+    # record; left out of findings, sheets and reading.
+    set_aside: bool = False
 
 
 @dataclass(frozen=True)
@@ -189,6 +198,12 @@ class JointOverview:
     folder_name: str | None = None
     # A current sheet still carries the number from before a rename.
     sheets_old_number: bool = False
+    # Types with two or more photos counting: a person picks one.
+    duplicate_types: tuple = ()
+    # Photos read without a type being found.
+    untyped: int = 0
+    # The joint's Drive folder is gone from the project's folder.
+    folder_missing: bool = False
 
 
 @dataclass(frozen=True)
@@ -245,6 +260,9 @@ class ProjectSync:
     tried_at: datetime | None = None
     error: str | None = None
     succeeded_at: datetime | None = None
+    # Photo file names in the project's own folder, outside any joint
+    # folder, as the last check found them. Not read.
+    loose_photos: tuple = ()
 
 
 class UploadInProgress(Exception):
@@ -410,8 +428,23 @@ class Repository(Protocol):
         """
         ...
 
-    def list_joints(self, project_id: str) -> list:
-        """Every joint in the project, for the review queue."""
+    def list_joints(self, project_id: str, include_removed: bool = False) -> list:
+        """Every joint in the project, for the review queue. With
+        ``include_removed``, also the ones taken out of it: the Drive check
+        needs them, to bring one back when its folder returns."""
+        ...
+
+    def set_joint_folder_missing(self, joint_id: str, missing: bool) -> None:
+        """The joint's folder has gone from the project's folder, or is back."""
+        ...
+
+    def set_joint_removed(self, joint_id: str, removed: bool) -> None:
+        """Take the joint out of the project, or bring it back. Nothing is
+        deleted: its history is the one record Drive cannot give back."""
+        ...
+
+    def set_photo_aside(self, photo_id: str, aside: bool) -> None:
+        """Set a photo aside, or count it again."""
         ...
 
     def find_joint(self, project_id: str, short_number: str) -> Joint | None:
@@ -559,6 +592,10 @@ class Repository(Protocol):
 
     def project_sync_status(self, project_id: str) -> ProjectSync:
         """The last pass's time and error, and when one last worked."""
+        ...
+
+    def set_project_loose_photos(self, project_id: str, names: list) -> None:
+        """Photos found in the project's own folder, outside any joint folder."""
         ...
 
     def get_photo(self, photo_id: str) -> Photo | None: ...

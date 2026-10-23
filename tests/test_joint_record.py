@@ -67,12 +67,36 @@ def test_a_joint_not_in_the_project_is_not_found(repo, joint):
         JointRecord.find(repo, joint.project_id, "J404")
 
 
-def test_sheets_wait_for_all_four_types(repo, joint):
+def test_half_a_side_makes_no_sheet(repo, joint):
+    """A BOX photo without its RH BOX would fill the RH components as "not
+    inspected", a finding rather than a blank: its sheet waits for the pair."""
+    _read(repo, joint, "BOX", "PIN")
+    record = JointRecord(repo, joint)
+
+    assert record.buildable_sheets == []
+    assert not record.needs_sheets()
+
+
+def test_one_whole_side_makes_its_own_sheet(repo, joint):
+    """The pin side is often inspected days later; the box side need not wait.
+    MAIN_TUBE needs both RH photos, and approval needs every sheet."""
     _read(repo, joint, "BOX", "PIN", "RH BOX")
     record = JointRecord(repo, joint)
 
     assert not record.complete and record.missing_types == ["RH PIN"]
-    assert not record.needs_sheets()
+    assert record.buildable_sheets == ["BOX"]
+    assert record.needs_sheets()
+
+
+def test_the_other_side_arriving_does_not_stale_the_first_sides_sheet(repo, joint):
+    box_side = _read(repo, joint, "BOX", "RH BOX")
+    repo.add_sheet(joint.id, "BOX", "hash-BOX", _built_from(box_side))
+
+    _read(repo, joint, "PIN", "RH PIN")
+    record = JointRecord(repo, joint)
+
+    assert not record.sheets_stale
+    assert record.needs_sheets()  # PIN and MAIN_TUBE can be built now
 
 
 def test_a_complete_joint_needs_sheets_until_some_are_built_from_its_findings(repo, joint):

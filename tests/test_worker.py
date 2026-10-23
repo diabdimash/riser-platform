@@ -96,17 +96,20 @@ def test_a_second_pass_with_nothing_changed_does_nothing(repo, drive):
     assert len(repo.sheets) == sheets
 
 
-def test_a_joint_missing_a_type_gets_no_sheets(repo, drive):
-    """A partial set writes "not inspected, condition 5" for whatever was not
-    photographed — a finding, not a blank. Better to wait for the last photo."""
+def test_a_joint_missing_a_type_gets_only_its_whole_sides_sheet(repo, drive):
+    """A sheet from half a side writes "not inspected, condition 5" for
+    whatever was not photographed: a finding, not a blank. So the box side,
+    whole, gets its sheet; the pin side, missing RH PIN, and MAIN_TUBE, which
+    needs it, wait. Nothing is approved until every sheet is there."""
     project = _project(repo, drive)
     photograph(drive, project, types=("BOX", "PIN", "RH BOX"))
 
     run = run_project(repo, drive, ByWidth(), project.id)
 
     assert run.extracted == 3
-    assert run.generated == 0
-    assert repo.sheets == []
+    assert run.generated == 1
+    assert [s.type for s in repo.sheets] == ["BOX"]
+    assert all(s.approved_at is None for s in repo.sheets)
 
 
 def test_the_last_photo_arriving_completes_the_joint(repo, drive):
@@ -278,7 +281,9 @@ def test_a_pass_spends_no_more_than_its_cap_and_the_next_one_continues(repo, dri
 
     first = run_project(repo, drive, model, project.id, max_extractions=3)
     assert first.extracted == 3 and model.calls == 3
-    assert first.generated == 0  # the fourth type has not been read
+    # BOX, PIN, RH BOX read: the box side's sheet; the pin side waits.
+    assert first.generated == 1
+    assert [s.type for s in repo.sheets] == ["BOX"]
 
     second = run_project(repo, drive, model, project.id, max_extractions=3)
     assert second.extracted == 1

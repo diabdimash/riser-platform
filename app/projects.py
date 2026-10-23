@@ -228,6 +228,37 @@ def switch_folder(repo: Repository, drive, project_id: str, folder: str, operato
     return found
 
 
+def remove_joint(repo: Repository, project_id: str, short_number: str, operator_id: str):
+    """Take a joint out of the project after its folder was removed on purpose.
+
+    Only once its folder is gone from Drive: while it is there, the next
+    check would find it again. Nothing is deleted. The joint leaves the
+    dashboard, the counts, the reading queue and Merit; its history stays,
+    the one record Drive cannot give back (ADR-0008), and a folder of its
+    name coming back brings it back with it.
+    """
+    checked_access(repo, project_id, operator_id, "admin")
+    joint = repo.find_joint(project_id, short_number)
+    if joint is None:
+        raise ValueError(f"No joint {short_number} in this project.")
+    if not joint.folder_missing:
+        raise ValueError(
+            f"{short_number}'s folder is still in Drive. Delete or move the folder first; "
+            "then the joint can be taken out of the project."
+        )
+    with repo.transaction():
+        repo.set_joint_removed(joint.id, True)
+        repo.add_audit(
+            event="joint.removed",
+            actor="operator",
+            project_id=project_id,
+            joint_id=joint.id,
+            operator_id=operator_id,
+            detail={"short_number": short_number, "serial_number": joint.serial_number},
+        )
+    return joint
+
+
 # ---------------------------------------------------------------------------
 # Settings (project admins)
 # ---------------------------------------------------------------------------

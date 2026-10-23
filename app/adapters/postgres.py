@@ -175,6 +175,15 @@ class PostgresRepository:
     def _project(r) -> Project:
         return Project(str(r[0]), r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8])
 
+    _JOINT_COLUMNS = (
+        "id, project_id, short_number, serial_number, drive_folder_id, drive_folder_name, "
+        "folder_missing_at is not null, removed_at is not null"
+    )
+
+    @staticmethod
+    def _joint(r) -> Joint:
+        return Joint(str(r[0]), str(r[1]), r[2], r[3], r[4], r[5], r[6], r[7])
+
     def get_project(self, project_id: str) -> Project | None:
         with self._conn() as con:
             row = con.execute(
@@ -195,12 +204,11 @@ class PostgresRepository:
                 values (%s, %s)
                 on conflict (project_id, short_number)
                     do update set short_number = excluded.short_number
-                returning id, project_id, short_number, serial_number, drive_folder_id,
-                          drive_folder_name
-                """,
+                returning """
+                + self._JOINT_COLUMNS,
                 (project_id, short_number),
             ).fetchone()
-        return Joint(str(row[0]), str(row[1]), row[2], row[3], row[4], row[5])
+        return self._joint(row)
 
     def project_access(self, project_id, operator_id):
         with self._conn() as con:
@@ -283,8 +291,10 @@ class PostgresRepository:
                 join photo p on p.id = e.photo_id
                 join joint j on j.id = p.joint_id
                 where j.project_id = %s
+                  and j.removed_at is null
                   and p.type is not null
                   and p.removed_at is null
+                  and p.set_aside_at is null
                 order by p.joint_id, p.type, e.created_at desc, e.version desc
                 """,
                 (project_id,),
@@ -503,8 +513,9 @@ class PostgresRepository:
             rows = con.execute(
                 """
                 with j as (
-                    select id, short_number, serial_number, drive_folder_name
-                    from joint where project_id = %s
+                    select id, short_number, serial_number, drive_folder_name,
+                           folder_missing_at is not null as folder_missing
+                    from joint where project_id = %s and removed_at is null
                 ),
                 ph as (
                     select p.joint_id,
@@ -516,10 +527,24 @@ class PostgresRepository:
                 + _HAS_READING
                 + " and not "
                 + _READ_AT_CURRENT
-                + """) as photos_replaced
+                + """) as photos_replaced,
+                           count(*) filter (where p.type is null and """
+                + _HAS_READING
+                + """) as untyped
                     from photo p join j on j.id = p.joint_id
-                    where p.removed_at is null
+                    where p.removed_at is null and p.set_aside_at is null
                     group by p.joint_id
+                ),
+                dup as (
+                    select joint_id, array_agg(type order by type) as types
+                    from (
+                        select p.joint_id, p.type::text as type
+                        from photo p join j on j.id = p.joint_id
+                        where p.removed_at is null and p.set_aside_at is null
+                          and p.type is not null
+                        group by p.joint_id, p.type having count(*) > 1
+                    ) t
+                    group by joint_id
                 ),
                 latest as (
                     select distinct on (p.joint_id, p.type)
@@ -528,6 +553,7 @@ class PostgresRepository:
                     join photo p on p.id = e.photo_id
                     join j on j.id = p.joint_id
                     where p.type is not null and p.removed_at is null
+                      and p.set_aside_at is null
                     order by p.joint_id, p.type, e.created_at desc, e.version desc
                 ),
                 scored as (
@@ -590,8 +616,10 @@ class PostgresRepository:
                        coalesce(shagg.types, '{}'), coalesce(shagg.all_approved, false),
                        mu.status, cl.operator_id, cl.email,
                        coalesce(ph.photos_replaced, 0),
-                       j.drive_folder_name, coalesce(shagg.old_number, false)
+                       j.drive_folder_name, coalesce(shagg.old_number, false),
+                       coalesce(dup.types, '{}'), coalesce(ph.untyped, 0), j.folder_missing
                 from j
+                left join dup on dup.joint_id = j.id
                 left join ph on ph.joint_id = j.id
                 left join lat on lat.joint_id = j.id
                 left join shagg on shagg.joint_id = j.id
@@ -621,6 +649,9 @@ class PostgresRepository:
                 photos_replaced=r[15],
                 folder_name=r[16],
                 sheets_old_number=r[17],
+                duplicate_types=tuple(r[18]),
+                untyped=r[19],
+                folder_missing=r[20],
             )
             for r in rows
         ]
@@ -678,33 +709,38 @@ class PostgresRepository:
 
     def find_joint(self, project_id, short_number) -> Joint | None:
         with self._conn() as con:
+            # A joint taken out of the project is not found by its number.
             row = con.execute(
-                "select id, project_id, short_number, serial_number, drive_folder_id, "
-                "       drive_folder_name from joint "
-                "where project_id = %s and short_number = %s",
+                f"select {self._JOINT_COLUMNS} from joint "
+                "where project_id = %s and short_number = %s and removed_at is null",
                 (project_id, short_number),
             ).fetchone()
-        return Joint(str(row[0]), str(row[1]), row[2], row[3], row[4], row[5]) if row else None
+        return self._joint(row) if row else None
 
     def get_joint(self, joint_id) -> Joint | None:
         with self._conn() as con:
             row = con.execute(
-                "select id, project_id, short_number, serial_number, drive_folder_id, "
-                "       drive_folder_name from joint where id = %s",
-                (joint_id,),
+                f"select {self._JOINT_COLUMNS} from joint where id = %s", (joint_id,)
             ).fetchone()
-        return Joint(str(row[0]), str(row[1]), row[2], row[3], row[4], row[5]) if row else None
+        return self._joint(row) if row else None
 
     def photos_for(self, joint_id) -> list:
         with self._conn() as con:
             rows = con.execute(
                 "select id, joint_id, filename, drive_file_id, type::text, "
-                "       drive_version "
+                "       drive_version, set_aside_at is not null "
                 "from photo where joint_id = %s and removed_at is null "
                 "order by first_seen_at",
                 (joint_id,),
             ).fetchall()
-        return [Photo(str(r[0]), str(r[1]), r[2], r[3], r[4], r[5]) for r in rows]
+        return [Photo(str(r[0]), str(r[1]), r[2], r[3], r[4], r[5], set_aside=r[6]) for r in rows]
+
+    def set_photo_aside(self, photo_id, aside) -> None:
+        with self._conn() as con:
+            con.execute(
+                "update photo set set_aside_at = case when %s then now() end where id = %s",
+                (aside, photo_id),
+            )
 
     def set_joint_folder(self, joint_id, folder_id, folder_name=None) -> None:
         with self._conn() as con:
@@ -732,15 +768,28 @@ class PostgresRepository:
                 "update joint set short_number = %s where id = %s", (short_number, joint_id)
             )
 
-    def list_joints(self, project_id: str) -> list:
+    def list_joints(self, project_id: str, include_removed: bool = False) -> list:
         with self._conn() as con:
             rows = con.execute(
-                "select id, project_id, short_number, serial_number, drive_folder_id, "
-                "       drive_folder_name from joint where project_id = %s "
-                "order by short_number",
-                (project_id,),
+                f"select {self._JOINT_COLUMNS} from joint where project_id = %s "
+                "and (%s or removed_at is null) order by short_number",
+                (project_id, include_removed),
             ).fetchall()
-        return [Joint(str(r[0]), str(r[1]), r[2], r[3], r[4], r[5]) for r in rows]
+        return [self._joint(r) for r in rows]
+
+    def set_joint_folder_missing(self, joint_id, missing) -> None:
+        with self._conn() as con:
+            con.execute(
+                "update joint set folder_missing_at = case when %s then now() end where id = %s",
+                (missing, joint_id),
+            )
+
+    def set_joint_removed(self, joint_id, removed) -> None:
+        with self._conn() as con:
+            con.execute(
+                "update joint set removed_at = case when %s then now() end where id = %s",
+                (removed, joint_id),
+            )
 
     # -- claims -------------------------------------------------------------
 
@@ -916,6 +965,7 @@ class PostgresRepository:
                 where p.joint_id = %s
                   and p.type is not null
                   and p.removed_at is null
+                  and p.set_aside_at is null
                 order by p.type, e.created_at desc, e.version desc
                 """,
                 (joint_id,),
@@ -1018,7 +1068,9 @@ class PostgresRepository:
                 from photo p
                 join joint j on j.id = p.joint_id
                 where j.project_id = %s
+                  and j.removed_at is null
                   and p.removed_at is null
+                  and p.set_aside_at is null
                   and not """
                 + _READ_AT_CURRENT
                 + """
@@ -1076,12 +1128,21 @@ class PostgresRepository:
                 select p.last_reconciled_at, p.reconcile_error,
                        (select a.occurred_at from audit_entry a
                          where a.project_id = p.id and a.event = 'project.reconciled'
-                         order by a.occurred_at desc limit 1)
+                         order by a.occurred_at desc limit 1),
+                       p.loose_photos
                 from project p where p.id = %s
                 """,
                 (project_id,),
             ).fetchone()
-        return ProjectSync(*row) if row else ProjectSync()
+        if row is None:
+            return ProjectSync()
+        return ProjectSync(row[0], row[1], row[2], tuple(row[3] or ()))
+
+    def set_project_loose_photos(self, project_id, names) -> None:
+        with self._conn() as con:
+            con.execute(
+                "update project set loose_photos = %s where id = %s", (list(names), project_id)
+            )
 
     def get_photo(self, photo_id) -> Photo | None:
         with self._conn() as con:

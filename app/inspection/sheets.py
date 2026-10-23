@@ -18,7 +18,7 @@ from lib.riser_model import IncompleteRiserModel, UnknownRiserModel, get_riser_m
 
 from ..access import ProjectNotFound
 from ..repository import Repository
-from .joint import JointRecord, joint_for_editing
+from .joint import SHEET_INPUTS, JointRecord, joint_for_editing
 from .serialization import extraction_from_dict
 
 SHEETS_SUBFOLDER = "spreadsheets"
@@ -94,7 +94,8 @@ def generate_sheets(
         raise ProjectNotFound(project_id)
 
     joint = repo.get_or_create_joint(project_id, short_number)
-    stored = repo.latest_extractions(joint.id)
+    record = JointRecord(repo, joint)
+    stored = record.latest
 
     if not stored:
         return GenerationResult(written=[], errors=["No findings recorded for this joint."])
@@ -106,6 +107,14 @@ def generate_sheets(
         get_riser_model(project.riser_model)
     except (UnknownRiserModel, IncompleteRiserModel) as e:
         return GenerationResult(written=[], errors=[f"Riser model: {e}"])
+
+    # A side's sheet once both its photos are read; MAIN_TUBE once both RH
+    # photos are. Only those photos go in, so nothing is half filled.
+    buildable = record.buildable_sheets
+    if not buildable:
+        return GenerationResult(written=[], errors=[_not_buildable(record)])
+    inputs = {t for sheet in buildable for t in SHEET_INPUTS[sheet]}
+    stored = {t: rec for t, rec in stored.items() if t in inputs}
 
     by_type = {ptype: extraction_from_dict(rec.findings) for ptype, rec in stored.items()}
     built_from = [
@@ -133,7 +142,7 @@ def generate_sheets(
         # visible and fixable. A row without its file is a lie the audit trail
         # then repeats.
         uploaded = []
-        for written in result.written:
+        for written in (w for w in result.written if w.sheet_type in buildable):
             content = written.path.read_bytes()
             drive_file_id = None
             if folder_id is not None:
@@ -180,26 +189,34 @@ def generate_sheets(
     return GenerationResult(written=produced, errors=result.errors)
 
 
+def _not_buildable(record: JointRecord) -> str:
+    if record.duplicate_types:
+        return (
+            f"Two photos are read as {' and '.join(record.duplicate_types)}: choose the one "
+            "that counts first."
+        )
+    return (
+        "A sheet needs both photos of a side read (BOX and RH BOX, or PIN and RH PIN); "
+        "missing " + ", ".join(record.missing_types) + "."
+    )
+
+
 def rebuild_sheets(
     repo: Repository, project_id: str, short_number: str, operator_id: str, drive=None
 ):
     """Build the joint's sheets again from its current findings, on request."""
     record = joint_for_editing(repo, project_id, short_number, operator_id)
-    if not record.complete:
-        raise ValueError(
-            "Sheets need all four photo types read; missing "
-            + ", ".join(record.missing_types)
-            + "."
-        )
+    if not record.buildable_sheets:
+        raise ValueError(_not_buildable(record))
     return generate_sheets(repo, project_id, short_number, operator_id=operator_id, drive=drive)
 
 
 def rebuild_if_complete(repo: Repository, joint, operator_id: str | None = None, drive=None):
-    """After a change: rebuild the joint's sheets if all four types are read.
+    """After a change: rebuild the joint's sheets if any can be built.
 
-    None if they are not, which is not a failure — sheets wait for the rest.
+    None if none can, which is not a failure — sheets wait for the rest.
     """
-    if not JointRecord(repo, joint).complete:
+    if not JointRecord(repo, joint).buildable_sheets:
         return None
     return generate_sheets(
         repo, joint.project_id, joint.short_number, operator_id=operator_id, drive=drive

@@ -313,6 +313,40 @@ def _rename_held(at, who, detail):
     return entry
 
 
+def _folder_gone(at, who, detail):
+    entry = _entry(at, "drive", "Drive", "no longer holds the joint's folder in the project")
+    entry["tag"] = ("folder gone", "bad")
+    entry["note"] = (
+        "Deleted, in the trash, or moved elsewhere. Photos, findings and sheets are kept."
+    )
+    return entry
+
+
+def _folder_back(at, who, detail):
+    back = "the joint is back in the project" if detail.get("was_removed") else "flag cleared"
+    return _entry(at, "drive", "Drive", f"has the joint's folder again · {back}")
+
+
+def _photo_chosen(at, who, detail):
+    entry = _entry(
+        at,
+        "edit",
+        who or "Someone",
+        f"chose {detail.get('filename')} as the {detail.get('photo_type')} photo",
+    )
+    aside = detail.get("set_aside") or []
+    if aside:
+        entry["note"] = "Set aside, still in Drive: " + ", ".join(aside)
+    return entry
+
+
+def _joint_removed(at, who, detail):
+    entry = _entry(at, "drive", who or "Someone", "took the joint out of the project")
+    entry["note"] = "Its folder was removed from Drive. This history is kept."
+    entry["tag"] = ("removed", "bad")
+    return entry
+
+
 def _upload_started(at, who, detail):
     entry = _entry(at, "merit", who or "System", "started the upload to Merit")
     if detail.get("forced"):
@@ -356,6 +390,10 @@ _DESCRIBE = {
     "photo.moved": _moved,
     "joint.renamed": _renamed_joint,
     "joint.rename_held": _rename_held,
+    "joint.folder_gone": _folder_gone,
+    "joint.folder_back": _folder_back,
+    "photo.chosen": _photo_chosen,
+    "joint.removed": _joint_removed,
     "merit.upload_started": _upload_started,
     "merit.inspection_created": _inspection_created,
     "merit.uploaded": _uploaded,

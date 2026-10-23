@@ -239,6 +239,13 @@ def describe(entry: dict) -> str:
         "project.member_removed": "Removed someone from the project",
         "project.drive_folder_changed": f"Pointed the project at the Drive folder {d.get('folder_name')}",
         "joint.renamed": f"Joint folder renamed in Drive from {d.get('from')} to {d.get('to')}",
+        "joint.folder_gone": "Joint folder gone from Drive; the joint is kept and flagged",
+        "joint.folder_back": "Joint folder back in Drive",
+        "joint.removed": f"Took {d.get('short_number')} out of the project; its history is kept",
+        "photo.chosen": (
+            f"Chose {d.get('filename')} as the {d.get('photo_type')} photo; "
+            f"set aside {', '.join(d.get('set_aside') or []) or 'none'}"
+        ),
         "joint.rename_held": (
             f"Joint folder renamed in Drive to {d.get('to')}; not applied, waiting for a person"
         ),

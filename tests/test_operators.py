@@ -317,6 +317,7 @@ def test_editing_a_photo_type_with_no_findings_is_rejected(client, project):
 def test_generated_sheets_use_the_edited_findings(client, project):
     """The point of the whole review step."""
     _seed(client, project, condition=3)
+    _seed(client, project, "RH BOX")  # the box side, whole: its sheet can be built
     edited = {
         "photo_type": "BOX",
         "findings": [

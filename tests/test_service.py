@@ -160,15 +160,29 @@ def test_generation_uses_the_latest_version(repo, project):
 # ---------------------------------------------------------------------------
 
 
-def test_generating_sheets_from_stored_findings(repo, project):
-    fake = FakeVisionExtractor([_canned("BOX"), _canned("PIN", component="C", condition=2)])
+def _box_side(repo, project):
+    """Both of the box side's photos read: enough for its sheet."""
+    fake = FakeVisionExtractor([_canned("BOX"), _canned("RH BOX", component="C", condition=2)])
     extract_photo(repo, fake, project.id, SHORT, _img(), filename="a.jpg")
     extract_photo(repo, fake, project.id, SHORT, _img(), filename="b.jpg")
+
+
+def test_generating_sheets_from_stored_findings(repo, project):
+    fake = FakeVisionExtractor(
+        [
+            _canned("BOX"),
+            _canned("RH BOX", component="C", condition=2),
+            _canned("PIN", component="C", condition=2),
+            _canned("RH PIN", component="C", condition=2),
+        ]
+    )
+    for name in ("a.jpg", "b.jpg", "c.jpg", "d.jpg"):
+        extract_photo(repo, fake, project.id, SHORT, _img(), filename=name)
 
     result = generate_sheets(repo, project.id, SHORT)
 
     assert result.errors == []
-    assert {s.sheet_type for s in result.written} == {"BOX", "PIN"}
+    assert {s.sheet_type for s in result.written} == {"BOX", "PIN", "MAIN_TUBE"}
     for sheet in result.written:
         assert sheet.content[:2] == b"PK"  # a real xlsx is a zip
         assert len(sheet.content_hash) == 64  # sha256 hex
@@ -176,7 +190,7 @@ def test_generating_sheets_from_stored_findings(repo, project):
 
     # Each sheet is recorded with what it was built from, so it can be traced
     # back to the findings that produced it.
-    assert len(repo.sheets) == 2
+    assert len(repo.sheets) == 3
     assert all(s.built_from for s in repo.sheets)
     assert all(s.generated_by == "system" for s in repo.sheets)
 
@@ -189,8 +203,7 @@ def test_a_joint_with_no_findings_reports_rather_than_raises(repo, project):
 
 
 def test_generation_is_attributed_to_the_operator_when_one_asked(repo, project):
-    fake = FakeVisionExtractor([_canned("BOX")])
-    extract_photo(repo, fake, project.id, SHORT, _img())
+    _box_side(repo, project)
 
     generate_sheets(repo, project.id, SHORT, operator_id="op-7")
 
@@ -300,9 +313,7 @@ def test_generated_sheets_are_filed_into_the_project_folder(repo):
     drive = FakeDrive()
     root = drive.add_folder("Rig A")
     project = repo.create_project("Rig A", "HMF", drive_folder_id=root)
-
-    fake = FakeVisionExtractor([_canned("BOX")])
-    extract_photo(repo, fake, project.id, SHORT, _img())
+    _box_side(repo, project)
 
     result = generate_sheets(repo, project.id, SHORT, drive=drive)
 
@@ -326,9 +337,7 @@ def test_regenerating_replaces_the_file_rather_than_adding_another(repo):
     drive = FakeDrive()
     root = drive.add_folder("Rig A")
     project = repo.create_project("Rig A", "HMF", drive_folder_id=root)
-
-    fake = FakeVisionExtractor([_canned("BOX")])
-    extract_photo(repo, fake, project.id, SHORT, _img())
+    _box_side(repo, project)
 
     first = generate_sheets(repo, project.id, SHORT, drive=drive)
     second = generate_sheets(repo, project.id, SHORT, drive=drive)
@@ -347,8 +356,7 @@ def test_regenerating_replaces_the_file_rather_than_adding_another(repo):
 
 def test_generation_without_drive_still_returns_the_bytes(repo, project):
     """Phase 1 behaviour survives: no Drive configured is not an error."""
-    fake = FakeVisionExtractor([_canned("BOX")])
-    extract_photo(repo, fake, project.id, SHORT, _img())
+    _box_side(repo, project)
 
     result = generate_sheets(repo, project.id, SHORT)
 

@@ -174,6 +174,9 @@ def _autonomous_gate(repo, project, record, run) -> None:
     """Earned autonomy is not blanket autonomy: a joint the model was unsure
     about still goes to a person (ADR-0009)."""
     joint = record.joint
+    if JointRecord(repo, joint).missing_sheets:
+        # One side done: approval, by anyone, waits for the whole joint.
+        return
     warnings = record.warnings()
     if warnings:
         run.flagged += 1
@@ -236,7 +239,7 @@ def run_joints(
         _read_joints(repo, drive, extractor, project, joints, operator_id, run, max_extractions)
     for joint in joints:
         record = JointRecord(repo, joint)
-        if record.locked or not record.complete or (read and not record.needs_sheets()):
+        if record.locked or not record.buildable_sheets or (read and not record.needs_sheets()):
             continue
         try:
             outcome = generate_sheets(

@@ -52,6 +52,7 @@ class InMemoryRepository:
         self.joint_seen: dict = {}  # (operator_id, joint_id) -> seen_at
         self.notice_cleared: dict = {}  # operator_id -> cleared_at
         self.drive_checks: set = set()  # projects claimed for a Drive check
+        self.loose_photos: dict = {}  # project_id -> names
         self._in_transaction = False
         self._n = 0
         self._last_now = datetime.min.replace(tzinfo=UTC)
@@ -280,8 +281,13 @@ class InMemoryRepository:
             photos = [
                 p
                 for p in self.photos.values()
-                if p.joint_id == joint.id and p.id not in self.removed_photos
+                if p.joint_id == joint.id and p.id not in self.removed_photos and not p.set_aside
             ]
+            typed: dict = {}
+            for p in photos:
+                if p.type:
+                    typed[p.type] = typed.get(p.type, 0) + 1
+            read_ids = {e.photo_id for e in self.extractions}
             latest = self.latest_extractions(joint.id)
             conditions = [
                 f.get("condition")
@@ -306,6 +312,9 @@ class InMemoryRepository:
                     short_number=joint.short_number,
                     serial_number=joint.serial_number,
                     folder_name=joint.drive_folder_name,
+                    duplicate_types=tuple(sorted(t for t, n in typed.items() if n > 1)),
+                    untyped=sum(1 for p in photos if not p.type and p.id in read_ids),
+                    folder_missing=joint.folder_missing,
                     sheets_old_number=any(
                         s.short_number not in (None, joint.short_number) for s in current.values()
                     ),
@@ -341,14 +350,27 @@ class InMemoryRepository:
         wanted = set(operator_ids)
         return {op: email for email, op in self.operators.items() if op in wanted}
 
-    def list_joints(self, project_id):
-        return [j for j in self.joints.values() if j.project_id == project_id]
+    def list_joints(self, project_id, include_removed=False):
+        return [
+            j
+            for j in self.joints.values()
+            if j.project_id == project_id and (include_removed or not j.removed)
+        ]
 
     def find_joint(self, project_id, short_number):
         for j in self.joints.values():
-            if j.project_id == project_id and j.short_number == short_number:
+            if j.project_id == project_id and j.short_number == short_number and not j.removed:
                 return j
         return None
+
+    def set_joint_folder_missing(self, joint_id, missing):
+        self.joints[joint_id] = replace(self.joints[joint_id], folder_missing=missing)
+
+    def set_joint_removed(self, joint_id, removed):
+        self.joints[joint_id] = replace(self.joints[joint_id], removed=removed)
+
+    def set_photo_aside(self, photo_id, aside):
+        self.photos[photo_id] = replace(self.photos[photo_id], set_aside=aside)
 
     def get_joint(self, joint_id):
         return self.joints.get(joint_id)
@@ -483,7 +505,10 @@ class InMemoryRepository:
         types = {
             p.id: p.type
             for p in self.photos.values()
-            if p.joint_id == joint_id and p.type and p.id not in self.removed_photos
+            if p.joint_id == joint_id
+            and p.type
+            and p.id not in self.removed_photos
+            and not p.set_aside
         }
         latest: dict = {}
         for order, rec in enumerate(self.extractions):
@@ -548,7 +573,15 @@ class InMemoryRepository:
             for e in self.audit
             if e.get("project_id") == project_id and e["event"] == "project.reconciled"
         ]
-        return ProjectSync(sync.get("at"), sync.get("error"), max(passes, default=None))
+        return ProjectSync(
+            sync.get("at"),
+            sync.get("error"),
+            max(passes, default=None),
+            tuple(self.loose_photos.get(project_id, ())),
+        )
+
+    def set_project_loose_photos(self, project_id, names):
+        self.loose_photos[project_id] = list(names)
 
     def get_photo(self, photo_id):
         return self.photos.get(photo_id)
@@ -661,13 +694,16 @@ class InMemoryRepository:
         }
 
     def pending_extraction(self, project_id):
-        joint_ids = {j.id for j in self.joints.values() if j.project_id == project_id}
+        joint_ids = {
+            j.id for j in self.joints.values() if j.project_id == project_id and not j.removed
+        }
         return [
             p.id
             for p in self.photos.values()
             if p.joint_id in joint_ids
             and not self._read_at_current(p.id)
             and p.id not in self.removed_photos
+            and not p.set_aside
         ]
 
     def _read_at_current(self, photo_id):

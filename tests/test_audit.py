@@ -91,8 +91,8 @@ def client(repo, drive):
     app.dependency_overrides.clear()
 
 
-def _seed(client, project, condition=3):
-    client.queue.append(_canned(condition=condition))
+def _seed(client, project, condition=3, photo_type="BOX"):
+    client.queue.append(_canned(photo_type, condition=condition))
     return client.post(
         f"/api/projects/{project.id}/joints/{SHORT}/photos",
         files={"file": ("p.png", _png(), "image/png")},
@@ -106,6 +106,7 @@ def _seed(client, project, condition=3):
 
 def test_the_history_answers_all_three_audit_questions(client, project, repo):
     _seed(client, project, condition=3)
+    _seed(client, project, photo_type="RH BOX")  # the box side, whole
 
     current = [
         v
@@ -137,7 +138,11 @@ def test_the_history_answers_all_three_audit_questions(client, project, repo):
 
     # 1. What the vision model originally reported — kept verbatim, and
     #    identifiable as the model's rather than anyone's revision of it.
-    original = [v for v in h["findings_versions"] if v["source"] == "vision_model"]
+    original = [
+        v
+        for v in h["findings_versions"]
+        if v["source"] == "vision_model" and v["photo_type"] == "BOX"
+    ]
     assert len(original) == 1
     assert original[0]["version"] == 1
     assert original[0]["has_raw_response"] is True
@@ -155,14 +160,17 @@ def test_the_history_answers_all_three_audit_questions(client, project, repo):
     # An operator revises an interpretation; they do not produce a new reading.
     assert edits[0]["has_raw_response"] is False
 
-    # 3. Exactly which spreadsheet was produced, by hash.
-    assert len(h["sheets"]) == 1
-    assert len(h["sheets"][0]["content_hash"]) == 64
-    assert h["sheets"][0]["drive_file_id"] is not None
+    # 3. Exactly which spreadsheet was produced, by hash. The edit rebuilt
+    #    the box side's sheet (the side is whole), and the request built it
+    #    again: each one is on record.
+    assert [s["type"] for s in h["sheets"]] == ["BOX", "BOX"]
+    assert all(len(s["content_hash"]) == 64 for s in h["sheets"])
+    assert all(s["drive_file_id"] is not None for s in h["sheets"])
 
 
 def test_a_sheet_can_be_traced_back_to_the_findings_it_was_built_from(client, project):
     _seed(client, project)
+    _seed(client, project, photo_type="RH BOX")  # the box side, whole
     client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets")
 
     h = client.get(f"/api/projects/{project.id}/joints/{SHORT}/history").json()
@@ -180,6 +188,7 @@ def test_the_recorded_hash_identifies_the_file_in_drive(client, project, drive):
     import hashlib
 
     _seed(client, project)
+    _seed(client, project, photo_type="RH BOX")  # the box side, whole
     client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets")
 
     sheet = client.get(f"/api/projects/{project.id}/joints/{SHORT}/history").json()["sheets"][0]

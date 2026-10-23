@@ -168,8 +168,9 @@ def test_a_file_that_is_not_an_image_is_rejected_without_calling_the_model(clien
 
 
 def test_generating_sheets_returns_a_zip_of_real_spreadsheets(client, project):
+    # One side done, both of its photos: its sheet, and only its sheet.
     _upload(client, project, "BOX")
-    _upload(client, project, "PIN", component="C", condition=2)
+    _upload(client, project, "RH BOX", component="C", condition=2)
 
     r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets")
 
@@ -178,15 +179,27 @@ def test_generating_sheets_returns_a_zip_of_real_spreadsheets(client, project):
 
     with zipfile.ZipFile(io.BytesIO(r.content)) as z:
         names = z.namelist()
-        assert sorted(names) == [f"BOX_{SHORT}.xlsx", f"PIN_{SHORT}.xlsx"]
+        assert sorted(names) == [f"BOX_{SHORT}.xlsx"]
         for n in names:
             assert z.read(n)[:2] == b"PK"  # each entry is itself an xlsx
 
     # The hashes of what was sent travel with the response, so a caller can
     # record exactly what it received without opening the archive.
     hashes = dict(p.split("=") for p in r.headers["x-sheet-hashes"].split(","))
-    assert set(hashes) == {"BOX", "PIN"}
+    assert set(hashes) == {"BOX"}
     assert all(len(h) == 64 for h in hashes.values())
+
+
+def test_half_a_side_builds_no_sheet(client, project):
+    """A BOX photo without its RH BOX would make a sheet that reads the
+    missing photo's components as findings: it waits for the pair."""
+    _upload(client, project, "BOX")
+    _upload(client, project, "PIN", component="C", condition=2)
+
+    r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets")
+
+    assert r.status_code == 422
+    assert "both photos of a side" in str(r.json()["detail"])
 
 
 def test_generating_with_no_findings_explains_why(client, project):
@@ -201,6 +214,7 @@ def test_the_hash_in_the_header_matches_the_bytes_delivered(client, project):
     import hashlib
 
     _upload(client, project, "BOX")
+    _upload(client, project, "RH BOX")
     r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets")
 
     hashes = dict(p.split("=") for p in r.headers["x-sheet-hashes"].split(","))
@@ -270,15 +284,15 @@ def test_the_whole_loop_through_http(client, project, drive):
     """
     import hashlib
 
-    _upload(client, project, "BOX")
-    _upload(client, project, "PIN", component="C", condition=2)
+    for photo_type in ("BOX", "RH BOX", "PIN", "RH PIN"):
+        _upload(client, project, photo_type, component="C", condition=2)
 
     r = client.post(f"/api/projects/{project.id}/joints/{SHORT}/sheets")
     assert r.status_code == 200
 
     filed = dict(p.split("=") for p in r.headers["x-sheet-drive-ids"].split(","))
     hashes = dict(p.split("=") for p in r.headers["x-sheet-hashes"].split(","))
-    assert set(filed) == {"BOX", "PIN"}
+    assert set(filed) == {"BOX", "PIN", "MAIN_TUBE"}
 
     with zipfile.ZipFile(io.BytesIO(r.content)) as z:
         for sheet_type, drive_id in filed.items():

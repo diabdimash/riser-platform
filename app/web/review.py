@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -21,6 +21,7 @@ from .. import merit, notices, projects
 from ..access import Operator, role_allows
 from ..deps import get_drive, get_extractor, get_merit, get_repository
 from ..drive_sync import check_joint_drive
+from ..inspection.choice import choose_photo
 from ..inspection.corrections import (
     assign_type,
     correct_joint,
@@ -751,6 +752,56 @@ def rebuild(
     except (JointLocked, ValueError) as e:
         return _back(project_id, short_number, shown_type, error=str(e))
     return _back(project_id, short_number, shown_type, notice=_rebuilt(generation))
+
+
+@router.post("/projects/{project_id}/joints/{short_number}/photos/{photo_id}/choose")
+def choose(
+    project_id: str,
+    short_number: str,
+    photo_id: str,
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+    drive=Depends(get_drive),
+    _=Depends(same_origin),
+):
+    """Two photos of one type: this one counts, the other is set aside."""
+    require_page_role(repo, project_id, operator, "editor")
+    try:
+        photo = choose_photo(repo, project_id, short_number, photo_id, operator.id, drive=drive)
+    except JointNotFound:
+        raise PageNotFound() from None
+    except (JointLocked, ValueError) as e:
+        return _back(project_id, short_number, None, error=str(e))
+    return _back(
+        project_id,
+        short_number,
+        photo.type,
+        notice=f"{photo.filename} is the {photo.type} photo now; the other is set aside.",
+    )
+
+
+@router.post("/projects/{project_id}/joints/{short_number}/remove")
+def remove(
+    project_id: str,
+    short_number: str,
+    operator: Operator = Depends(web_operator),
+    repo: Repository = Depends(get_repository),
+    _=Depends(same_origin),
+):
+    """A joint whose folder was removed from Drive on purpose: out of the
+    project, its history kept."""
+    require_page_role(repo, project_id, operator, "admin")
+    try:
+        projects.remove_joint(repo, project_id, short_number, operator.id)
+    except ValueError as e:
+        return _back(project_id, short_number, None, error=str(e))
+    query = urlencode(
+        {
+            "notice": f"{short_number} is out of the project. Its history is kept; if its "
+            "folder comes back to Drive, so does the joint."
+        }
+    )
+    return RedirectResponse(f"/projects/{project_id}?{query}", status_code=303)
 
 
 @router.post("/projects/{project_id}/joints/{short_number}/restore/{extraction_id}")

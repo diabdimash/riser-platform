@@ -25,6 +25,15 @@ PHOTO_TYPES = ("BOX", "PIN", "RH BOX", "RH PIN")
 # from. merit.py maps each to its layout.
 INSPECTION_SHEETS = ("BOX", "PIN", "MAIN_TUBE")
 
+# The photos each sheet is filled from (lib.joint.process_joint): a side's
+# sheet from both of that side's photos, MAIN_TUBE from both RH photos. A
+# side can be done days before the other: its sheet need not wait.
+SHEET_INPUTS = {
+    "BOX": ("BOX", "RH BOX"),
+    "PIN": ("PIN", "RH PIN"),
+    "MAIN_TUBE": ("RH BOX", "RH PIN"),
+}
+
 
 def normalise_photo_type(raw) -> str | None:
     """The vision model's type marker, in the one spelling the system uses.
@@ -231,20 +240,54 @@ class JointRecord:
     def current_ids(self) -> set:
         return {rec.id for rec in self.latest.values()}
 
+    @property
+    def duplicate_types(self) -> list:
+        """Types with two or more photos counting: a person picks the one.
+        Until then the sheets those photos feed wait."""
+        seen: dict = {}
+        for p in self.photos.values():
+            if p.type and not p.set_aside:
+                seen[p.type] = seen.get(p.type, 0) + 1
+        return sorted(t for t, n in seen.items() if n > 1)
+
+    @property
+    def buildable_sheets(self) -> list:
+        """Sheets whose photos are all read, and none waiting for a choice."""
+        waiting = set(self.duplicate_types)
+        return [
+            t
+            for t in INSPECTION_SHEETS
+            if all(p in self.latest and p not in waiting for p in SHEET_INPUTS[t])
+        ]
+
     def _other_number(self, sheet) -> bool:
         """Built for the number the joint had before its folder was renamed:
         the number printed on it and in its file name is not this joint's."""
         return sheet.short_number not in (None, self.joint.short_number)
 
+    def _current(self, sheet) -> bool:
+        """Built from the findings its own photos have now, for this number.
+
+        Compared on the sheet's own photos only: the box side's sheet is not
+        out of date because the pin side arrived. By extraction id, not
+        timestamp or version: ids involve no clock, and unlike a version —
+        which counts per photo — cannot collide when a type's photo is
+        replaced by another whose first extraction is also version 1.
+        """
+        inputs = SHEET_INPUTS.get(sheet.type, PHOTO_TYPES)
+        built = {
+            (b.get("photo_type"), b.get("extraction_id"))
+            for b in (sheet.built_from or [])
+            if b.get("photo_type") in inputs
+        }
+        now = {(t, self.latest[t].id) for t in inputs if t in self.latest}
+        return built == now and not self._other_number(sheet)
+
     @property
     def sheets_stale(self) -> bool:
         """Sheets exist, and one was built from findings that have changed,
         or for the joint's old number."""
-        return bool(self.sheets) and any(
-            {b.get("extraction_id") for b in (s.built_from or [])} != self.current_ids
-            or self._other_number(s)
-            for s in self.sheets.values()
-        )
+        return any(not self._current(s) for s in self.sheets.values())
 
     @property
     def sheets_for_old_number(self) -> bool:
@@ -252,21 +295,11 @@ class JointRecord:
         return any(self._other_number(s) for s in self.sheets.values())
 
     def needs_sheets(self) -> bool:
-        """Complete, and no sheet was ever built from exactly these findings,
-        for this number.
-
-        Compared by extraction id, not timestamp or version: ids involve no
-        clock, and unlike a version — which counts per photo — cannot
-        collide when a type's photo is replaced by another whose first
-        extraction is also version 1.
-        """
-        if not self.complete:
-            return False
-        current = {(t, rec.id) for t, rec in self.latest.items()}
-        return not any(
-            {(b.get("photo_type"), b.get("extraction_id")) for b in (s.built_from or [])} == current
-            and not self._other_number(s)
-            for s in self.all_sheets
+        """Some sheet could be built and none was ever built from exactly
+        its photos' current findings, for this number."""
+        return any(
+            not any(s.type == t and self._current(s) for s in self.all_sheets)
+            for t in self.buildable_sheets
         )
 
     def warnings(self) -> list:
@@ -347,6 +380,7 @@ JOINT_STATUSES = (
     "photo_replaced",
     "approved",
     "sheets_ready",
+    "side_done",
     "read",
     "reading",
     "found",
@@ -372,8 +406,12 @@ def joint_status(o) -> str:
         return "photo_replaced"
     if o.all_approved and set(INSPECTION_SHEETS) <= set(o.sheet_types):
         return "approved"
-    if o.sheet_types:
+    if set(INSPECTION_SHEETS) <= set(o.sheet_types):
         return "sheets_ready"
+    if o.sheet_types:
+        # One side's sheet built, the other side to come. Approval waits
+        # for the whole joint.
+        return "side_done"
     if o.photos and o.photos_read == o.photos:
         return "read"
     if o.photos_read:
@@ -420,16 +458,24 @@ def needs_attention(row: dict) -> bool:
     """Whether a person should look at this joint before anything moves on.
 
     A failed or unresolved upload; a photo replaced after it was read;
-    sheets built from findings that carry
-    warnings; or every photo read and still a type missing — which means a
-    photo's type was misread, and nothing more will happen on its own. And
-    after a folder rename: one that waits for a person, or sheets that still
-    print the old number.
+    sheets built from findings that carry warnings; its folder gone from
+    Drive; two photos counting as one type; after a folder rename, one that
+    waits for a person, or sheets that still print the old number. And every
+    photo read with something off: a photo whose type was not found, or half
+    a side (one of a side's two photos), which means a photo was misread or
+    is missing. One whole side with the other not photographed yet is not a
+    problem: that side is often inspected days later.
     """
+    if row.get("folder_missing") or row.get("duplicate_types"):
+        return True
     if row.get("rename_waiting") or row.get("sheets_old_number"):
         return True
     if row["status"] in ("upload_failed", "upload_pending", "photo_replaced"):
         return True
     if row["status"] == "sheets_ready" and row["warning_count"]:
         return True
-    return row["status"] == "read" and len(row["photo_types"]) < len(PHOTO_TYPES)
+    if row["status"] not in ("read", "side_done"):
+        return False
+    types = set(row["photo_types"])
+    half_a_side = any(len(types & set(side)) == 1 for _, side, _ in SIDES)
+    return half_a_side or bool(row.get("untyped"))

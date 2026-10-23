@@ -233,10 +233,14 @@ def _first_sync(repo, drive, project) -> ReconcileResult:
 
     joints = _ProjectJoints(repo, drive, project, result)
     present = set()
-    for entry in drive.list_children(project.drive_folder_id):
+    root = drive.list_children(project.drive_folder_id)
+    _note_loose_photos(repo, project, root)
+    listed = set()
+    for entry in root:
         if not entry.is_folder or _not_a_joint(project, entry):
             continue
 
+        listed.add(entry.id)
         joint = joints.for_folder(entry, walk=False)  # walked right here
 
         for child in drive.list_children(entry.id):
@@ -244,6 +248,7 @@ def _first_sync(repo, drive, project) -> ReconcileResult:
                 continue
             present.add(child.id)
             _seen(repo, joint.id, child, result)
+    joints.note_missing(listed)
 
     # A project walked again after it was pointed at another folder: what
     # the new folder does not hold is gone, as sync_joint would find joint
@@ -268,9 +273,14 @@ def _incremental(repo, drive, project, token) -> ReconcileResult:
     # folder is a joint folder we know about — which the listing below makes
     # sure of, linking any folder not linked yet.
     joints = _ProjectJoints(repo, drive, project, result)
-    for entry in drive.list_children(project.drive_folder_id):
+    root = drive.list_children(project.drive_folder_id)
+    _note_loose_photos(repo, project, root)
+    listed = set()
+    for entry in root:
         if entry.is_folder and not _not_a_joint(project, entry):
+            listed.add(entry.id)
             joints.for_folder(entry)
+    joints.note_missing(listed)
 
     page = drive.list_changes(token)
     result._token = page.next_token  # type: ignore[attr-defined]
@@ -313,6 +323,17 @@ def _incremental(repo, drive, project, token) -> ReconcileResult:
     return result
 
 
+def _note_loose_photos(repo, project, root: list) -> None:
+    """Photos in the project's own folder, outside every joint folder.
+
+    No joint holds them, so nothing reads them; the dashboard names them so
+    someone moves each into its joint's folder. From the listing every pass
+    makes anyway: no extra request.
+    """
+    names = sorted(f.name for f in root if f.is_image and not f.trashed)
+    repo.set_project_loose_photos(project.id, names)
+
+
 class _ProjectJoints:
     """The project's joints by name and by Drive folder, as a pass changes them.
 
@@ -326,7 +347,9 @@ class _ProjectJoints:
 
     def __init__(self, repo, drive, project, result: ReconcileResult):
         self.repo, self.drive, self.project, self.result = repo, drive, project, result
-        listed = repo.list_joints(project.id)
+        # Joints taken out of the project too: a folder of theirs coming
+        # back brings them back.
+        listed = repo.list_joints(project.id, include_removed=True)
         self.by_name = {j.short_number: j for j in listed}
         self.by_folder = {j.drive_folder_id: j for j in listed if j.drive_folder_id}
         self.ids = {j.id for j in listed}
@@ -335,6 +358,7 @@ class _ProjectJoints:
         """The joint this folder belongs to: linked, renamed or made as needed."""
         joint = self.by_folder.get(folder.id)
         if joint is not None:
+            joint = self._back(joint, folder, walk)
             if joint.short_number != folder.name:
                 return self._renamed(joint, folder)
             if joint.drive_folder_name != folder.name:
@@ -348,7 +372,57 @@ class _ProjectJoints:
             joint = self.repo.get_or_create_joint(self.project.id, folder.name)
             self.ids.add(joint.id)
             self.result.joints_discovered += 1
+        else:
+            joint = self._back(joint, folder, walk=False)  # linking walks it
         return self._link(joint, folder, walk)
+
+    def note_missing(self, listed: set) -> None:
+        """Joints whose folder the project folder no longer holds as a joint
+        folder: deleted, trashed, moved away, or renamed to be skipped. They
+        keep everything, and are flagged once."""
+        for joint in list(self.by_name.values()):
+            if (
+                not joint.drive_folder_id
+                or joint.drive_folder_id in listed
+                or joint.removed
+                or joint.folder_missing
+            ):
+                continue
+            with self.repo.transaction():
+                self.repo.set_joint_folder_missing(joint.id, True)
+                self.repo.add_audit(
+                    event="joint.folder_gone",
+                    actor="system",
+                    project_id=self.project.id,
+                    joint_id=joint.id,
+                    detail={"folder": joint.drive_folder_name or joint.short_number},
+                )
+            self._keep(replace(joint, folder_missing=True))
+
+    def _back(self, joint, folder: DriveFile, walk: bool):
+        """The joint's folder is in the project again: the flag goes, and a
+        joint taken out of the project comes back with its history. The
+        folder is walked, since what was in it may have gone with it."""
+        if not (joint.folder_missing or joint.removed):
+            return joint
+        with self.repo.transaction():
+            self.repo.set_joint_folder_missing(joint.id, False)
+            if joint.removed:
+                self.repo.set_joint_removed(joint.id, False)
+            self.repo.add_audit(
+                event="joint.folder_back",
+                actor="system",
+                project_id=self.project.id,
+                joint_id=joint.id,
+                detail={"folder": folder.name, "was_removed": joint.removed},
+            )
+        joint = replace(joint, folder_missing=False, removed=False)
+        self._keep(joint)
+        if walk:
+            for child in self.drive.list_children(folder.id):
+                if child.is_image and not child.trashed:
+                    _seen(self.repo, joint.id, child, self.result)
+        return joint
 
     def _link(self, joint, folder: DriveFile, walk: bool):
         held = self.by_folder.get(joint.drive_folder_id)
@@ -365,7 +439,8 @@ class _ProjectJoints:
 
     def _keep(self, joint) -> None:
         self.by_name[joint.short_number] = joint
-        self.by_folder[joint.drive_folder_id] = joint
+        if joint.drive_folder_id:
+            self.by_folder[joint.drive_folder_id] = joint
 
     def _remember(self, joint, folder: DriveFile):
         self.repo.set_joint_folder(joint.id, folder.id, folder.name)

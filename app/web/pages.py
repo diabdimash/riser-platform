@@ -182,6 +182,7 @@ STATUS_LABELS = {
     "reading": "Reading",
     "read": "Read",
     "sheets_ready": "Sheets ready",
+    "side_done": "One side done",
     "photo_replaced": "Photo replaced",
     "approved": "Approved",
     "upload_pending": "Upload pending",
