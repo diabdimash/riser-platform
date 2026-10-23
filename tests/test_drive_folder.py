@@ -86,8 +86,27 @@ def test_checking_a_folder_says_what_switching_would_do(repo, drive, rig):
     assert preview.joints_new == ["J19"]  # the spreadsheets folder is not a joint
     assert preview.photos_same == 1  # the BOX photo, moved in
     assert preview.photos_copied == 2  # the PIN copy, and J19's photo
+    assert preview.has_sheets_folder
+    assert preview.joints_gone == []
     # Nothing changed.
     assert repo.get_project(p.id).drive_folder_id != rig["new"]
+
+
+def test_checking_a_folder_names_joints_it_has_no_folder_for(repo, drive, rig):
+    """They are flagged "folder gone" by the first pass after the switch, so
+    the person is told before switching. And without a spreadsheets folder
+    of its own, one is made."""
+    p = rig["project"]
+    repo.get_or_create_joint(p.id, "J18")
+    bare = drive.add_folder("Rig A bare")
+    drive.add_folder("J17", bare)
+    drive.listings = 0
+
+    preview = preview_folder(repo, drive, p.id, bare, "op-admin")
+
+    assert preview.joints_gone == ["J18"]
+    assert not preview.has_sheets_folder
+    assert drive.listings == 2  # the folder, then its joint folders together
 
 
 @pytest.mark.parametrize(

@@ -18,6 +18,7 @@ class FakeDrive:
         self._changes: list = []  # (sequence, DriveChange)
         self._seq = 0
         self._n = 0
+        self.listings = 0  # folder-listing requests the adapter would make
 
     # -- test construction --------------------------------------------------
 
@@ -92,7 +93,17 @@ class FakeDrive:
 
     def list_children(self, folder_id: str) -> list:
         # Like the adapter's query: the trash is not listed.
+        self.listings += 1
         return [f for f in self.files.values() if folder_id in f.parents and not f.trashed]
+
+    def list_children_of(self, folder_ids: list) -> dict:
+        # Requests as the adapter makes them: one per fifty folders.
+        ids = list(dict.fromkeys(folder_ids))
+        self.listings += -(-len(ids) // 50)
+        return {
+            folder_id: [f for f in self.files.values() if folder_id in f.parents and not f.trashed]
+            for folder_id in ids
+        }
 
     def get_folder(self, folder_id: str) -> DriveFile | None:
         f = self.files.get(folder_id)

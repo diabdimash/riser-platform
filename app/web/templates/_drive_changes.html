@@ -1,4 +1,6 @@
-{#- What changed on the joint after its page was built, asked for by the open
-    page every half minute (review.js puts it in the Drive banner). -#}
-<div data-kind="warn"><strong>Drive has changed since this page opened:</strong> {% for c in changes %}{{ c.sentence }}{% if not loop.last %}; {% endif %}{% endfor %}.
-  <button type="button" class="button button-small" data-reload>Show the latest</button></div>
+{#- What changed on the joint after its page's own Drive check, asked for by
+    the open page every half minute (review.js adds it as a line of its own). -#}
+<div data-kind="warn">
+  {%- if renamed_to %}<strong>This joint's folder was renamed to {{ renamed_to }} in Drive.</strong> The joint is called {{ renamed_to }} now.{% endif %}
+  {%- if changes %} <strong>Drive has changed since this page opened:</strong> {% for c in changes %}{{ c.sentence }}{% if not loop.last %}; {% endif %}{% endfor %}.{% endif %}
+  {% if renamed_to %}<a class="button button-small" href="{{ base }}">Open {{ renamed_to }}</a>{% else %}<button type="button" class="button button-small" data-reload>Show the latest</button>{% endif %}</div>

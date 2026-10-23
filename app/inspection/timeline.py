@@ -16,7 +16,7 @@ from lib.notation import resolve_component
 from lib.riser_model import get_riser_model
 
 from ..access import checked_access
-from ..drive_sync import DRIVE_EVENTS, drive_sentence
+from ..drive_sync import DRIVE_EVENTS, drive_sentence, grouped
 from ..repository import Repository
 from .joint import JointNotFound, JointRecord
 
@@ -79,9 +79,11 @@ def joint_timeline(repo: Repository, project_id: str, short_number: str, operato
         if before is not None and record.read_from(before) != record.read_from(rec):
             _of_new_photo(entry, rec, before, spec, kept)
         entries.append(entry)
-    for event in audit:
+    for event in grouped(audit):
         entry = _event_entry(event, emails)
         if entry:
+            # Which audit entries it says: a page marks those that are new.
+            entry["entries"] = set(event.get("ids") or [event["id"]])
             entries.append(entry)
     entries.sort(key=lambda e: e["at"], reverse=True)
 

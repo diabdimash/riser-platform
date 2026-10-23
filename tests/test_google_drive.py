@@ -323,6 +323,33 @@ def test_a_project_folder_moved_off_the_shared_drive_is_not_found():
     assert GoogleDrive(my_drive, drive_id="drive-1").get_folder("root") is None
 
 
+def test_several_folders_are_listed_fifty_to_a_request():
+    """One query names fifty parents; each file is given to the folder it is
+    in, every page followed."""
+    ids = [f"j{n}" for n in range(60)]
+    svc = StubService(
+        {
+            "files.list": [
+                {"files": [{"id": "a", "name": "a.jpg", "parents": ["j0"]}], "nextPageToken": "p2"},
+                {"files": [{"id": "b", "name": "b.jpg", "parents": ["j49"]}]},
+                {"files": [{"id": "c", "name": "c.jpg", "parents": ["j59"]}]},
+            ]
+        }
+    )
+
+    found = GoogleDrive(svc).list_children_of(ids)
+
+    asked = svc.kwargs_for("files.list")
+    assert len(asked) == 3  # two pages of the first fifty, one of the rest
+    assert asked[0]["q"].count(" in parents") == 50
+    assert asked[2]["q"].startswith("('j50' in parents or ")
+    assert asked[0]["q"].endswith(") and trashed = false")
+    assert [f.id for f in found["j0"]] == ["a"]
+    assert [f.id for f in found["j49"]] == ["b"]
+    assert [f.id for f in found["j59"]] == ["c"]
+    assert found["j1"] == []
+
+
 def _real_client(*responses):
     """Google's own client, from the API description it ships with, answered
     by canned responses: nothing leaves the machine, but every call is
@@ -355,6 +382,7 @@ def test_every_call_is_one_the_real_drive_api_accepts():
             {"files": []},
             {"id": "uploaded"},
             {"id": "uploaded"},
+            {"files": [{"id": "p", "name": "p.jpg", "parents": ["root"]}]},
         ),
         drive_id="drive-1",
     )
@@ -367,6 +395,7 @@ def test_every_call_is_one_the_real_drive_api_accepts():
     assert drive.create_folder("parent", "spreadsheets") == "made"
     assert drive.upload("parent", "BOX.xlsx", b"x", "application/octet-stream") == "uploaded"
     drive.rename_file("uploaded", "BOX_PAR-1233.xlsx")
+    assert [f.id for f in drive.list_children_of(["root", "other"])["root"]] == ["p"]
 
 
 def test_a_project_folder_drive_cannot_find_is_not_found():

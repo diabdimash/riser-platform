@@ -366,8 +366,10 @@
     var panel = bell.querySelector("[data-notices-panel]");
     panel.replaceChildren(answer);
     var clear = panel.querySelector("[data-notices-clear]");
+    // Up to the newest entry this list showed: what arrived since stays new.
+    var upto = answer.getAttribute("data-upto") || "";
     if (clear) clear.addEventListener("click", function () {
-      fetch("/notifications/seen", {
+      fetch("/notifications/seen?upto=" + encodeURIComponent(upto), {
         method: "POST", credentials: "same-origin", headers: { "X-Requested-With": "fetch" }
       })
         .then(function (r) { return r.ok ? r.text() : ""; })
@@ -385,7 +387,12 @@
   document.addEventListener("DOMContentLoaded", function () {
     var bell = document.querySelector("[data-notices-url]");
     if (!bell) return;
-    loadNotices(bell);
+    // A page built ahead of a click is not being looked at: ask when shown.
+    if (document.prerendering) {
+      document.addEventListener("prerenderingchange", function () { loadNotices(bell); }, { once: true });
+    } else {
+      loadNotices(bell);
+    }
     bell.addEventListener("toggle", function () { if (bell.open) loadNotices(bell); });
     document.addEventListener("click", function (e) {
       if (bell.open && !bell.contains(e.target)) bell.open = false;
@@ -437,7 +444,7 @@
   function checkDrive(box) {
     var note = document.querySelector("[data-sync-note]");
     var said = note ? note.textContent : "";
-    if (note) note.textContent = "Checking Drive…";
+    if (note && !note.hasAttribute("data-reading")) note.textContent = "Checking Drive…";
     fetch(box.getAttribute("data-drive-pass"), {
       method: "POST", credentials: "same-origin", headers: { "X-Requested-With": "fetch" }
     })
@@ -454,6 +461,10 @@
         document.querySelectorAll("[data-attention]").forEach(refreshAttention);
         var table = document.querySelector("[data-refresh-url]");
         if (table && table.refreshNow) table.refreshNow();
+        // A whole folder being read in the background: ask again shortly.
+        if (document.querySelector("[data-sync-note][data-reading]")) {
+          setTimeout(function () { checkDrive(box); }, 10000);
+        }
       })
       .catch(function () { if (note) note.textContent = said; });
   }

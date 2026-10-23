@@ -177,12 +177,12 @@ class PostgresRepository:
 
     _JOINT_COLUMNS = (
         "id, project_id, short_number, serial_number, drive_folder_id, drive_folder_name, "
-        "folder_missing_at is not null, removed_at is not null"
+        "folder_missing_at is not null, removed_at is not null, folder_twins"
     )
 
     @staticmethod
     def _joint(r) -> Joint:
-        return Joint(str(r[0]), str(r[1]), r[2], r[3], r[4], r[5], r[6], r[7])
+        return Joint(str(r[0]), str(r[1]), r[2], r[3], r[4], r[5], r[6], r[7], r[8])
 
     def get_project(self, project_id: str) -> Project | None:
         with self._conn() as con:
@@ -202,7 +202,7 @@ class PostgresRepository:
                 """
                 insert into joint (project_id, short_number)
                 values (%s, %s)
-                on conflict (project_id, short_number)
+                on conflict (project_id, short_number) where removed_at is null
                     do update set short_number = excluded.short_number
                 returning """
                 + self._JOINT_COLUMNS,
@@ -316,48 +316,64 @@ class PostgresRepository:
             )
         return out
 
+    # Every read of audit entries selects these and builds each with _entry.
+    _AUDIT_COLUMNS = "id, joint_id, event, actor::text, operator_id, detail, occurred_at"
+
+    @staticmethod
+    def _entry(r) -> dict:
+        return {
+            "id": r[0],
+            "joint_id": str(r[1]) if r[1] else None,
+            "event": r[2],
+            "actor": r[3],
+            "operator_id": str(r[4]) if r[4] else None,
+            "detail": r[5],
+            "occurred_at": r[6],
+        }
+
     def recent_audit(self, project_id: str, limit: int, skip: tuple = ()) -> list:
         with self._conn() as con:
             rows = con.execute(
-                "select id, joint_id, event, actor::text, operator_id, detail, occurred_at "
+                f"select {self._AUDIT_COLUMNS} "
                 "from audit_entry where project_id = %s and not (event = any(%s)) "
                 "order by id desc limit %s",
                 (project_id, list(skip), limit),
             ).fetchall()
-        return [
-            {
-                "id": r[0],
-                "joint_id": str(r[1]) if r[1] else None,
-                "event": r[2],
-                "actor": r[3],
-                "operator_id": str(r[4]) if r[4] else None,
-                "detail": r[5],
-                "occurred_at": r[6],
-            }
-            for r in rows
-        ]
+        return [self._entry(r) for r in rows]
+
+    def latest_entry(self, project_id: str | None = None) -> int:
+        # Two statements rather than one with "is null or": each is then the
+        # end of an index, read without a scan.
+        with self._conn() as con:
+            if project_id is None:
+                row = con.execute("select coalesce(max(id), 0) from audit_entry").fetchone()
+            else:
+                row = con.execute(
+                    "select coalesce(max(id), 0) from audit_entry where project_id = %s",
+                    (project_id,),
+                ).fetchone()
+        return row[0] if row else 0
+
+    def audit_after(self, project_id, after, events, joint_id=None) -> list:
+        with self._conn() as con:
+            rows = con.execute(
+                f"select {self._AUDIT_COLUMNS} from audit_entry "
+                "where project_id = %s and id > %s and event = any(%s::text[]) "
+                "and (%s::uuid is null or joint_id = %s::uuid) order by id",
+                (project_id, after, list(events), joint_id, joint_id),
+            ).fetchall()
+        return [self._entry(r) for r in rows]
 
     def audit_since(self, project_id: str, since, events: tuple | None = None) -> list:
         with self._conn() as con:
             rows = con.execute(
-                "select id, joint_id, event, actor::text, operator_id, detail, occurred_at "
+                f"select {self._AUDIT_COLUMNS} "
                 "from audit_entry where project_id = %s and occurred_at >= %s "
                 "and (%s::text[] is null or event = any(%s::text[])) "
                 "order by occurred_at, id",
                 (project_id, since, list(events) if events else None, list(events or ())),
             ).fetchall()
-        return [
-            {
-                "id": r[0],
-                "joint_id": str(r[1]) if r[1] else None,
-                "event": r[2],
-                "actor": r[3],
-                "operator_id": str(r[4]) if r[4] else None,
-                "detail": r[5],
-                "occurred_at": r[6],
-            }
-            for r in rows
-        ]
+        return [self._entry(r) for r in rows]
 
     def joint_last_change(self, project_id: str, skip: tuple = ()) -> dict:
         with self._conn() as con:
@@ -514,7 +530,7 @@ class PostgresRepository:
                 """
                 with j as (
                     select id, short_number, serial_number, drive_folder_name,
-                           folder_missing_at is not null as folder_missing
+                           folder_missing_at is not null as folder_missing, folder_twins
                     from joint where project_id = %s and removed_at is null
                 ),
                 ph as (
@@ -617,7 +633,8 @@ class PostgresRepository:
                        mu.status, cl.operator_id, cl.email,
                        coalesce(ph.photos_replaced, 0),
                        j.drive_folder_name, coalesce(shagg.old_number, false),
-                       coalesce(dup.types, '{}'), coalesce(ph.untyped, 0), j.folder_missing
+                       coalesce(dup.types, '{}'), coalesce(ph.untyped, 0), j.folder_missing,
+                       j.folder_twins
                 from j
                 left join dup on dup.joint_id = j.id
                 left join ph on ph.joint_id = j.id
@@ -652,6 +669,7 @@ class PostgresRepository:
                 duplicate_types=tuple(r[18]),
                 untyped=r[19],
                 folder_missing=r[20],
+                folder_twins=r[21],
             )
             for r in rows
         ]
@@ -783,6 +801,10 @@ class PostgresRepository:
                 "update joint set folder_missing_at = case when %s then now() end where id = %s",
                 (missing, joint_id),
             )
+
+    def set_joint_folder_twins(self, joint_id, twins) -> None:
+        with self._conn() as con:
+            con.execute("update joint set folder_twins = %s where id = %s", (twins, joint_id))
 
     def set_joint_removed(self, joint_id, removed) -> None:
         with self._conn() as con:
@@ -1024,25 +1046,28 @@ class PostgresRepository:
                 (joint_id, photo_id),
             )
 
-    def claim_drive_check(self, project_id, min_age_seconds=0) -> bool:
-        # One statement, so two checks starting together cannot both win.
-        with self._conn() as con:
-            row = con.execute(
-                """
-                update project set drive_check_until = now() + interval '10 minutes'
-                where id = %s
-                  and (drive_check_until is null or drive_check_until < now())
-                  and (last_reconciled_at is null
-                       or last_reconciled_at < now() - make_interval(secs => %s))
-                returning id
-                """,
-                (project_id, min_age_seconds),
-            ).fetchone()
-        return row is not None
-
-    def release_drive_check(self, project_id) -> None:
-        with self._conn() as con:
-            con.execute("update project set drive_check_until = null where id = %s", (project_id,))
+    @contextmanager
+    def drive_check_lock(self, project_id, min_age_seconds=0):
+        # A session lock on a connection of its own, kept until the check is
+        # done: no expiry to outlast, and released by Postgres itself if the
+        # process dies. The session pooler keeps one server session per
+        # client connection, which is what a session lock needs.
+        key = f"drive-check:{project_id}"
+        with self._pool.connection() as lock:
+            got = lock.execute("select pg_try_advisory_lock(hashtext(%s))", (key,)).fetchone()
+            if not (got and got[0]):
+                yield False
+                return
+            try:
+                with self._conn() as con:
+                    recent = con.execute(
+                        "select last_reconciled_at > now() - make_interval(secs => %s) "
+                        "from project where id = %s",
+                        (min_age_seconds, project_id),
+                    ).fetchone()
+                yield not (recent and recent[0])
+            finally:
+                lock.execute("select pg_advisory_unlock(hashtext(%s))", (key,))
 
     def set_project_sync(self, project_id, drive_change_token, error=None) -> None:
         with self._conn() as con:
@@ -1051,10 +1076,12 @@ class PostgresRepository:
                 update project set
                     drive_change_token = %s,
                     last_reconciled_at = now(),
+                    last_succeeded_at  = case when %s::text is null then now()
+                                              else last_succeeded_at end,
                     reconcile_error    = %s
                 where id = %s
                 """,
-                (drive_change_token, error, project_id),
+                (drive_change_token, error, error, project_id),
             )
 
     def pending_extraction(self, project_id) -> list:
@@ -1093,23 +1120,10 @@ class PostgresRepository:
     def audit_for_project(self, project_id) -> list:
         with self._conn() as con:
             rows = con.execute(
-                "select id, joint_id, event, actor::text, operator_id, detail, "
-                "       occurred_at "
-                "from audit_entry where project_id = %s order by id",
+                f"select {self._AUDIT_COLUMNS} from audit_entry where project_id = %s order by id",
                 (project_id,),
             ).fetchall()
-        return [
-            {
-                "id": r[0],
-                "joint_id": str(r[1]) if r[1] else None,
-                "event": r[2],
-                "actor": r[3],
-                "operator_id": str(r[4]) if r[4] else None,
-                "detail": r[5],
-                "occurred_at": r[6],
-            }
-            for r in rows
-        ]
+        return [self._entry(r) for r in rows]
 
     def get_project_sync(self, project_id) -> str | None:
         with self._conn() as con:
@@ -1120,17 +1134,11 @@ class PostgresRepository:
         return row[0] if row else None
 
     def project_sync_status(self, project_id) -> ProjectSync:
-        # The last success from the trail: a failed pass writes no
-        # project.reconciled entry, and the project index finds the newest.
         with self._conn() as con:
             row = con.execute(
                 """
-                select p.last_reconciled_at, p.reconcile_error,
-                       (select a.occurred_at from audit_entry a
-                         where a.project_id = p.id and a.event = 'project.reconciled'
-                         order by a.occurred_at desc limit 1),
-                       p.loose_photos
-                from project p where p.id = %s
+                select last_reconciled_at, reconcile_error, last_succeeded_at, loose_photos
+                from project where id = %s
                 """,
                 (project_id,),
             ).fetchone()
@@ -1143,6 +1151,16 @@ class PostgresRepository:
             con.execute(
                 "update project set loose_photos = %s where id = %s", (list(names), project_id)
             )
+
+    def known_drive_ids(self, drive_file_ids) -> set:
+        if not drive_file_ids:
+            return set()
+        with self._conn() as con:
+            rows = con.execute(
+                "select drive_file_id from photo where drive_file_id = any(%s)",
+                (list(drive_file_ids),),
+            ).fetchall()
+        return {r[0] for r in rows}
 
     def get_photo(self, photo_id) -> Photo | None:
         with self._conn() as con:
@@ -1395,44 +1413,36 @@ class PostgresRepository:
     def audit_for(self, joint_id: str) -> list:
         with self._conn() as con:
             rows = con.execute(
-                "select event, actor::text, operator_id, detail, occurred_at "
-                "from audit_entry where joint_id = %s order by occurred_at",
+                f"select {self._AUDIT_COLUMNS} from audit_entry where joint_id = %s order by id",
                 (joint_id,),
             ).fetchall()
-        return [
-            {
-                "event": r[0],
-                "actor": r[1],
-                "operator_id": str(r[2]) if r[2] else None,
-                "detail": r[3],
-                "occurred_at": r[4],
-            }
-            for r in rows
-        ]
+        return [self._entry(r) for r in rows]
 
     # -- what each person has seen ------------------------------------------
 
-    def mark_joint_seen(self, operator_id, joint_id, at) -> None:
+    def mark_joint_seen(self, operator_id, joint_id, entry) -> None:
         with self._conn() as con:
             con.execute(
                 """
-                insert into joint_seen (operator_id, joint_id, seen_at) values (%s, %s, %s)
-                on conflict (operator_id, joint_id)
-                    do update set seen_at = greatest(joint_seen.seen_at, excluded.seen_at)
+                insert into joint_seen (operator_id, joint_id, seen_entry, seen_at)
+                values (%s, %s, %s, now())
+                on conflict (operator_id, joint_id) do update set
+                    seen_entry = greatest(joint_seen.seen_entry, excluded.seen_entry),
+                    seen_at    = now()
                 """,
-                (operator_id, joint_id, at),
+                (operator_id, joint_id, entry),
             )
 
-    def mark_all_seen(self, operator_id, at) -> None:
+    def mark_all_seen(self, operator_id, entry) -> None:
         with self._conn() as con:
             con.execute(
                 """
-                insert into operator_notice (operator_id, cleared_at) values (%s, %s)
-                on conflict (operator_id)
-                    do update set cleared_at = greatest(operator_notice.cleared_at,
-                                                        excluded.cleared_at)
+                insert into operator_notice (operator_id, cleared_entry) values (%s, %s)
+                on conflict (operator_id) do update set
+                    cleared_entry = greatest(operator_notice.cleared_entry,
+                                             excluded.cleared_entry)
                 """,
-                (operator_id, at),
+                (operator_id, entry),
             )
 
     def joint_seen_at(self, operator_id, joint_id):
@@ -1446,50 +1456,61 @@ class PostgresRepository:
     def unseen_changes(
         self, operator_id, events, project_id=None, joint_id=None, limit=100
     ) -> list:
-        # greatest() skips nulls: never opened, never cleared.
+        # Per project, newest first from the last "Mark all seen" on: the
+        # (project_id, id) index walked backwards and stopped at the limit,
+        # so the cost follows what is new rather than how long the trail is.
         with self._conn() as con:
             rows = con.execute(
                 """
-                select a.project_id, p.name, a.joint_id, j.short_number,
+                select a.id, a.project_id, p.name, a.joint_id, j.short_number,
                        a.event, a.actor::text, a.operator_id, a.detail, a.occurred_at,
                        p.report_timezone
                 from project_member m
                 join project p on p.id = m.project_id and p.completed_at is null
-                join audit_entry a on a.project_id = m.project_id
-                join joint j on j.id = a.joint_id
-                left join joint_seen s
-                       on s.operator_id = m.operator_id and s.joint_id = a.joint_id
                 left join operator_notice c on c.operator_id = m.operator_id
+                cross join lateral (
+                    select e.* from audit_entry e
+                    where e.project_id = m.project_id
+                      and e.id > coalesce(c.cleared_entry, 0)
+                      and e.event = any(%s::text[])
+                      and e.occurred_at > m.added_at
+                      and (%s::uuid is null or e.joint_id = %s::uuid)
+                      and e.id > coalesce((select s.seen_entry from joint_seen s
+                                           where s.operator_id = m.operator_id
+                                             and s.joint_id = e.joint_id), 0)
+                    order by e.id desc
+                    limit %s
+                ) a
+                join joint j on j.id = a.joint_id
                 where m.operator_id = %s
-                  and a.event = any(%s::text[])
-                  and (%s::uuid is null or a.project_id = %s::uuid)
-                  and (%s::uuid is null or a.joint_id = %s::uuid)
-                  and a.occurred_at > greatest(m.added_at, s.seen_at, c.cleared_at)
-                order by a.occurred_at desc, a.id desc
+                  and (%s::uuid is null or m.project_id = %s::uuid)
+                order by a.id desc
                 limit %s
                 """,
                 (
-                    operator_id,
                     list(events),
-                    project_id,
-                    project_id,
                     joint_id,
                     joint_id,
+                    limit,
+                    operator_id,
+                    project_id,
+                    project_id,
                     limit,
                 ),
             ).fetchall()
         return [
             {
-                "project_id": str(r[0]),
-                "project_name": r[1],
-                "joint_id": str(r[2]),
-                "short_number": r[3],
-                "event": r[4],
-                "actor": r[5],
-                "operator_id": str(r[6]) if r[6] else None,
-                "detail": r[7],
-                "occurred_at": r[8],
-                "report_timezone": r[9],
+                "id": r[0],
+                "project_id": str(r[1]),
+                "project_name": r[2],
+                "joint_id": str(r[3]),
+                "short_number": r[4],
+                "event": r[5],
+                "actor": r[6],
+                "operator_id": str(r[7]) if r[7] else None,
+                "detail": r[8],
+                "occurred_at": r[9],
+                "report_timezone": r[10],
             }
             for r in rows
         ]

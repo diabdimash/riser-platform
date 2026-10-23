@@ -18,7 +18,9 @@ structural rather than per-route:
 
 from __future__ import annotations
 
+import logging
 import os
+import threading
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
@@ -650,13 +652,49 @@ def notifications(
 @router.post("/notifications/seen", response_class=HTMLResponse)
 def notifications_seen(
     request: Request,
+    upto: str | None = None,
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
     _=Depends(same_origin),
 ):
-    """Mark all seen: the list empties. History keeps every entry."""
-    notices.mark_all_seen(repo, operator.id)
+    """Mark all seen, up to the newest entry the list showed: the list
+    empties, and anything newer stays. History keeps every entry."""
+    notices.mark_all_seen(repo, operator.id, upto)
     return page(request, "_notices.html", bell=notices.bell(repo, operator.id))
+
+
+logger = logging.getLogger(__name__)
+
+# Whole-folder walks a dashboard started in this process, by project: a
+# project's first, or its first after it was pointed at another folder.
+_WALKS: dict = {}
+_WALKS_LOCK = threading.Lock()
+
+
+def _walking(project_id: str) -> bool:
+    with _WALKS_LOCK:
+        walk = _WALKS.get(project_id)
+        return walk is not None and walk.is_alive()
+
+
+def _walk_in_background(repo: Repository, drive, project_id: str) -> None:
+    """Walk the project's folder in a thread: a large project takes minutes,
+    and the page answers now. One at a time, and the Drive check's own lock
+    keeps it from racing a scheduled check."""
+
+    def work():
+        try:
+            reconcile_project(repo, drive, project_id)
+        except Exception:  # pragma: no cover - logged
+            logger.exception("walking the Drive folder failed for %s", project_id)
+
+    with _WALKS_LOCK:
+        walk = _WALKS.get(project_id)
+        if walk is not None and walk.is_alive():
+            return
+        walk = threading.Thread(target=work, name=f"drive-walk-{project_id}", daemon=True)
+        _WALKS[project_id] = walk
+    walk.start()
 
 
 @router.post("/projects/{project_id}/drive-pass", response_class=HTMLResponse)
@@ -670,16 +708,25 @@ def drive_pass(
 ):
     """Asked by the dashboard as it is shown: check Drive for the project now.
 
-    The change stream only, so one call however large the project, and
-    nothing read or paid for. Skipped when a check ran in the last minute,
-    or is running. Answers with the header note and the failed-check banner
-    as they stand afterwards, so the page stops saying a check failed the
-    moment one works; the table refreshes itself.
+    Usually the change stream: a few requests however large the project,
+    and nothing read or paid for. Skipped when a check ran in the last
+    minute, or is running. Answers with the header note and the failed-check
+    banner as they stand afterwards, so the page stops saying a check failed
+    the moment one works; the table refreshes itself.
+
+    A project with no change token yet is walked whole instead, which can
+    take minutes: that runs in the background, and the note says the folder
+    is being read until it is done (the page asks again).
     """
     role = require_page_role(repo, project_id, operator, "viewer")
     project = repo.get_project(project_id)
+    reading = False
     if drive is not None and project is not None and not project.completed_at:
-        reconcile_project(repo, drive, project_id, min_age_seconds=60)
+        if _walking(project_id) or not repo.get_project_sync(project_id):
+            _walk_in_background(repo, drive, project_id)
+            reading = True
+        else:
+            reconcile_project(repo, drive, project_id, min_age_seconds=60)
     sync = repo.project_sync_status(project_id)
     return page(
         request,
@@ -688,6 +735,7 @@ def drive_pass(
         project=project,
         role=role,
         folder_problem=is_folder_problem(sync.error),
+        reading=reading,
     )
 
 

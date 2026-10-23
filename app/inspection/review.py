@@ -100,6 +100,7 @@ def _queue(repo: Repository, project_id: str) -> list:
             "duplicate_types": list(o.duplicate_types),
             "untyped": o.untyped,
             "folder_missing": o.folder_missing,
+            "folder_twins": o.folder_twins,
         }
         for o in repo.joint_overview(project_id)
     ]

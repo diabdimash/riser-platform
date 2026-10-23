@@ -152,7 +152,26 @@ class GoogleDrive:
         return self._svc.changes().getStartPageToken(**params).execute()["startPageToken"]
 
     def list_children(self, folder_id: str) -> list:
-        """Immediate children of a folder, following pagination.
+        return self._listing(f"{_quoted(folder_id)} in parents and trashed = false")
+
+    # Folders asked about in one listing. Drive limits how long a query may
+    # be; fifty parents stays well inside it.
+    PARENTS_PER_LISTING = 50
+
+    def list_children_of(self, folder_ids: list) -> dict:
+        ids = list(dict.fromkeys(folder_ids))
+        out: dict = {folder_id: [] for folder_id in ids}
+        for start in range(0, len(ids), self.PARENTS_PER_LISTING):
+            batch = ids[start : start + self.PARENTS_PER_LISTING]
+            parents = " or ".join(f"{_quoted(folder_id)} in parents" for folder_id in batch)
+            for f in self._listing(f"({parents}) and trashed = false"):
+                for parent in f.parents:
+                    if parent in out:
+                        out[parent].append(f)
+        return out
+
+    def _listing(self, q: str) -> list:
+        """Every file a query finds, following pagination.
 
         Drive caps a page at 1000; a joint folder never approaches that, but a
         project folder with thousands of joints does — and a missed page is a
@@ -164,7 +183,7 @@ class GoogleDrive:
             resp = (
                 self._svc.files()
                 .list(
-                    q=f"{_quoted(folder_id)} in parents and trashed = false",
+                    q=q,
                     fields=f"nextPageToken, files({FILE_FIELDS})",
                     pageSize=1000,
                     pageToken=token,

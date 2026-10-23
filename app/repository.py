@@ -73,6 +73,9 @@ class Joint:
     # Taken out of the project by an admin after its folder was removed on
     # purpose. Kept for its history; found by nothing but the Drive check.
     removed: bool = False
+    # Other folders in the project's folder with the joint's number. The
+    # joint keeps the folder it has; a person sorts out the others.
+    folder_twins: int = 0
 
 
 @dataclass(frozen=True)
@@ -202,6 +205,7 @@ class JointOverview:
     duplicate_types: tuple = ()
     # Photos read without a type being found.
     untyped: int = 0
+    folder_twins: int = 0
     # The joint's Drive folder is gone from the project's folder.
     folder_missing: bool = False
 
@@ -345,6 +349,19 @@ class Repository(Protocol):
         """The project's newest audit entries first, leaving out ``skip`` events."""
         ...
 
+    def latest_entry(self, project_id: str | None = None) -> int:
+        """The number of the newest audit entry, in the project or at all; 0
+        when there is none. Entries are numbered in the order they were made,
+        so this is where "after what this page showed" starts."""
+        ...
+
+    def audit_after(
+        self, project_id: str, after: int, events: tuple, joint_id: str | None = None
+    ) -> list:
+        """The project's entries of these kinds numbered after ``after``,
+        oldest first; on one joint when given."""
+        ...
+
     def audit_since(self, project_id: str, since: datetime, events: tuple | None = None) -> list:
         """The project's audit entries from ``since`` on, oldest first; only
         ``events`` when given. What a day or a fortnight of work is counted from."""
@@ -436,6 +453,10 @@ class Repository(Protocol):
 
     def set_joint_folder_missing(self, joint_id: str, missing: bool) -> None:
         """The joint's folder has gone from the project's folder, or is back."""
+        ...
+
+    def set_joint_folder_twins(self, joint_id: str, twins: int) -> None:
+        """How many other folders in the project's folder have its number."""
         ...
 
     def set_joint_removed(self, joint_id: str, removed: bool) -> None:
@@ -530,6 +551,10 @@ class Repository(Protocol):
 
     # -- reconcile ----------------------------------------------------------
 
+    def known_drive_ids(self, drive_file_ids: list) -> set:
+        """Which of these Drive files are photos on record, in one read."""
+        ...
+
     def get_photo_by_drive_id(self, drive_file_id: str) -> Photo | None:
         """The photo a Drive file corresponds to, if we have seen it.
 
@@ -554,17 +579,16 @@ class Repository(Protocol):
         the trash."""
         ...
 
-    def claim_drive_check(self, project_id: str, min_age_seconds: int = 0) -> bool:
-        """Take the project for one Drive check, or say another has it.
+    def drive_check_lock(self, project_id: str, min_age_seconds: int = 0):
+        """A context manager: whether this caller has the project for one
+        Drive check, held until the block leaves.
 
-        False when a check is running, or when one finished less than
+        False when another check holds it, or when one finished less than
         ``min_age_seconds`` ago: a dashboard opened by five people at once
-        needs one check, not five. The claim expires on its own, so a check
-        that crashed does not hold the project for good.
+        needs one check, not five. Held for exactly as long as the check
+        runs, however long that is, and gone with it if it crashes.
         """
         ...
-
-    def release_drive_check(self, project_id: str) -> None: ...
 
     def set_project_sync(
         self,
@@ -751,15 +775,19 @@ class Repository(Protocol):
 
     # -- what each person has seen ------------------------------------------
     #
-    # A change is new for a person when it happened after the latest of:
-    # their joining the project, their last opening the joint, and their
-    # last "Mark all seen". The changes themselves are audit entries.
+    # A change is new for a person when it happened after their joining the
+    # project, and is numbered after the last entry they were shown on the
+    # joint and after their last "Mark all seen". The changes themselves are
+    # audit entries; numbers, not times, so no two clocks need to agree.
 
-    def mark_joint_seen(self, operator_id: str, joint_id: str, at: datetime) -> None:
-        """They opened the joint and were shown it as of ``at``. Never moves back."""
+    def mark_joint_seen(self, operator_id: str, joint_id: str, entry: int) -> None:
+        """They opened the joint and were shown it up to audit entry
+        ``entry``, now. Never moves back."""
         ...
 
-    def mark_all_seen(self, operator_id: str, at: datetime) -> None: ...
+    def mark_all_seen(self, operator_id: str, entry: int) -> None:
+        """Everything up to audit entry ``entry`` is seen. Never moves back."""
+        ...
 
     def joint_seen_at(self, operator_id: str, joint_id: str) -> datetime | None:
         """When they last opened the joint, if ever."""

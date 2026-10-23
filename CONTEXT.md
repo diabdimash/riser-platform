@@ -232,8 +232,9 @@ _Avoid_: missing joint (**Missing** is a component's condition)
 **Removed joint**:
 A joint a project admin took out of the project after its folder was removed
 on purpose. Out of the dashboard, the counts, reading and Merit; not deleted,
-since its audit trail cannot be rebuilt from Drive (ADR-0008). Its folder
-coming back brings it back.
+since its audit trail cannot be rebuilt from Drive (ADR-0008). Its own folder
+coming back brings it back. Its number is free: a new folder of that name is
+a new joint.
 _Avoid_: deleted joint, archived joint
 
 **Held rename**:
@@ -244,16 +245,19 @@ to the new number.
 _Avoid_: failed rename
 
 **Flag**:
-Something about a joint a person should hear about: its folder gone, two
-photos read as one type, half a side, a held rename, sheets showing an old
-number, a photo whose type was not found. Decided once, for every page.
+Something about a joint a person should hear about: its folder gone, more
+than one folder with its number, two photos read as one type, half a side, a
+held rename, sheets showing an old number, a photo whose type was not found.
+Decided once, for every page.
 _Avoid_: warning (a warning is the vision model's, on a finding), issue
 
 **Notice**:
 A change to a joint a person has not seen: an audit-trail entry of a kind
-they hear about (a change Drive made, Merit refusing an upload), after they
-joined the project and after they last opened the joint. Shown on the bell
-until they open the joint or mark all seen; the audit trail keeps it either way.
+they hear about (a change Drive made, Merit refusing an upload), made after
+they joined the project and numbered after the last entry a page showed them
+on the joint. Shown on the bell until they open the joint or mark all seen;
+the audit trail keeps it either way. Each photo that arrives or goes has its
+own entry; those that came together are said together ("4 new photos").
 _Avoid_: notification, alert (an **Alert** is a condition 4 or 5 finding)
 
 **Alert**:

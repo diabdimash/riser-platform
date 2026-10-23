@@ -47,5 +47,12 @@ call would otherwise collide.
 The pages and the API share one dependency module, so one test override
 reaches both. Structural tests check every page needs a signed-in operator,
 every project page checks the role, and every change carries the origin
-check. The dashboard reads one query per project (JointOverview), because it
-refreshes itself every thirty seconds.
+check. The dashboard refreshes itself every thirty seconds, so what it reads
+is a fixed, small number of queries per refresh, never one per joint: the
+joints in one (JointOverview), and what is new for the person in another.
+Adding a column to the page adds to a query, not a query per row.
+
+_Amended 2026-10-23._ This said "one query per project". The dashboard has
+read more than one since what is new for each person was added beside the
+joints, and the rule that matters was never the number one: it is that a
+refresh costs the same for a project of ten joints and of two thousand.

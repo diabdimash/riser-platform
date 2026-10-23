@@ -7,12 +7,14 @@ things rather than to fetch something specific.
 
 Two modes, and the difference is the whole point of ADR-0007:
 
-  * **First sync** walks the project — one call for the joint folders, one per
-    joint folder for its photos. O(joints), paid once, and only once.
+  * **First sync** walks the project — one listing for the joint folders,
+    then one per fifty joint folders for their photos. It grows with the
+    joints, and is paid once, and only once.
 
-  * **Every pass after that** reads the change stream, whose cost tracks how
-    many files changed rather than how many exist. A project with two thousand
-    joints and one new photo costs one call, not two thousand.
+  * **Every pass after that** lists the project's folder (a page per
+    thousand joints) and reads the change stream, whose cost tracks how many
+    files changed rather than how many exist. A project with two thousand
+    joints and one new photo costs a few requests, not two thousand.
 
 The pass deliberately does not extract anything or generate anything. It
 records what is there and reports what that implies; deciding to act on it is
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field, replace
+from datetime import timedelta
 
 from .access import checked_access
 from .drive import Drive, DriveFile
@@ -60,18 +63,23 @@ class ReconcileResult:
 
     joints_renamed: int = 0
 
-    # Per joint, what arrived and what went: what a joint's own trail says
-    # about this pass. Moves and replacements have entries of their own.
-    by_joint: dict = field(default_factory=dict)
-
     full_sync: bool = False
     error: str | None = None
     # Another check had the project, or one ran moments ago.
     skipped: bool = False
 
-    def count(self, joint_id: str, key: str) -> None:
-        counts = self.by_joint.setdefault(joint_id, {})
-        counts[key] = counts.get(key, 0) + 1
+    @property
+    def changed(self) -> bool:
+        return bool(
+            self.full_sync
+            or self.joints_discovered
+            or self.joints_renamed
+            or self.photos_discovered
+            or self.photos_replaced
+            or self.photos_removed
+            or self.photos_moved
+            or self.photos_restored
+        )
 
 
 class ProjectFolderUnavailable(Exception):
@@ -109,19 +117,15 @@ def reconcile_project(
     project = repo.get_project(project_id)
     if project is None:
         return ReconcileResult(error=f"No project {project_id!r}.")
-    if not repo.claim_drive_check(project_id, min_age_seconds):
-        return ReconcileResult(skipped=True)
-    try:
+    with repo.drive_check_lock(project_id, min_age_seconds) as ours:
+        if not ours:
+            return ReconcileResult(skipped=True)
         return _reconcile(repo, drive, project)
-    finally:
-        repo.release_drive_check(project_id)
 
 
 def _reconcile(repo: Repository, drive: Drive, project) -> ReconcileResult:
     project_id = project.id
     token = repo.get_project_sync(project_id)
-    # A project's very first walk finds everything: its joints' trails need
-    # not each say "4 new photos", and nobody needs telling about all of it.
     first_ever = not token and not repo.list_joints(project_id)
 
     try:
@@ -129,7 +133,7 @@ def _reconcile(repo: Repository, drive: Drive, project) -> ReconcileResult:
         if token:
             result = _incremental(repo, drive, project, token)
         else:
-            result = _first_sync(repo, drive, project)
+            result = _first_sync(repo, drive, project, quiet=first_ever)
     except Exception as e:
         # A project whose folder was never shared with the service account
         # fails here, and reporting it is the point: it stays invisible to
@@ -141,8 +145,12 @@ def _reconcile(repo: Repository, drive: Drive, project) -> ReconcileResult:
         repo.set_project_sync(project_id, token, error=said)
         return ReconcileResult(error=said)
 
+    # When the check ran is the project's own state (last_succeeded_at); the
+    # trail gets an entry only for a check that found something. Each photo
+    # that arrived, went, moved or was replaced has its own entry already,
+    # written with it.
     repo.set_project_sync(project_id, result_token(result, drive), error=None)
-    with repo.transaction():
+    if result.changed:
         repo.add_audit(
             event="project.reconciled",
             actor="system",
@@ -159,28 +167,7 @@ def _reconcile(repo: Repository, drive: Drive, project) -> ReconcileResult:
                 "surfaced": len(result.surfaced),
             },
         )
-        if not first_ever:
-            for joint_id, counts in result.by_joint.items():
-                _joint_synced(repo, project_id, joint_id, counts)
     return result
-
-
-def _joint_synced(repo, project_id: str, joint_id: str, counts: dict) -> None:
-    """The joint's own entry for photos that arrived or went, as the joint
-    page's check writes it. What people are told about comes from these."""
-    repo.add_audit(
-        event="joint.synced_from_drive",
-        actor="system",
-        project_id=project_id,
-        joint_id=joint_id,
-        detail={
-            "photos_discovered": counts.get("arrived", 0),
-            "photos_replaced": 0,
-            "photos_removed": counts.get("removed", 0),
-            # Each replacement and move has its own entry.
-            "replacements_listed": True,
-        },
-    )
 
 
 def _said(e: Exception) -> str:
@@ -221,8 +208,12 @@ def _check_project_folder(drive, project) -> None:
         raise ProjectFolderUnavailable(FOLDER_TRASHED)
 
 
-def _first_sync(repo, drive, project) -> ReconcileResult:
+def _first_sync(repo, drive, project, quiet: bool = False) -> ReconcileResult:
     """Walk the project once, and take a change token for next time.
+
+    ``quiet`` for a project's very first walk, which finds everything: its
+    joints' trails need not each say "4 new photos", and nobody needs
+    telling about all of it.
 
     The token is taken *before* the walk. Taking it afterwards would silently
     drop anything that changed while the walk was running — the window is
@@ -232,24 +223,25 @@ def _first_sync(repo, drive, project) -> ReconcileResult:
     result = ReconcileResult(full_sync=True)
     result._token = drive.get_start_token()  # type: ignore[attr-defined]
 
-    joints = _ProjectJoints(repo, drive, project, result)
-    present = set()
     root = drive.list_children(project.drive_folder_id)
     _note_loose_photos(repo, project, root)
-    listed = set()
-    for entry in root:
-        if not entry.is_folder or _not_a_joint(project, entry):
-            continue
+    folders = _joint_folders(project, root)
+    joints = _ProjectJoints(repo, drive, project, result, folders)
+    walked = {}
+    for entry in folders:
+        joint = joints.for_folder(entry, walk=False)  # walked below, all together
+        if joint is not None:
+            walked[entry.id] = joint
+    joints.note_missing()
 
-        listed.add(entry.id)
-        joint = joints.for_folder(entry, walk=False)  # walked right here
-
-        for child in drive.list_children(entry.id):
+    present = set()
+    children = drive.list_children_of(list(walked))
+    for folder_id, joint in walked.items():
+        for child in children[folder_id]:
             if not child.is_image or child.trashed:
                 continue
             present.add(child.id)
-            _seen(repo, joint.id, child, result)
-    joints.note_missing(listed)
+            _seen(repo, joint, child, result, quiet)
 
     # A project walked again after it was pointed at another folder: what
     # the new folder does not hold is gone, as sync_joint would find joint
@@ -257,9 +249,7 @@ def _first_sync(repo, drive, project) -> ReconcileResult:
     for joint in repo.list_joints(project.id):
         for photo in repo.photos_for(joint.id):
             if photo.drive_file_id and photo.drive_file_id not in present:
-                repo.set_photo_drive_state(photo.id, removed=True)
-                result.photos_removed += 1
-                result.count(joint.id, "removed")
+                _remove(repo, project.id, photo, result)
 
     return result
 
@@ -273,15 +263,14 @@ def _incremental(repo, drive, project, token) -> ReconcileResult:
     # cheaper than asking Drive to scope it, and correct as long as a photo's
     # folder is a joint folder we know about — which the listing below makes
     # sure of, linking any folder not linked yet.
-    joints = _ProjectJoints(repo, drive, project, result)
     root = drive.list_children(project.drive_folder_id)
     _note_loose_photos(repo, project, root)
-    listed = set()
-    for entry in root:
-        if entry.is_folder and not _not_a_joint(project, entry):
-            listed.add(entry.id)
-            joints.for_folder(entry)
-    joints.note_missing(listed)
+    folders = _joint_folders(project, root)
+    joints = _ProjectJoints(repo, drive, project, result, folders)
+    for entry in folders:
+        joints.for_folder(entry)
+    joints.note_missing()
+    joints.walk_pending()
 
     page = drive.list_changes(token)
     result._token = page.next_token  # type: ignore[attr-defined]
@@ -296,7 +285,7 @@ def _incremental(repo, drive, project, token) -> ReconcileResult:
         # Trashed is gone, the same as deleted: the trash is not listed, so
         # nobody looking at the folder sees the photo.
         if change.removed or (f is not None and f.trashed):
-            _gone(repo, change.file_id, joints.ids, result)
+            _gone(repo, project.id, change.file_id, joints.ids, result)
             continue
 
         if f is None:
@@ -316,12 +305,17 @@ def _incremental(repo, drive, project, token) -> ReconcileResult:
             # Another project's photo, or one of ours moved out of every joint
             # folder: into a folder we skip, or out of the project. Either way
             # no joint of this project holds it now.
-            _gone(repo, f.id, joints.ids, result)
+            _gone(repo, project.id, f.id, joints.ids, result)
             continue
 
-        _seen(repo, joint.id, f, result)
+        _seen(repo, joint, f, result)
 
+    joints.walk_pending()  # folders the stream linked
     return result
+
+
+def _joint_folders(project, root: list) -> list:
+    return [e for e in root if e.is_folder and not _not_a_joint(project, e)]
 
 
 def _note_loose_photos(repo, project, root: list) -> None:
@@ -343,23 +337,34 @@ class _ProjectJoints:
     renamed, and the joint follows it. A folder linked to a joint for the first
     time is walked once, because the change stream says nothing about what was
     already inside it: a folder moved in whole, or one that photos were moved
-    into before the joint knew its folder.
+    into before the joint knew its folder. Those walks wait for
+    :meth:`walk_pending`, which lists all of them together.
+
+    ``folders`` are the joint folders the project's folder holds now.
     """
 
-    def __init__(self, repo, drive, project, result: ReconcileResult):
+    def __init__(self, repo, drive, project, result: ReconcileResult, folders: tuple | list = ()):
         self.repo, self.drive, self.project, self.result = repo, drive, project, result
+        self.folders = list(folders)
+        self.present = {f.id for f in self.folders}
         # Joints taken out of the project too: a folder of theirs coming
-        # back brings them back.
+        # back brings them back. By name, the one still in the project wins:
+        # a joint taken out has freed its number.
         listed = repo.list_joints(project.id, include_removed=True)
-        self.by_name = {j.short_number: j for j in listed}
+        self.by_name = {j.short_number: j for j in sorted(listed, key=lambda j: not j.removed)}
         self.by_folder = {j.drive_folder_id: j for j in listed if j.drive_folder_id}
         self.ids = {j.id for j in listed}
+        self.pending: dict = {}  # folder id -> the joint to walk it for
 
     def for_folder(self, folder: DriveFile, walk: bool = True, create: bool = True):
-        """The joint this folder belongs to: linked, renamed or made as needed."""
+        """The joint this folder belongs to: linked, renamed or made as needed.
+        None for a folder that is not one: another folder with a joint's
+        number, or the folder of a joint taken out whose number is used."""
         joint = self.by_folder.get(folder.id)
         if joint is not None:
             joint = self._back(joint, folder, walk)
+            if joint is None:
+                return None
             if joint.short_number != folder.name:
                 return self._renamed(joint, folder)
             if joint.drive_folder_name != folder.name:
@@ -367,24 +372,47 @@ class _ProjectJoints:
                 return self._remember(joint, folder)
             return joint
         joint = self.by_name.get(folder.name)
+        if joint is not None and joint.removed:
+            # Its number is free: only its own folder brings it back.
+            joint = None
         if joint is None:
             if not create:
                 return None
             joint = self.repo.get_or_create_joint(self.project.id, folder.name)
             self.ids.add(joint.id)
             self.result.joints_discovered += 1
+        elif joint.drive_folder_id in self.present:
+            # Two folders, one number: the joint keeps the one it has, and
+            # note_twins says so.
+            return None
         else:
             joint = self._back(joint, folder, walk=False)  # linking walks it
+            if joint is None:
+                return None
         return self._link(joint, folder, walk)
 
-    def note_missing(self, listed: set) -> None:
+    def walk_pending(self) -> None:
+        """Look inside every folder linked, or back, in this pass: one
+        listing for all of them, fifty folders to a request."""
+        pending, self.pending = self.pending, {}
+        if not pending:
+            return
+        children = self.drive.list_children_of(list(pending))
+        for folder_id, joint in pending.items():
+            for child in children.get(folder_id, []):
+                if child.is_image and not child.trashed:
+                    _seen(self.repo, joint, child, self.result)
+
+    def note_missing(self) -> None:
         """Joints whose folder the project folder no longer holds as a joint
         folder: deleted, trashed, moved away, or renamed to be skipped. They
-        keep everything, and are flagged once."""
+        keep everything, and are flagged once. And each joint's count of
+        other folders with its number."""
+        self._note_twins()
         for joint in list(self.by_name.values()):
             if (
                 not joint.drive_folder_id
-                or joint.drive_folder_id in listed
+                or joint.drive_folder_id in self.present
                 or joint.removed
                 or joint.folder_missing
             ):
@@ -400,12 +428,34 @@ class _ProjectJoints:
                 )
             self._keep(replace(joint, folder_missing=True))
 
+    def _note_twins(self) -> None:
+        names: dict = {}
+        for f in self.folders:
+            names.setdefault(f.name, []).append(f.id)
+        for joint in list(self.by_name.values()):
+            if joint.removed:
+                continue
+            others = [i for i in names.get(joint.short_number, []) if i != joint.drive_folder_id]
+            # A joint with no folder yet takes one of them: the rest are others.
+            twins = max(len(others) - (0 if joint.drive_folder_id in self.present else 1), 0)
+            if twins != joint.folder_twins:
+                self.repo.set_joint_folder_twins(joint.id, twins)
+                self._keep(replace(joint, folder_twins=twins))
+
     def _back(self, joint, folder: DriveFile, walk: bool):
         """The joint's folder is in the project again: the flag goes, and a
         joint taken out of the project comes back with its history. The
-        folder is walked, since what was in it may have gone with it."""
+        folder is walked, since what was in it may have gone with it.
+
+        None when the joint was taken out and its number is another joint's
+        now: it stays out, and its folder is another folder of that number.
+        """
         if not (joint.folder_missing or joint.removed):
             return joint
+        if joint.removed:
+            holder = self.by_name.get(joint.short_number)
+            if holder is not None and holder.id != joint.id and not holder.removed:
+                return None
         with self.repo.transaction():
             self.repo.set_joint_folder_missing(joint.id, False)
             if joint.removed:
@@ -420,9 +470,7 @@ class _ProjectJoints:
         joint = replace(joint, folder_missing=False, removed=False)
         self._keep(joint)
         if walk:
-            for child in self.drive.list_children(folder.id):
-                if child.is_image and not child.trashed:
-                    _seen(self.repo, joint.id, child, self.result)
+            self.pending[folder.id] = joint
         return joint
 
     def _link(self, joint, folder: DriveFile, walk: bool):
@@ -433,9 +481,7 @@ class _ProjectJoints:
         joint = replace(joint, drive_folder_id=folder.id, drive_folder_name=folder.name)
         self._keep(joint)
         if walk:
-            for child in self.drive.list_children(folder.id):
-                if child.is_image and not child.trashed:
-                    _seen(self.repo, joint.id, child, self.result)
+            self.pending[folder.id] = joint
         return joint
 
     def _keep(self, joint) -> None:
@@ -454,7 +500,7 @@ class _ProjectJoints:
         it; what came from the number follows the new one: the serial, which
         the config file gives by number, and the sheets, which print it."""
         taken = self.by_name.get(folder.name)
-        if taken is not None and taken.id != joint.id:
+        if taken is not None and taken.id != joint.id and not taken.removed:
             # Two joints, one number: merging them is a person's decision.
             return self._held(joint, folder, "taken")
         if JointRecord(self.repo, joint).locked:
@@ -544,7 +590,7 @@ def _rename_sheet_files(repo, drive, joint_id: str, short_number: str) -> None:
             logger.exception("could not rename sheet file %s", sheet.drive_file_id)
 
 
-def _gone(repo, file_id: str, joint_ids: set, result: ReconcileResult) -> None:
+def _gone(repo, project_id: str, file_id: str, joint_ids: set, result: ReconcileResult) -> None:
     """A file no joint of this project holds any more.
 
     Only this project's photos: the stream carries every project's changes,
@@ -553,9 +599,35 @@ def _gone(repo, file_id: str, joint_ids: set, result: ReconcileResult) -> None:
     existing = repo.get_photo_by_drive_id(file_id)
     if existing is None or existing.removed or existing.joint_id not in joint_ids:
         return
-    repo.set_photo_drive_state(existing.id, removed=True)
+    _remove(repo, project_id, existing, result)
+
+
+def _remove(repo, project_id: str, photo, result: ReconcileResult) -> None:
+    """The photo is not in its joint's folder any more. It is kept, with
+    what was read from it, and its joint's trail says so in the same
+    transaction (ADR-0008)."""
+    with repo.transaction():
+        repo.set_photo_drive_state(photo.id, removed=True)
+        repo.add_audit(
+            event="photo.removed",
+            actor="system",
+            project_id=project_id,
+            joint_id=photo.joint_id,
+            detail={"photo_id": photo.id, "photo_type": photo.type, "filename": photo.filename},
+        )
     result.photos_removed += 1
-    result.count(existing.joint_id, "removed")
+
+
+def _arrived(repo, joint, photo_id: str, filename: str, ptype=None) -> None:
+    """The joint's trail entry for a photo now in its folder: new, or back
+    out of the trash. Written inside the caller's transaction."""
+    repo.add_audit(
+        event="photo.arrived",
+        actor="system",
+        project_id=joint.project_id,
+        joint_id=joint.id,
+        detail={"photo_id": photo_id, "photo_type": ptype, "filename": filename},
+    )
 
 
 def is_joint_folder(folder: DriveFile, output_folder_id: str | None) -> bool:
@@ -577,8 +649,10 @@ def _not_a_joint(project, folder: DriveFile) -> bool:
     return not is_joint_folder(folder, project.output_drive_folder_id)
 
 
-def _seen(repo, joint_id: str, f: DriveFile, result: ReconcileResult) -> None:
-    """Record one Drive file, and decide whether it needs reading.
+def _seen(repo, joint, f: DriveFile, result: ReconcileResult, quiet: bool = False) -> None:
+    """Record one Drive file on the joint whose folder holds it, and decide
+    whether it needs reading. ``quiet``: a new photo is not written on the
+    joint's trail (a project's first walk).
 
     The three cases this distinguishes are the reason photos are keyed on
     Drive's file id (ADR-0007):
@@ -596,19 +670,20 @@ def _seen(repo, joint_id: str, f: DriveFile, result: ReconcileResult) -> None:
     existing = repo.get_photo_by_drive_id(f.id)
 
     if existing is None:
-        photo = repo.add_photo(joint_id, filename=f.name, drive_file_id=f.id)
-        repo.set_photo_drive_state(photo.id, drive_version=f.version, filename=f.name)
+        with repo.transaction():
+            photo = repo.add_photo(joint.id, filename=f.name, drive_file_id=f.id)
+            repo.set_photo_drive_state(photo.id, drive_version=f.version, filename=f.name)
+            if not quiet:
+                _arrived(repo, joint, photo.id, f.name)
         result.photos_discovered += 1
         result.surfaced.append(photo.id)
-        result.count(joint_id, "arrived")
         return
 
-    if existing.joint_id != joint_id or existing.removed:
-        _place(repo, existing, joint_id, f, result)
+    if existing.joint_id != joint.id or existing.removed:
+        _place(repo, existing, joint, f, result)
 
     known_version = existing.drive_version  # read with the photo, no second query
     if f.version is not None and known_version != f.version:
-        joint = repo.get_joint(joint_id)
         # Each replacement on the joint's own trail, whichever pass found it:
         # from here on its findings describe a photo that is not there.
         with repo.transaction():
@@ -616,8 +691,8 @@ def _seen(repo, joint_id: str, f: DriveFile, result: ReconcileResult) -> None:
             repo.add_audit(
                 event="photo.replaced",
                 actor="system",
-                project_id=joint.project_id if joint else None,
-                joint_id=joint_id,
+                project_id=joint.project_id,
+                joint_id=joint.id,
                 detail={
                     "photo_id": existing.id,
                     "photo_type": existing.type,
@@ -635,7 +710,7 @@ def _seen(repo, joint_id: str, f: DriveFile, result: ReconcileResult) -> None:
         repo.set_photo_drive_state(existing.id, filename=f.name)
 
 
-def _place(repo, existing, joint_id: str, f: DriveFile, result: ReconcileResult) -> None:
+def _place(repo, existing, joint, f: DriveFile, result: ReconcileResult) -> None:
     """Put a known photo on the joint whose folder holds it now.
 
     Its findings go with it: they describe the photo, not the folder. The
@@ -644,30 +719,30 @@ def _place(repo, existing, joint_id: str, f: DriveFile, result: ReconcileResult)
     nothing here deciding that. A move is written on both joints' trails,
     since both joints' findings changed.
     """
-    if existing.joint_id == joint_id:
-        repo.place_photo(existing.id, joint_id)
+    if existing.joint_id == joint.id:
+        with repo.transaction():
+            repo.place_photo(existing.id, joint.id)
+            _arrived(repo, joint, existing.id, f.name, existing.type)
         result.photos_restored += 1
-        result.count(joint_id, "arrived")
         return
 
     old = repo.get_joint(existing.joint_id)
-    new = repo.get_joint(joint_id)
     detail = {
         "photo_id": existing.id,
         "photo_type": existing.type,
         "filename": f.name,
         "from_joint": old.short_number if old else None,
-        "to_joint": new.short_number if new else None,
+        "to_joint": joint.short_number,
     }
     with repo.transaction():
-        repo.place_photo(existing.id, joint_id)
-        for joint in (old, new):
-            if joint is not None:
+        repo.place_photo(existing.id, joint.id)
+        for on in (old, joint):
+            if on is not None:
                 repo.add_audit(
                     event="photo.moved",
                     actor="system",
-                    project_id=joint.project_id,
-                    joint_id=joint.id,
+                    project_id=on.project_id,
+                    joint_id=on.id,
                     detail=detail,
                 )
     result.photos_moved += 1
@@ -692,6 +767,9 @@ class JointSync:
     # The folder was renamed in Drive and the joint now goes by this name;
     # the page asked for is under the old one.
     renamed_to: str | None = None
+    # The project's check was running, so this one did not: they would race
+    # on the same photos.
+    busy: bool = False
 
     @property
     def changed(self) -> bool:
@@ -726,33 +804,16 @@ def sync_joint(repo: Repository, drive: Drive, project, joint) -> JointSync:
         if not f.is_image or f.trashed:
             continue
         present.add(f.id)
-        _seen(repo, joint.id, f, pass_result)
+        _seen(repo, joint, f, pass_result)
     for photo in repo.photos_for(joint.id):
         if photo.drive_file_id and photo.drive_file_id not in present:
-            repo.set_photo_drive_state(photo.id, removed=True)
-            pass_result.photos_removed += 1
+            _remove(repo, project.id, photo, pass_result)
 
     result.photos_discovered = (
         pass_result.photos_discovered + pass_result.photos_moved + pass_result.photos_restored
     )
     result.photos_replaced = pass_result.photos_replaced
     result.photos_removed = pass_result.photos_removed
-    # Each move has its own photo.moved entry, so a move alone adds none here.
-    arrived = pass_result.photos_discovered + pass_result.photos_restored
-    if arrived or result.photos_replaced or result.photos_removed:
-        repo.add_audit(
-            event="joint.synced_from_drive",
-            actor="system",
-            project_id=project.id,
-            joint_id=joint.id,
-            detail={
-                "photos_discovered": arrived,
-                "photos_replaced": result.photos_replaced,
-                "photos_removed": result.photos_removed,
-                # Each replacement has its own photo.replaced entry.
-                "replacements_listed": True,
-            },
-        )
     joint_photos = {p.id for p in repo.photos_for(joint.id)}
     result.unread = sum(1 for pid in repo.pending_extraction(project.id) if pid in joint_photos)
     return result
@@ -771,7 +832,7 @@ def _joint_folder(repo, drive, project, joint, pass_result: ReconcileResult):
             and not _not_a_joint(project, found)
         ):
             joints = _ProjectJoints(repo, drive, project, pass_result)
-            return found.id, joints.for_folder(found, walk=False)
+            return found.id, joints.for_folder(found, walk=False) or joint
     folder_id = drive.find_folder(project.drive_folder_id, joint.short_number)
     if folder_id is not None and folder_id != joint.drive_folder_id:
         repo.set_joint_folder(joint.id, folder_id)
@@ -785,6 +846,8 @@ def _joint_folder(repo, drive, project, joint, pass_result: ReconcileResult):
 # Changes Drive made to a joint, as the pass records them. Put into words
 # here, once, for the bell, the joint's History and Reports alike.
 DRIVE_EVENTS = (
+    "photo.arrived",
+    "photo.removed",
     "joint.synced_from_drive",
     "photo.replaced",
     "photo.moved",
@@ -793,6 +856,55 @@ DRIVE_EVENTS = (
     "joint.folder_gone",
     "joint.folder_back",
 )
+
+
+# One entry per photo that arrives or goes; said together when they came
+# together. Older trails have one joint.synced_from_drive entry per check.
+PHOTO_EVENTS = ("photo.arrived", "photo.removed")
+# What each counts as, said together.
+PHOTO_COUNTS = {"photo.arrived": "photos_discovered", "photo.removed": "photos_removed"}
+_TOGETHER = timedelta(minutes=2)
+
+
+def grouped(entries: list) -> list:
+    """Photos that arrived on or went from a joint together, as one entry.
+
+    A folder of four new photos has four entries, each written with its
+    photo, and is still said once: "4 new photos". A run is the entries of
+    these kinds on one joint, each within two minutes of the last, with
+    nothing else on that joint between them; ``entries`` may come in either
+    order. The run is one ``joint.synced_from_drive`` entry: its newest
+    member's time and number, the counts, and every member's number
+    (``ids``).
+    """
+    out: list = []
+    runs: dict = {}  # joint_id -> (its run in out, the time of its last member)
+    for e in entries:
+        joint_id = e.get("joint_id")
+        if e["event"] not in PHOTO_EVENTS:
+            runs.pop(joint_id, None)
+            out.append(e)
+            continue
+        key = PHOTO_COUNTS[e["event"]]
+        run, last = runs.get(joint_id, (None, None))
+        if run is None or abs(e["occurred_at"] - last) > _TOGETHER:
+            run = {
+                **e,
+                "event": "joint.synced_from_drive",
+                "detail": {
+                    "photos_discovered": 0,
+                    "photos_removed": 0,
+                    "replacements_listed": True,
+                },
+                "ids": [],
+            }
+            out.append(run)
+        run["detail"][key] += 1
+        run["ids"].append(e["id"])
+        if e["id"] > run["id"]:
+            run.update(id=e["id"], occurred_at=e["occurred_at"])
+        runs[joint_id] = (run, e["occurred_at"])
+    return out
 
 
 def _plural(n: int, word: str) -> str:
@@ -818,6 +930,10 @@ def drive_sentence(event: str, d: dict) -> str:
         return "folder gone from Drive"
     if event == "joint.folder_back":
         return "folder back in Drive" + (" · back in the project" if d.get("was_removed") else "")
+    if event == "photo.arrived":
+        return "1 new photo"
+    if event == "photo.removed":
+        return "1 photo removed"
     # joint.synced_from_drive. Replacements recorded one by one (photo.replaced)
     # are not counted again; older entries counted them here.
     replaced = 0 if d.get("replacements_listed") else d.get("photos_replaced") or 0
@@ -843,4 +959,8 @@ def check_joint_drive(
     joint = repo.find_joint(project_id, short_number)
     if joint is None:
         raise JointNotFound(short_number)
-    return sync_joint(repo, drive, project, joint)
+    # One check of the project's Drive at a time, this one included.
+    with repo.drive_check_lock(project_id) as ours:
+        if not ours:
+            return JointSync(busy=True)
+        return sync_joint(repo, drive, project, joint)

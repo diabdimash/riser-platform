@@ -7,7 +7,7 @@ from app.deps import get_authenticator, get_drive, get_repository
 from app.main import app
 from app.web import session as sess
 from app.web.pages import get_sessions
-from app.web.reports import describe
+from app.web.reports import _today_lines, describe
 from app.worker.run import run_project
 
 from fakes import FakeAuthenticator, FakeDrive, FakeSessions, InMemoryRepository
@@ -127,3 +127,22 @@ def test_the_page_has_the_days_figures_and_the_fortnight_not_the_joints(client, 
     assert "The last 14 days" in text and "joints to Merit a day" in text
     # The joints table is the dashboard's.
     assert 'class="joints"' not in text
+
+
+def test_photos_that_arrive_one_entry_each_are_counted_in_one_line():
+    """Each photo has its own entry; the day says how many."""
+    entries = [
+        {
+            "id": n,
+            "joint_id": "j1",
+            "event": "photo.arrived",
+            "actor": "system",
+            "detail": {},
+            "occurred_at": n,
+        }
+        for n in range(4)
+    ]
+
+    [line] = _today_lines(entries, {}, {})
+
+    assert line["what"] == "Drive: 4 new photos"

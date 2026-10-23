@@ -318,6 +318,37 @@ class JointRecord:
         return [t for t in INSPECTION_SHEETS if t not in self.sheets]
 
     @property
+    def approval_blockers(self) -> list:
+        """Why the joint's sheets cannot be approved as they are, if they can't.
+
+        The one rule for approving, by a person or by the system, and for
+        uploading: every sheet built, from the findings its photos have now,
+        for this number, with no photo replaced and no choice of photo
+        pending (ADR-0009, ADR-0018). Each door had its own copy of this
+        once, and they drifted: an automatic approval passed sheets the
+        approve button refused.
+        """
+        reasons = []
+        if self.missing_sheets:
+            reasons.append(f"No {', '.join(self.missing_sheets)} sheet yet.")
+        if self.duplicate_types:
+            reasons.append(
+                f"Two photos are read as {' and '.join(self.duplicate_types)}: choose the one "
+                "that counts first."
+            )
+        if self.replaced_types:
+            # The findings describe a photo that is not in Drive any more.
+            reasons.append(self.replaced_message())
+        if self.sheets_stale:
+            old = self.old_sheet_number
+            reasons.append(
+                f"These sheets still show {old}. Rebuild them, then approve."
+                if old
+                else "These sheets were built from earlier findings. Rebuild them, then approve."
+            )
+        return reasons
+
+    @property
     def unapproved_sheets(self) -> list:
         return [t for t in INSPECTION_SHEETS if t in self.sheets and not self._approved(t)]
 
@@ -482,6 +513,18 @@ def joint_flags(row: dict) -> list:
                 "crit",
                 "folder gone",
                 "Its folder is no longer in the project's Drive folder.",
+            )
+        )
+    if row.get("folder_twins"):
+        n = row["folder_twins"] + 1
+        flags.append(
+            Flag(
+                "two_folders",
+                "warn",
+                f"{n} folders named {row['short_number']}",
+                f"{n} folders in the project's folder are named {row['short_number']}. "
+                "The joint keeps the one it had; the photos in the others are not read. "
+                "Rename or merge them in Drive.",
             )
         )
     for ptype in row.get("duplicate_types") or []:

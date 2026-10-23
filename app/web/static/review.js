@@ -404,7 +404,14 @@
   if (driveBox) whenShown(function () {
     post(driveBox.getAttribute("data-drive-check"))
       .then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
-      .then(showDrive)
+      .then(function (html) {
+        var t = document.createElement("template");
+        t.innerHTML = html.trim();
+        var after = t.content.firstElementChild && t.content.firstElementChild.getAttribute("data-after");
+        showDrive(html);
+        // Listen for what lands after this check: what it found, it said.
+        if (after) listen(after);
+      })
       .catch(function () {
         driveBox.className = "drive-check is-quiet";
         driveBox.innerHTML = '<span class="small">Could not check Drive just now. What you see is from the last check.</span>';
@@ -413,25 +420,37 @@
 
   // ---- Drive, while the page stays open ----------------------------------------
   // Every half minute, while the tab is visible, ask the database whether the
-  // joint has changed since this page was built: the five-minute Drive check
-  // and other people's pages find the changes; this only hears of them. Once
-  // something is said, it stays said until the page is reloaded.
-  var changesUrl = driveBox && driveBox.getAttribute("data-drive-changes");
-  if (changesUrl) whenShown(function () {
-    var told = false;
+  // joint has changed after the page's own check: the five-minute Drive check
+  // and other people's pages find the changes; this only hears of them, by
+  // the joint's id, so a rename meanwhile is heard of too. What it hears is a
+  // line of its own, and stays said until the page is reloaded.
+  function listen(after) {
+    var url = driveBox.getAttribute("data-drive-changes");
+    var later = $("[data-drive-later]");
+    var panel = $("[data-attention]");
+    if (!url || !later || !panel) return;
     var timer = setInterval(function () {
-      if (document.hidden || told) return;
-      fetch(changesUrl, { credentials: "same-origin", headers: { "X-Requested-With": "refresh" } })
+      if (document.hidden) return;
+      fetch(url + "&after=" + encodeURIComponent(after), {
+        credentials: "same-origin", headers: { "X-Requested-With": "refresh" }
+      })
         .then(function (r) { return r.ok ? r.text() : ""; })
         .then(function (html) {
-          if (!html.trim()) return;
-          told = true;
+          var t = document.createElement("template");
+          t.innerHTML = html.trim();
+          var answer = t.content.firstElementChild;
+          if (!answer) return;
           clearInterval(timer);
-          showDrive(html);
+          var body = $("[data-drive-later-body]", later);
+          body.replaceChildren.apply(body, Array.prototype.slice.call(answer.childNodes));
+          later.hidden = false;
+          if (window.refreshAttention) window.refreshAttention(panel);
+          var reload = $("[data-reload]", body);
+          if (reload) reload.addEventListener("click", function () { window.location.reload(); });
         })
         .catch(function () { /* the next tick asks again */ });
     }, 30000);
-  });
+  }
 
   // ---- history: show one kind of event at a time ---------------------------
   $all("[data-history-filter]").forEach(function (b) {

@@ -13,7 +13,6 @@ mirror the schema, and this is where that claim is tested.
 
 import os
 import pathlib
-from datetime import timedelta
 
 import pytest
 
@@ -23,6 +22,8 @@ if not os.environ.get("RISER_LIVE_DB"):
 from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(pathlib.Path(__file__).resolve().parent.parent / ".env")
+
+from psycopg.errors import UniqueViolation  # noqa: E402
 
 from app.adapters.postgres import PostgresRepository  # noqa: E402
 from app.inspection.joint import JointRecord  # noqa: E402
@@ -86,12 +87,13 @@ def test_the_whole_repository_round_trips(repo):
 
         # reconcile state
         assert r.get_project_sync(p.id) is None
+        assert r.project_sync_status(p.id).succeeded_at is None
         r.set_project_sync(p.id, "token-1")
         assert r.get_project_sync(p.id) == "token-1"
         r.set_project_sync(p.id, "token-1", error="folder gone")
         status = r.project_sync_status(p.id)
         assert status.tried_at is not None and status.error == "folder gone"
-        assert status.succeeded_at is None  # no project.reconciled entry yet
+        assert status.succeeded_at is not None  # kept from the check that worked
         r.set_project_sync(p.id, "token-1")
         assert r.project_sync_status(p.id).error is None
         ph = r.add_photo(j.id, filename="box.jpg", drive_file_id="drive-file-1")
@@ -244,14 +246,19 @@ def test_the_whole_repository_round_trips(repo):
         assert r.get_project_sync(p.id) is None
         assert r.project_sync_status(p.id).error is None
 
-        # One Drive check at a time; one moments after another is skipped.
-        assert r.claim_drive_check(p.id) is True
-        assert r.claim_drive_check(p.id) is False
-        r.release_drive_check(p.id)
+        # One Drive check at a time, held for the block; one moments after
+        # another is skipped.
+        with r.drive_check_lock(p.id) as first:
+            assert first is True
+            with r.drive_check_lock(p.id) as second:
+                assert second is False
+        with r.drive_check_lock(p.id) as again:
+            assert again is True  # released when the block left
         r.set_project_sync(p.id, None)  # a check just finished
-        assert r.claim_drive_check(p.id, 60) is False
-        assert r.claim_drive_check(p.id, 0) is True
-        r.release_drive_check(p.id)
+        with r.drive_check_lock(p.id, 60) as recent:
+            assert recent is False
+        with r.drive_check_lock(p.id, 0) as anyway:
+            assert anyway is True
 
         # A joint linked to its folder, and renamed with it.
         r.set_joint_folder(j18.id, "live-test-folder-18")
@@ -288,14 +295,37 @@ def test_the_whole_repository_round_trips(repo):
         [fresh] = r.unseen_changes(user, events, project_id=p.id)
         assert (fresh["short_number"], fresh["project_name"]) == ("J18-renamed", p.name)
         assert r.unseen_changes(user, events, joint_id=j.id) == []
-        r.mark_joint_seen(user, j18.id, fresh["occurred_at"])
-        assert r.joint_seen_at(user, j18.id) == fresh["occurred_at"]
+        assert r.latest_entry(p.id) == fresh["id"] <= r.latest_entry()
+        assert [e["id"] for e in r.audit_after(p.id, fresh["id"] - 1, events)] == [fresh["id"]]
+        assert r.audit_after(p.id, fresh["id"] - 1, events, joint_id=j.id) == []
+        assert r.audit_for(j18.id)[-1]["id"] == fresh["id"]
+        r.mark_joint_seen(user, j18.id, fresh["id"])
+        assert r.joint_seen_at(user, j18.id) is not None
         assert r.unseen_changes(user, events, project_id=p.id) == []
-        r.mark_joint_seen(user, j18.id, fresh["occurred_at"] - timedelta(days=1))
-        assert r.joint_seen_at(user, j18.id) == fresh["occurred_at"]  # never back
-        r.mark_all_seen(user, fresh["occurred_at"])
+        r.mark_joint_seen(user, j18.id, fresh["id"] - 1)
+        assert r.unseen_changes(user, events, project_id=p.id) == []  # never back
+        r.mark_all_seen(user, fresh["id"])
+        r.mark_all_seen(user, 0)  # never back either
+        r.add_audit("photo.replaced", "system", project_id=p.id, joint_id=j.id, detail={})
+        [later] = r.unseen_changes(user, events)
+        assert later["id"] > fresh["id"] and later["short_number"] == "J17"
         r.set_project_sync(p.id, None, error="folder gone")
         assert (p.id, p.name, "folder gone") in [row[:3] for row in r.sync_errors_for(user)]
+
+        # A joint taken out frees its number; folders with one number.
+        assert r.known_drive_ids(["drive-file-1", "no-such-file"]) == {"drive-file-1"}
+        assert r.known_drive_ids([]) == set()
+        r.set_joint_removed(j.id, True)
+        assert r.find_joint(p.id, "J17") is None
+        anew = r.get_or_create_joint(p.id, "J17")
+        assert anew.id != j.id and r.get_or_create_joint(p.id, "J17").id == anew.id
+        # Back in the project while the new joint has the number: refused,
+        # inside a savepoint so the test transaction carries on.
+        with pytest.raises(UniqueViolation), r._conn() as con, con.transaction():
+            r.set_joint_removed(j.id, False)
+        r.set_joint_folder_twins(anew.id, 2)
+        assert r.get_joint(anew.id).folder_twins == 2
+        assert {o.short_number: o.folder_twins for o in r.joint_overview(p.id)}["J17"] == 2
 
         seen["project"] = p.id
         return True

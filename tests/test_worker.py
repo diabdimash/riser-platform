@@ -190,6 +190,21 @@ def test_an_autonomous_project_approves_a_clean_joint(repo, drive):
     assert entry["detail"]["sheets"] == len(sheets)
 
 
+def test_an_autonomous_project_leaves_two_photos_of_a_type_to_a_person(repo, drive):
+    """The system's approval meets the rule a person's does: two photos read
+    as BOX, and nobody has said which one counts."""
+    project = _project(repo, drive, autonomy="autonomous")
+    photograph(drive, project)
+    folder = drive.find_folder(project.drive_folder_id, SHORT)
+    drive.add_file("box_again.png", folder, content=png(WIDTH["BOX"]))
+
+    run = run_project(repo, drive, ByWidth(), project.id)
+
+    assert run.approved == 0
+    assert _approved(repo) == []
+    assert _events(repo, "joint.auto_approved") == []
+
+
 def test_an_autonomous_project_still_sends_a_doubtful_joint_to_a_person(repo, drive):
     """Earned autonomy is not blanket autonomy."""
     project = _project(repo, drive, autonomy="autonomous")

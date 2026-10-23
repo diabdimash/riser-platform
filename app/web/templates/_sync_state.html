@@ -2,10 +2,12 @@
     check failed, the banner. Drawn with the dashboard, and drawn again by
     the dashboard's own check as it finishes (app.js swaps both in). -#}
 
-{% macro note(sync, project) -%}
-<span class="small header-note{{ ' bad' if sync.error else ' muted' }}" data-sync-note
+{% macro note(sync, project, reading=False) -%}
+<span class="small header-note{{ ' bad' if sync.error and not reading else ' muted' }}" data-sync-note{% if reading %} data-reading{% endif %}
       title="Drive is checked when this page opens (at most once a minute), and by the scheduled check once the app is deployed.">
-  {%- if sync.error -%}
+  {%- if reading -%}
+  Reading the project's folder…
+  {%- elif sync.error -%}
   Drive check failed{% if sync.tried_at %} {{ local_when(sync.tried_at, project.report_timezone) }}{% endif %}
   {%- elif sync.succeeded_at -%}
   Drive checked {{ local_when(sync.succeeded_at, project.report_timezone) }}

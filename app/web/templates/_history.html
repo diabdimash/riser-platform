@@ -22,7 +22,7 @@
       <h3>{{ day.label }}</h3>
       <ol class="timeline">
         {% for e in day.entries %}
-        {% set is_new = new_moments and e.at in new_moments %}
+        {% set is_new = e.is_new %}
         <li class="tl-item tl-{{ e.kind }}{% if is_new %} is-new{% endif %}" data-history-group="{{ e.group }}">
           <span class="tl-time">{{ e.time }}</span>
           <span class="tl-dot" aria-hidden="true"></span>

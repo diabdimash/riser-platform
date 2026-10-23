@@ -9,7 +9,6 @@ and refuses correctly — even if its script fails to load.
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Form, Query, Request
@@ -314,6 +313,13 @@ def _flag_item(flag, record, joint, role, can_edit, rename_waiting) -> dict:
             "picks it up again.",
             "remove" if role == "admin" else None,
         )
+    if flag.key == "two_folders":
+        return _item(
+            "warn",
+            f"{flag.label[0].upper()}{flag.label[1:]}.",
+            "The joint keeps the folder it had; photos in the others are not read.",
+            "Rename or merge the folders in Drive.",
+        )
     if flag.key == "two_photos":
         names = [
             p.filename for p in record.photos.values() if p.type == flag.subject and not p.set_aside
@@ -450,7 +456,7 @@ def joint_page(
     tab: str = "review",
     notice: str | None = None,
     error: str | None = None,
-    new_since: str | None = None,
+    new_after: int | None = None,
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
     merit_client=Depends(get_merit),
@@ -471,20 +477,19 @@ def joint_page(
         joint_timeline(repo, project_id, short_number, operator.id) if tab == "history" else None
     )
     # Read only: building this page may be ahead of a click (prerendering).
-    # The page says it was seen once it is actually shown, as of this moment.
+    # The page says it was seen once it is actually shown, up to the newest
+    # entry there was as it was built (fresh["upto"]).
     fresh = notices.for_joint(repo, operator.id, project_id, data["joint"].id)
-    shown_at = datetime.now(UTC).isoformat()
     rename_waiting, rename_done = rename_state(repo, data["joint"], data["record"])
-    new_moments = fresh["moments"]
-    if new_since and history is not None:
-        try:
-            since = datetime.fromisoformat(new_since)
-        except ValueError:
-            since = None
-        if since is not None:
-            since = since if since.tzinfo else since.replace(tzinfo=UTC)
-            changes = notices.changed_since(repo, project_id, data["joint"].id, since)
-            new_moments = new_moments | {e["occurred_at"] for e in changes}
+    if history is not None:
+        new = set(fresh["entries"])
+        if new_after is not None:
+            # From the joint page's "See in History", which marked them seen.
+            changes = notices.changes_after(repo, project_id, data["joint"].id, new_after)
+            new |= notices.entry_ids(changes)
+        for day in history["days"]:
+            for e in day["entries"]:
+                e["is_new"] = bool(e.get("entries", set()) & new)
 
     rail = sorted(data["queue"], key=lambda r: natural_key(r["short_number"]))
     names = [r["short_number"] for r in rail]
@@ -550,8 +555,6 @@ def joint_page(
         tab=tab if tab == "history" else "review",
         history=history,
         fresh=fresh,
-        shown_at=shown_at,
-        new_moments=new_moments,
         rename_waiting=rename_waiting,
         rename_done=rename_done,
         notice=notice,
@@ -1020,22 +1023,23 @@ def drive_check(
     request: Request,
     project_id: str,
     short_number: str,
-    shown_at: str | None = None,
+    upto: str | None = None,
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
     drive=Depends(get_drive),
     _=Depends(same_origin),
 ):
     """Asked by the page as soon as it is shown: records what Drive holds
-    now, and answers with the banner that says so.
+    now, and answers with the banner that says so, and the newest entry
+    after the check, from which the page listens for more.
 
     Being shown is also when the person has seen the joint: as it stood when
-    the page was built (``shown_at``), so whatever this check finds is still
+    the page was built (``upto``), so whatever this check finds is still
     new for them, and shows as new when they take the latest.
     """
     role = require_page_role(repo, project_id, operator, "viewer")
     try:
-        notices.mark_seen(repo, project_id, short_number, operator.id, shown_at)
+        notices.mark_seen(repo, project_id, short_number, operator.id, upto)
     except JointNotFound:
         raise PageNotFound() from None
     # The project's config file too: this joint's serial number must be the
@@ -1069,37 +1073,41 @@ def drive_check(
         base=joint_url(project_id, current),
         # The page already has a line for a joint whose folder has gone.
         folder_gone=bool(joint and joint.folder_missing),
+        after=repo.latest_entry(project_id),
     )
 
 
-@router.get(
-    "/projects/{project_id}/joints/{short_number}/drive-changes", response_class=HTMLResponse
-)
-def drive_changes(
+@router.get("/projects/{project_id}/joint-changes/{joint_id}", response_class=HTMLResponse)
+def joint_changes(
     request: Request,
     project_id: str,
-    short_number: str,
-    since: str,
+    joint_id: str,
+    after: int,
+    name: str = "",
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
 ):
     """Asked by an open joint page every half minute: has Drive changed the
-    joint since the page was built? The database only, never Drive: the
-    five-minute check and other people's pages are what find the changes."""
+    joint after entry ``after``, the newest when the page's own check was
+    done? By the joint's id, so a joint renamed meanwhile is still found,
+    and said to be (``name`` is what the page calls it). The database only,
+    never Drive: the five-minute check and other people's pages are what
+    find the changes."""
     require_page_role(repo, project_id, operator, "viewer")
-    joint = repo.find_joint(project_id, short_number)
-    try:
-        after = datetime.fromisoformat(since)
-    except ValueError:
-        after = None
-    if joint is None or after is None:
+    joint = repo.get_joint(joint_id)
+    if joint is None or joint.project_id != project_id:
         return HTMLResponse("")
-    if after.tzinfo is None:
-        after = after.replace(tzinfo=UTC)
-    changes = notices.changed_since(repo, project_id, joint.id, after)
-    if not changes:
+    changes = notices.changes_after(repo, project_id, joint.id, after)
+    renamed_to = joint.short_number if name and joint.short_number != name else None
+    if not changes and not renamed_to:
         return HTMLResponse("")
-    return page(request, "_drive_changes.html", changes=changes)
+    return page(
+        request,
+        "_drive_changes.html",
+        changes=changes,
+        renamed_to=renamed_to,
+        base=joint_url(project_id, joint.short_number),
+    )
 
 
 @router.post("/projects/{project_id}/joints/{short_number}/read-new")

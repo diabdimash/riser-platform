@@ -115,17 +115,9 @@ def approve_joint(
     require_role(repo, project_id, operator_id, "reviewer")
     record = JointRecord(repo, repo.get_or_create_joint(project_id, short_number))
     joint = record.joint
-    if record.missing_sheets:
-        raise ApprovalRefused(f"No {', '.join(record.missing_sheets)} sheet to approve yet.")
-    if record.replaced_types:
-        # The findings describe a photo that is not in Drive any more.
-        raise ApprovalRefused(record.replaced_message())
-    if record.sheets_stale:
-        # Approving these would send Merit sheets that disagree with the
-        # findings on record.
-        raise ApprovalRefused(
-            "These sheets were built from earlier findings. Rebuild them, then approve."
-        )
+    blockers = record.approval_blockers
+    if blockers:
+        raise ApprovalRefused(blockers[0])
     changed = record.changed_since(reviewed)
     if changed:
         raise ApprovalRefused(f"{', '.join(changed)} changed since it was reviewed; review again.")
@@ -369,12 +361,12 @@ def _check_ready(repo, project, joint, force):
     model = get_riser_model(project.riser_model)
 
     record = JointRecord(repo, joint)
-    if record.missing_sheets:
-        raise UploadRefused(f"No {', '.join(record.missing_sheets)} sheet yet.")
+    blockers = record.approval_blockers
+    if blockers:
+        # What could not be approved cannot go to Merit, whoever approved it.
+        raise UploadRefused(blockers[0])
     if record.unapproved_sheets:
         raise UploadRefused(f"{', '.join(record.unapproved_sheets)} not approved.")
-    if record.replaced_types:
-        raise UploadRefused(record.replaced_message())
     if not force:
         _refuse_if_attempted(record.uploads)
     return model, record.inspection_sheets()

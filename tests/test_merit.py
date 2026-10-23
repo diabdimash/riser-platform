@@ -32,7 +32,7 @@ from app.worker.run import run_project
 from lib.merit.client import MeritAPIError
 
 from fakes import FakeAuthenticator, FakeDrive, FakeMerit, InMemoryRepository
-from fakes.photos import SHORT, ByWidth, photograph, reading
+from fakes.photos import SHORT, WIDTH, ByWidth, photograph, png, reading
 
 DI = "op-di"
 SITE = "site-1"
@@ -209,6 +209,21 @@ def test_an_incomplete_joint_cannot_be_approved_or_uploaded(repo, drive, merit):
     with pytest.raises(ApprovalRefused, match="MAIN_TUBE"):
         approve_joint(repo, project.id, SHORT, DI, _reviewed(repo, project))
     with pytest.raises(UploadRefused, match="MAIN_TUBE"):
+        upload_joint(repo, drive, merit, project.id, SHORT, operator_id=DI)
+    assert merit.created == []
+
+
+def test_a_second_photo_after_approval_stops_the_upload(repo, drive, merit):
+    """Approved, then a second BOX photo lands in the folder: which counts is
+    a person's choice, and nothing goes to Merit until it is made. One rule
+    for approving and for uploading."""
+    project = _ready_project(repo, drive)
+    _approve(repo, project)
+    folder = drive.find_folder(project.drive_folder_id, SHORT)
+    drive.add_file("box_again.png", folder, content=png(WIDTH["BOX"]))
+    run_project(repo, drive, ByWidth(), project.id)
+
+    with pytest.raises(UploadRefused, match="Two photos"):
         upload_joint(repo, drive, merit, project.id, SHORT, operator_id=DI)
     assert merit.created == []
 

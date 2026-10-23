@@ -1,11 +1,13 @@
 """What changed since someone last looked: the bell, the dashboard's marks,
 and what a joint page says is new for them.
 
-Nothing here is stored apart from when each person last looked. The changes
-are audit entries already (ADR-0008); a change is new for a person when it
-happened after the latest of their joining the project, their last opening
-the joint, and their last "Mark all seen". So a notice cannot drift from the
-history it points at: it is that history, filtered.
+Nothing here is stored apart from how far each person has looked. The
+changes are audit entries already (ADR-0008); a change is new for a person
+when it happened after they joined the project and is numbered after the
+last entry a page showed them on the joint and after their last "Mark all
+seen". So a notice cannot drift from the history it points at: it is that
+history, filtered. Numbers rather than times: entries are numbered in the
+order they are made, so no page's clock has to agree with the database's.
 
 Who is told what: changes made in Drive, and Merit refusing or never
 answering. Approvals, readings and corrections are people's own work in the
@@ -15,10 +17,8 @@ the project's state rather than an event, so it stays until a check works.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-
 from .access import checked_access
-from .drive_sync import DRIVE_EVENTS, drive_sentence
+from .drive_sync import DRIVE_EVENTS, drive_sentence, grouped
 from .inspection.joint import JointNotFound
 from .repository import Repository
 
@@ -70,11 +70,15 @@ def _item(entry: dict) -> dict:
     }
 
 
+def _items(entries: list) -> list:
+    return [_item(e) for e in grouped(entries)]
+
+
 def bell(repo: Repository, operator_id: str) -> dict:
-    """Everything new for the person across their projects, newest first."""
-    items = [
-        _item(e) for e in repo.unseen_changes(operator_id, NOTICE_EVENTS, limit=BELL_LIMIT + 1)
-    ]
+    """Everything new for the person across their projects, newest first,
+    and the entry it runs up to: what "Mark all seen" marks."""
+    upto = repo.latest_entry()  # first: what lands after it stays new
+    items = _items(repo.unseen_changes(operator_id, NOTICE_EVENTS, limit=BELL_LIMIT + 1))
     errors = repo.sync_errors_for(operator_id)
     more = len(items) > BELL_LIMIT
     items = items[:BELL_LIMIT]
@@ -83,16 +87,18 @@ def bell(repo: Repository, operator_id: str) -> dict:
         "errors": errors,
         "count": len(items) + len(errors),
         "more": more,
+        "upto": upto,
     }
 
 
 def by_joint(repo: Repository, operator_id: str, project_id: str) -> dict:
     """``{joint_id: {"label", "warn", "count", "sentences"}}`` for the dashboard."""
     marks: dict = {}
-    for e in repo.unseen_changes(operator_id, NOTICE_EVENTS, project_id=project_id, limit=1000):
-        item = _item(e)
+    for item in _items(
+        repo.unseen_changes(operator_id, NOTICE_EVENTS, project_id=project_id, limit=1000)
+    ):
         mark = marks.setdefault(
-            e["joint_id"], {"labels": [], "sentences": [], "warn": False, "count": 0}
+            item["joint_id"], {"labels": [], "sentences": [], "warn": False, "count": 0}
         )
         mark["labels"].append(item["label"])
         mark["sentences"].append(item["sentence"])
@@ -105,56 +111,63 @@ def by_joint(repo: Repository, operator_id: str, project_id: str) -> dict:
 
 
 def for_joint(repo: Repository, operator_id: str, project_id: str, joint_id: str) -> dict:
-    """What is new on one joint for the person, and when they last opened it."""
-    items = [
-        _item(e)
-        for e in repo.unseen_changes(
+    """What is new on one joint for the person, and when they last opened it.
+
+    ``upto`` is the newest entry in the project as the page is built: what
+    the page, once shown, says the person has seen up to. ``after`` is where
+    "new" starts, for the History link: opening History is another page
+    view, after this one has marked the joint seen.
+    """
+    upto = repo.latest_entry(project_id)  # first: what lands after it stays new
+    items = _items(
+        repo.unseen_changes(
             operator_id, NOTICE_EVENTS, project_id=project_id, joint_id=joint_id, limit=100
         )
-    ]
-    moments = {e["occurred_at"] for e in items}
+    )
+    entries = entry_ids(items)
     return {
         "items": items,
         "seen_at": repo.joint_seen_at(operator_id, joint_id),
-        "moments": moments,
-        # Opening History is another page view, after this one has marked
-        # the joint seen: the link carries where "new" starts.
-        "since": (min(moments) - timedelta(microseconds=1)).isoformat() if moments else None,
+        "entries": entries,
+        "after": min(entries) - 1 if entries else None,
+        "upto": upto,
     }
 
 
-def changed_since(repo: Repository, project_id: str, joint_id: str, since: datetime) -> list:
-    """Changes to the joint after ``since``, whoever has seen them: what an
-    open page has not shown yet."""
-    return [
-        _item(e)
-        for e in repo.audit_since(project_id, since, events=NOTICE_EVENTS)
-        if e.get("joint_id") == joint_id and e["occurred_at"] > since
-    ]
+def entry_ids(items: list) -> set:
+    """The audit entries these items say, a run of photos counting each."""
+    return {i for e in items for i in e.get("ids") or [e["id"]]}
+
+
+def changes_after(repo: Repository, project_id: str, joint_id: str, after: int) -> list:
+    """Changes to the joint numbered after ``after``, whoever has seen them:
+    what an open page has not shown yet."""
+    return _items(repo.audit_after(project_id, after, NOTICE_EVENTS, joint_id=joint_id))
+
+
+def _upto(repo: Repository, said: str | None, project_id: str | None = None) -> int:
+    """How far a page says it showed, from the page: checked, since it comes
+    back from the browser. Unreadable, it counts as now; it can never claim
+    more than there is."""
+    latest = repo.latest_entry(project_id)
+    try:
+        return min(int(said or ""), latest)
+    except ValueError:
+        return latest
 
 
 def mark_seen(
-    repo: Repository, project_id: str, short_number: str, operator_id: str, shown_at: str | None
+    repo: Repository, project_id: str, short_number: str, operator_id: str, upto: str | None
 ) -> None:
-    """The person was shown the joint as it stood when its page was built.
-
-    ``shown_at`` comes back from the page, so it is checked: unreadable or
-    in the future, it counts as now, and a page cannot claim to have shown
-    something that happened after it was built.
-    """
+    """The person was shown the joint as it stood when its page was built:
+    up to entry ``upto``, which the page carried."""
     checked_access(repo, project_id, operator_id, "viewer")
     joint = repo.find_joint(project_id, short_number)
     if joint is None:
         raise JointNotFound(short_number)
-    now = datetime.now(UTC)
-    try:
-        at = datetime.fromisoformat(shown_at or "")
-    except ValueError:
-        at = now
-    if at.tzinfo is None:
-        at = at.replace(tzinfo=UTC)
-    repo.mark_joint_seen(operator_id, joint.id, min(at, now))
+    repo.mark_joint_seen(operator_id, joint.id, _upto(repo, upto, project_id))
 
 
-def mark_all_seen(repo: Repository, operator_id: str) -> None:
-    repo.mark_all_seen(operator_id, datetime.now(UTC))
+def mark_all_seen(repo: Repository, operator_id: str, upto: str | None) -> None:
+    """Everything the bell showed, up to entry ``upto``, is seen."""
+    repo.mark_all_seen(operator_id, _upto(repo, upto))

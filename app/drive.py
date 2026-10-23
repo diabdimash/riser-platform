@@ -8,9 +8,10 @@ Drive is reached through its API and never as a mounted filesystem (ADR-0007).
 The interface below is shaped by that decision — in particular by the two ways
 of finding out what is there, which have very different costs:
 
-  * ``list_children`` walks one folder. Finding every photo in a project this
-    way costs one call per joint, which is the O(joints) behaviour the old
-    system had over syscalls. Used only for the first sync of a project.
+  * ``list_children`` lists one folder, and ``list_children_of`` many at once:
+    fifty folders to a request. Finding every photo in a project this way
+    still grows with its joints, a fiftieth as fast; it is for a project's
+    first walk, and for a folder the change stream says nothing inside of.
 
   * ``list_changes`` returns everything that changed across the drive since a
     token, paginated. Its cost tracks the number of *changes*, not the number
@@ -82,7 +83,12 @@ class Drive(Protocol):
         ...
 
     def list_children(self, folder_id: str) -> list:
-        """Immediate children of a folder. One API call's worth."""
+        """Immediate children of a folder, every page of them."""
+        ...
+
+    def list_children_of(self, folder_ids: list) -> dict:
+        """``{folder_id: [children]}`` for several folders: one request (and
+        its pages) per fifty folders rather than one per folder."""
         ...
 
     def list_changes(self, token: str) -> ChangePage:

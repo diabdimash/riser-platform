@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from ..access import Operator, role_allows
 from ..deps import get_drive, get_repository
-from ..drive_sync import DRIVE_EVENTS, drive_sentence
+from ..drive_sync import DRIVE_EVENTS, PHOTO_COUNTS, drive_sentence
 from ..inspection.joint import natural_key
 from ..inspection.sheets import XLSX_MIME
 from ..reports import content, daily, day
@@ -120,7 +120,11 @@ def _today_lines(entries: list, emails: dict, joints: dict) -> list:
     for (joint_id, event), found in groups.items():
         last = found[-1]
         what = describe(last)
-        if event == "photo.extracted" and len(found) > 1:
+        if event in PHOTO_COUNTS:
+            # Photos that arrived on the joint or went, counted over the day.
+            counts = {PHOTO_COUNTS[event]: len(found), "replacements_listed": True}
+            what = "Drive: " + drive_sentence("joint.synced_from_drive", counts)
+        elif event == "photo.extracted" and len(found) > 1:
             what = f"Read {len(found)} photos"
         elif len(found) > 1:
             what += " (twice)" if len(found) == 2 else f" ({len(found)} times)"

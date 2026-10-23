@@ -2,18 +2,20 @@
     puts this in the banner; data-kind sets its colour. -#}
 {%- macro count(n, word) %}{{ n }} {{ word }}{{ "" if n == 1 else "s" }}{% endmacro -%}
 {%- if failed -%}
-<div data-kind="quiet"><span class="small">Could not check Drive just now. What you see is from the last check.</span></div>
+<div data-after="{{ after }}" data-kind="quiet"><span class="small">Could not check Drive just now. What you see is from the last check.</span></div>
+{%- elif found.busy -%}
+<div data-after="{{ after }}" data-kind="quiet"><span class="small">Drive is being checked just now. What you see is from the last check.</span></div>
 {%- elif found.renamed_to -%}
-<div data-kind="warn"><strong>This joint's folder was renamed to {{ found.renamed_to }} in Drive.</strong> The joint is called {{ found.renamed_to }} now, with its photos, findings and sheets.
+<div data-after="{{ after }}" data-kind="warn"><strong>This joint's folder was renamed to {{ found.renamed_to }} in Drive.</strong> The joint is called {{ found.renamed_to }} now, with its photos, findings and sheets.
   <a class="button button-small" href="{{ base }}">Open {{ found.renamed_to }}</a></div>
 {%- elif not found.found_folder and folder_gone -%}
-<div data-kind="quiet"><span class="small">Folder gone from Drive</span></div>
+<div data-after="{{ after }}" data-kind="quiet"><span class="small">Folder gone from Drive</span></div>
 {%- elif not found.found_folder -%}
-<div data-kind="warn"><strong>This joint's folder was not found in Drive.</strong> It may have been renamed or moved.</div>
+<div data-after="{{ after }}" data-kind="warn"><strong>This joint's folder was not found in Drive.</strong> It may have been renamed or moved.</div>
 {%- elif not found.changed and not found.unread and not serial_updated -%}
-<div data-kind="ok"><span class="small">✓ Up to date with Drive</span></div>
+<div data-after="{{ after }}" data-kind="ok"><span class="small">✓ Up to date with Drive</span></div>
 {%- else -%}
-<div data-kind="warn">
+<div data-after="{{ after }}" data-kind="warn">
   {%- if serial_updated %}
   <strong>Serial number updated from the config file:</strong> <span class="mono">{{ serial_updated }}</span>.
   {%- if not found.changed %}

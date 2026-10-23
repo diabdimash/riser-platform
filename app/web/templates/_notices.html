@@ -1,6 +1,6 @@
 {#- The bell's list: what changed since this person last looked, newest
     first. app.js puts it in the panel and the count on the bell. -#}
-<div data-count="{{ bell.count }}">
+<div data-count="{{ bell.count }}" data-upto="{{ bell.upto }}">
   <div class="notices-head">
     <strong>Since you last looked</strong>
     {% if bell["items"] %}<button type="button" class="link small" data-notices-clear>Mark all seen</button>{% endif %}

@@ -150,6 +150,11 @@ class FolderPreview:
     name: str
     joints_matched: list = field(default_factory=list)  # short numbers we have
     joints_new: list = field(default_factory=list)
+    # Joints we have with no folder in it: the next pass flags them
+    # "folder gone", and they keep their history.
+    joints_gone: list = field(default_factory=list)
+    # The folder has its own spreadsheets folder, which the switch takes.
+    has_sheets_folder: bool = False
     # Photos are matched by Drive file id (ADR-0007). A copy has a new id,
     # so it is a new photo: read again, one vision request each.
     photos_same: int = 0
@@ -178,8 +183,9 @@ def _new_folder(repo: Repository, drive, project, folder: str):
 def preview_folder(repo: Repository, drive, project_id: str, folder: str, operator_id: str):
     """Look at the folder as the next full pass would, and change nothing.
 
-    One request per joint folder, as a project's first walk costs; asked for
-    by a person pressing a button, never by the pass.
+    What a project's first walk costs in Drive: a listing of the folder,
+    then one per fifty joint folders; and one read of which photos are on
+    record. Asked for by a person pressing a button, never by the pass.
     """
     project, _ = checked_access(repo, project_id, operator_id, "admin")
     found = _new_folder(repo, drive, project, folder)
@@ -188,19 +194,16 @@ def preview_folder(repo: Repository, drive, project_id: str, folder: str, operat
     entries = drive.list_children(found.id)
     # The spreadsheets folder the switch would take as the output folder.
     output = next((e.id for e in entries if e.is_folder and e.name == SHEETS_SUBFOLDER), None)
-    for entry in entries:
-        if not is_joint_folder(entry, output):
-            continue
-        (preview.joints_matched if entry.name in known else preview.joints_new).append(entry.name)
-        for child in drive.list_children(entry.id):
-            if not child.is_image or child.trashed:
-                continue
-            if repo.get_photo_by_drive_id(child.id) is None:
-                preview.photos_copied += 1
-            else:
-                preview.photos_same += 1
-    preview.joints_matched.sort()
-    preview.joints_new.sort()
+    preview.has_sheets_folder = output is not None
+    folders = [e for e in entries if is_joint_folder(e, output)]
+    names = {e.name for e in folders}
+    preview.joints_matched = sorted(names & known)
+    preview.joints_new = sorted(names - known)
+    preview.joints_gone = sorted(known - names)
+    children = drive.list_children_of([e.id for e in folders])
+    photos = {c.id for kids in children.values() for c in kids if c.is_image and not c.trashed}
+    preview.photos_same = len(repo.known_drive_ids(list(photos)))
+    preview.photos_copied = len(photos) - preview.photos_same
     return preview
 
 
@@ -236,8 +239,9 @@ def remove_joint(repo: Repository, project_id: str, short_number: str, operator_
     Only once its folder is gone from Drive: while it is there, the next
     check would find it again. Nothing is deleted. The joint leaves the
     dashboard, the counts, the reading queue and Merit; its history stays,
-    the one record Drive cannot give back (ADR-0008), and a folder of its
-    name coming back brings it back with it.
+    the one record Drive cannot give back (ADR-0008), and its folder coming
+    back brings it back with it. Its number is free: a new folder of that
+    name is a new joint.
     """
     checked_access(repo, project_id, operator_id, "admin")
     joint = repo.find_joint(project_id, short_number)

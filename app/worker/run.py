@@ -176,8 +176,9 @@ def _autonomous_gate(repo, project, record, run) -> None:
     joint = record.joint
     # Fresh: the sheets were built after the record was first read.
     fresh = JointRecord(repo, joint)
-    if fresh.missing_sheets:
-        # One side done: approval, by anyone, waits for the whole joint.
+    if fresh.approval_blockers:
+        # One side done, a sheet out of date, a photo choice pending: the
+        # same rule a person's approval meets. Nothing to say yet.
         return
     warnings = fresh.warnings()
     if warnings:
@@ -189,9 +190,6 @@ def _autonomous_gate(repo, project, record, run) -> None:
             joint_id=joint.id,
             detail={"warnings": warnings},
         )
-        return
-    if fresh.replaced_types:
-        # Replaced while this pass worked on it: the next pass reads it.
         return
     approving = list(fresh.sheets.values())
     with repo.transaction():

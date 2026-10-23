@@ -61,8 +61,8 @@
       <span>Photos <b>{{ row.photos_read }}/{{ row.photos }} read</b></span>
       <span>Joint <b>{{ position }} of {{ joint_count }}</b></span>
       <span class="record-next">Next step <b>{{ next_step }}</b></span>
-      <span class="drive-check" data-drive-check="{{ base }}/drive-check?shown_at={{ shown_at | urlencode }}"
-            data-drive-changes="{{ base }}/drive-changes?since={{ shown_at | urlencode }}" aria-live="polite">
+      <span class="drive-check" data-drive-check="{{ base }}/drive-check?upto={{ fresh.upto }}"
+            data-drive-changes="/projects/{{ project.id }}/joint-changes/{{ joint.id }}?name={{ joint.short_number | urlencode }}" aria-live="polite">
         <span class="muted small">Checking Drive…</span>
       </span>
     </div>
@@ -82,7 +82,7 @@
         <button class="button button-small" type="submit" data-busy="Rebuilding…">Rebuild sheets</button>
       </form>
       {%- elif a.action == "history" and tab != "history" -%}
-      <a class="button button-small" href="{{ joint_url(project.id, joint.short_number, tab='history') }}&amp;new_since={{ fresh.since | urlencode }}">See in History</a>
+      <a class="button button-small" href="{{ joint_url(project.id, joint.short_number, tab='history') }}&amp;new_after={{ fresh.after }}">See in History</a>
       {%- endif -%}
     {%- endmacro %}
     <section class="attention" data-attention{% if not attention %} hidden{% endif %} aria-label="Needs attention">
@@ -102,6 +102,8 @@
         {# Drive's own check, when it asks something of someone: after what
            cannot be trusted, before the rest. #}
         <li class="att att-warn" data-drive-item hidden><span class="att-dot" aria-hidden="true"></span><div class="att-body" data-drive-item-body></div><div class="att-action"></div></li>
+        {# What changed while the page stayed open: a line of its own. #}
+        <li class="att att-warn" data-drive-later hidden><span class="att-dot" aria-hidden="true"></span><div class="att-body" data-drive-later-body></div><div class="att-action"></div></li>
         {% for a in attention if a.level != "crit" %}{{ attention_line(a) }}{% endfor %}
       </ul>
     </section>

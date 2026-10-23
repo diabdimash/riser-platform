@@ -2,9 +2,9 @@
 each person last looked.
 
 The changes are the audit trail's entries; what is stored per person is only
-when they last looked. A change is new for them when it happened after the
-latest of their joining the project, their opening the joint, and their
-"Mark all seen".
+how far they have looked, by entry number. A change is new for them when it
+happened after they joined the project and is numbered after the last entry
+their opening the joint showed them and after their "Mark all seen".
 """
 
 import re
@@ -151,13 +151,35 @@ def test_joints_from_before_are_linked_and_stranded_photos_recovered(repo, drive
 
 def test_a_check_already_running_is_not_started_twice(repo, drive, rig):
     p = rig["project"]
-    assert repo.claim_drive_check(p.id)
+    with repo.drive_check_lock(p.id) as ours:
+        assert ours
+        result = reconcile_project(repo, drive, p.id)
+        assert result.skipped and result.error is None
 
-    result = reconcile_project(repo, drive, p.id)
-
-    assert result.skipped and result.error is None
-    repo.release_drive_check(p.id)
     assert not reconcile_project(repo, drive, p.id).skipped
+
+
+def test_a_check_that_fails_lets_the_next_one_run(repo, drive, rig):
+    """Held for as long as the check runs, and no longer: a check that
+    raises does not keep the project."""
+    p = rig["project"]
+    with pytest.raises(RuntimeError), repo.drive_check_lock(p.id):
+        raise RuntimeError("the check fell over")
+
+    with repo.drive_check_lock(p.id) as ours:
+        assert ours
+
+
+def test_a_check_that_finds_nothing_writes_nothing(repo, drive, rig):
+    """When it ran is the project's own state; the trail is what happened."""
+    p = rig["project"]
+    before = len(repo.audit)
+    tried = repo.project_sync_status(p.id).succeeded_at
+
+    reconcile_project(repo, drive, p.id)
+
+    assert len(repo.audit) == before
+    assert repo.project_sync_status(p.id).succeeded_at > tried
 
 
 def test_a_check_moments_after_another_is_skipped(repo, drive, rig):
@@ -181,20 +203,50 @@ def test_the_frequent_check_covers_every_active_project(repo, drive, rig):
     assert checked[rig["project"].id].photos_discovered == 1
 
 
-def test_each_joint_the_pass_changed_gets_its_own_entry(repo, drive, rig):
-    """What a joint's trail says, and what people are told, come from these.
-    A project's very first walk writes none: everything in it is new."""
-    first = [e for e in repo.audit if e["event"] == "joint.synced_from_drive"]
-    assert first == []
+def test_each_photo_that_arrives_or_goes_has_its_own_entry(repo, drive, rig):
+    """Written with the photo, so a check that stops halfway leaves no photo
+    without its entry. A project's very first walk writes none: everything
+    in it is new."""
+    assert [e for e in repo.audit if e["event"].startswith("photo.")] == []
 
     drive.add_file("rh_box.jpg", rig["j17"])
+    drive.add_file("rh_pin.jpg", rig["j17"])
     drive.remove_file(rig["pin"])
     reconcile_project(repo, drive, rig["project"].id)
 
-    [entry] = [e for e in repo.audit if e["event"] == "joint.synced_from_drive"]
-    assert entry["joint_id"] == _joint(repo, rig, "PAR-123").id
-    assert entry["detail"]["photos_discovered"] == 1
-    assert entry["detail"]["photos_removed"] == 1
+    j17 = _joint(repo, rig, "PAR-123").id
+    entries = [e for e in repo.audit if e["event"].startswith("photo.")]
+    assert sorted((e["event"], e["detail"]["filename"]) for e in entries) == [
+        ("photo.arrived", "rh_box.jpg"),
+        ("photo.arrived", "rh_pin.jpg"),
+        ("photo.removed", "pin.jpg"),
+    ]
+    assert {e["joint_id"] for e in entries} == {j17}
+    # Said once, as they came: together.
+    [item] = notices.bell(repo, "op-ana")["items"]
+    assert item["sentence"] == "2 new photos and 1 photo removed"
+
+
+def test_a_photo_saved_without_its_entry_is_not_saved(repo, drive, rig, monkeypatch):
+    """The photo and its entry are one write: if the entry fails, so does
+    the photo, and the next check finds it new again."""
+    drive.add_file("rh_box.jpg", rig["j17"])
+    real = repo.add_audit
+
+    def failing(event, *a, **k):
+        if event == "photo.arrived":
+            raise RuntimeError("the database went away")
+        return real(event, *a, **k)
+
+    monkeypatch.setattr(repo, "add_audit", failing)
+    reconcile_project(repo, drive, rig["project"].id)
+    assert len(repo.photos_for(_joint(repo, rig, "PAR-123").id)) == 2
+
+    monkeypatch.setattr(repo, "add_audit", real)
+    repo.sync[rig["project"].id]["drive_change_token"] = None  # walk it again
+    reconcile_project(repo, drive, rig["project"].id)
+    assert len(repo.photos_for(_joint(repo, rig, "PAR-123").id)) == 3
+    assert [e["event"] for e in repo.audit if e["event"] == "photo.arrived"] == ["photo.arrived"]
 
 
 # ---------------------------------------------------------------------------
@@ -214,7 +266,7 @@ def test_a_change_after_joining_is_new_until_the_joint_is_opened(repo, drive, ri
     assert sorted(n["label"] for n in bell["items"]) == ["photo moved in", "photo moved out"]
     assert bell["count"] == 2
 
-    notices.mark_seen(repo, p.id, "J18", "op-ana", datetime.now(UTC).isoformat())
+    notices.mark_seen(repo, p.id, "J18", "op-ana", str(repo.latest_entry(p.id)))
 
     [left] = notices.bell(repo, "op-ana")["items"]
     assert left["short_number"] == "PAR-123"
@@ -226,28 +278,36 @@ def test_a_change_after_joining_is_new_until_the_joint_is_opened(repo, drive, ri
 def test_mark_all_seen_empties_the_list_and_history_keeps_it(repo, drive, rig):
     drive.add_file("new.jpg", rig["j18"])
     reconcile_project(repo, drive, rig["project"].id)
-    assert notices.bell(repo, "op-ana")["count"] == 1
+    shown = notices.bell(repo, "op-ana")
+    assert shown["count"] == 1
+    drive.add_file("later.jpg", rig["j17"])  # after the list was shown
+    reconcile_project(repo, drive, rig["project"].id)
 
-    notices.mark_all_seen(repo, "op-ana")
+    notices.mark_all_seen(repo, "op-ana", str(shown["upto"]))
 
-    assert notices.bell(repo, "op-ana")["count"] == 0
-    assert any(e["event"] == "joint.synced_from_drive" for e in repo.audit)
+    [left] = notices.bell(repo, "op-ana")["items"]
+    assert left["short_number"] == "PAR-123"
+    assert any(e["event"] == "photo.arrived" for e in repo.audit)
 
 
 def test_a_page_cannot_mark_what_happened_after_it_was_built(repo, drive, rig):
-    """Seen as of when the page was built, so a change found by the page's
-    own Drive check still shows as new when the latest is taken."""
+    """Seen up to the newest entry as the page was built, so a change found
+    by the page's own Drive check still shows as new when the latest is
+    taken. By number: no clock of the page's comes into it."""
     p = rig["project"]
-    built = datetime.now(UTC)
+    built = repo.latest_entry(p.id)
     drive.add_file("new.jpg", rig["j18"])
     reconcile_project(repo, drive, p.id)
 
-    notices.mark_seen(repo, p.id, "J18", "op-ana", built.isoformat())
+    notices.mark_seen(repo, p.id, "J18", "op-ana", str(built))
     assert notices.bell(repo, "op-ana")["count"] == 1
 
-    future = (datetime.now(UTC) + timedelta(days=1)).isoformat()
-    notices.mark_seen(repo, p.id, "J18", "op-ana", future)
+    # More than there is counts as all there is, and no further.
+    notices.mark_seen(repo, p.id, "J18", "op-ana", "999999")
     assert notices.bell(repo, "op-ana")["count"] == 0
+    drive.add_file("next.jpg", rig["j18"])
+    reconcile_project(repo, drive, p.id)
+    assert notices.bell(repo, "op-ana")["count"] == 1
 
 
 def test_merit_problems_and_failed_checks_are_told_too(repo, drive, rig):
@@ -281,8 +341,9 @@ def test_the_dashboard_mark_names_the_change_or_counts_them(repo, drive, rig):
     drive.add_file("new.jpg", rig["j18"])
     drive.rename_file(rig["j17"], "PAR-1233")
     reconcile_project(repo, drive, p.id)
-    drive.add_file("other.jpg", rig["j18"])
-    reconcile_project(repo, drive, p.id)
+    repo.add_audit(
+        "merit.upload_failed", "system", project_id=p.id, joint_id=_joint(repo, rig, "J18").id
+    )
 
     marks = notices.by_joint(repo, "op-ana", p.id)
 
@@ -308,8 +369,13 @@ def client(repo, drive, monkeypatch):
     app.dependency_overrides.clear()
 
 
-def _shown_at(html):
-    return re.search(r"drive-check\?shown_at=([^\"&]+)", html).group(1)
+def _upto(html):
+    return re.search(r"drive-check\?upto=(\d+)", html).group(1)
+
+
+def _changes_url(html):
+    url = re.search(r'data-drive-changes="([^"]+)"', html).group(1)
+    return url.replace("&amp;", "&")
 
 
 def test_the_dashboard_marks_changed_joints_and_filters_them(client, repo, drive, rig):
@@ -366,8 +432,8 @@ def test_a_joint_page_says_what_changed_since_the_last_visit(client, repo, drive
     # Building the page marks nothing: it may be a prerender nobody sees.
     assert notices.bell(repo, "op-ana")["count"] == 2
 
-    shown = _shown_at(page)
-    client.post(f"/projects/{p.id}/joints/J18/drive-check?shown_at={shown}", headers=SAME_SITE)
+    shown = _upto(page)
+    client.post(f"/projects/{p.id}/joints/J18/drive-check?upto={shown}", headers=SAME_SITE)
 
     assert notices.bell(repo, "op-ana")["count"] == 1
     again = client.get(f"/projects/{p.id}/joints/J18").text
@@ -379,10 +445,8 @@ def test_history_highlights_what_is_new(client, repo, drive, rig):
     drive.move_file(rig["box"], rig["j18"])
     reconcile_project(repo, drive, p.id)
     page = client.get(f"/projects/{p.id}/joints/J18").text
-    link = re.search(r'href="([^"]*tab=history[^"]*new_since=[^"]*)"', page).group(1)
-    client.post(
-        f"/projects/{p.id}/joints/J18/drive-check?shown_at={_shown_at(page)}", headers=SAME_SITE
-    )
+    link = re.search(r'href="([^"]*tab=history[^"]*new_after=[^"]*)"', page).group(1)
+    client.post(f"/projects/{p.id}/joints/J18/drive-check?upto={_upto(page)}", headers=SAME_SITE)
 
     history = client.get(link.replace("&amp;", "&")).text
 
@@ -390,19 +454,41 @@ def test_history_highlights_what_is_new(client, repo, drive, rig):
     assert "A photo moved from PAR-123 to J18" in history
 
 
-def test_an_open_page_hears_of_changes_from_the_database(client, repo, drive, rig):
+def test_an_open_page_hears_of_changes_after_its_own_check(client, repo, drive, rig):
+    """Its own check said what it found; the half-minute question starts
+    from the newest entry after that check, so nothing is said twice."""
     p = rig["project"]
     page = client.get(f"/projects/{p.id}/joints/J18").text
-    since = _shown_at(page)
-    url = f"/projects/{p.id}/joints/J18/drive-changes?since={since}"
+    drive.add_file("first.jpg", rig["j18"])  # found by the page's own check
+    check = client.post(
+        f"/projects/{p.id}/joints/J18/drive-check?upto={_upto(page)}", headers=SAME_SITE
+    ).text
+    assert "1 new photo" in check
+    after = re.search(r'data-after="(\d+)"', check).group(1)
+    url = f"{_changes_url(page)}&after={after}"
     assert client.get(url).text == ""
 
-    drive.add_file("new.jpg", rig["j18"])
+    drive.add_file("second.jpg", rig["j18"])
     reconcile_project(repo, drive, p.id)
 
     answer = client.get(url).text
     assert "Drive has changed since this page opened" in answer
     assert "1 new photo" in answer and "Show the latest" in answer
+
+
+def test_an_open_page_hears_of_a_rename(client, repo, drive, rig):
+    """Asked by the joint's id, so the joint is found under its new number
+    and the page offers it."""
+    p = rig["project"]
+    page = client.get(f"/projects/{p.id}/joints/PAR-123").text
+    url = f"{_changes_url(page)}&after={repo.latest_entry(p.id)}"
+
+    drive.rename_file(rig["j17"], "PAR-1233")
+    reconcile_project(repo, drive, p.id)
+
+    answer = client.get(url).text
+    assert "renamed to PAR-1233" in answer
+    assert f'href="/projects/{p.id}/joints/PAR-1233"' in answer
 
 
 def test_the_old_joint_page_points_to_the_renamed_joint(client, repo, drive, rig):
@@ -424,6 +510,36 @@ def test_the_bell_lists_and_mark_all_seen_clears(client, repo, drive, rig):
     assert "Rig A · <strong>J18</strong>: 1 new photo" in listed
     assert 'data-count="1"' in client.get("/notifications").text  # reading marks nothing
 
-    cleared = client.post("/notifications/seen", headers=SAME_SITE).text
+    upto = re.search(r'data-upto="(\d+)"', listed).group(1)
+    cleared = client.post(f"/notifications/seen?upto={upto}", headers=SAME_SITE).text
     assert 'data-count="0"' in cleared and "Nothing new since you last looked" in cleared
     assert client.post("/notifications/seen").status_code == 403  # not our page
+
+
+def test_a_joint_page_does_not_check_drive_while_the_project_is_checked(client, repo, rig):
+    """One check of the project's Drive at a time: the page's own waits its
+    turn and says so, rather than racing the other on the same photos."""
+    p = rig["project"]
+    with repo.drive_check_lock(p.id):
+        answer = client.post(f"/projects/{p.id}/joints/J18/drive-check", headers=SAME_SITE).text
+
+    assert "Drive is being checked just now" in answer
+
+
+def test_a_project_never_walked_is_read_in_the_background(client, repo, drive, monkeypatch):
+    """A whole folder can take minutes: the dashboard answers at once, says
+    the folder is being read, and asks again until it is done."""
+    from app.web import pages
+
+    root = drive.add_folder("Rig D")
+    drive.add_file("box.jpg", drive.add_folder("J1", root))
+    p = repo.create_project("Rig D", "HMF", drive_folder_id=root)
+    repo.add_member(p.id, "op-ana", "viewer")
+
+    answer = client.post(f"/projects/{p.id}/drive-pass", headers=SAME_SITE).text
+    assert "Reading the project" in answer and "data-reading" in answer
+    pages._WALKS[p.id].join(timeout=10)
+
+    assert len(repo.photos_for(repo.find_joint(p.id, "J1").id)) == 1
+    again = client.post(f"/projects/{p.id}/drive-pass", headers=SAME_SITE).text
+    assert "Reading the project" not in again and "Drive checked today " in again

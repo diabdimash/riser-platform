@@ -49,9 +49,12 @@ class InMemoryRepository:
         self.merit_uploads: list = []
         self.operators: dict = {}  # email -> auth user id (test setup)
         self.member_since: dict = {}  # (project_id, operator_id) -> added_at
-        self.joint_seen: dict = {}  # (operator_id, joint_id) -> seen_at
-        self.notice_cleared: dict = {}  # operator_id -> cleared_at
-        self.drive_checks: set = set()  # projects claimed for a Drive check
+        self.joint_seen: dict = {}  # (operator_id, joint_id) -> (entry, at)
+        self.notice_cleared: dict = {}  # operator_id -> entry
+        self.drive_checks: set = set()  # projects a Drive check holds
+        # Audit entries are numbered as Postgres numbers them: never reused,
+        # even when a transaction that took a number rolls back.
+        self._entries = 0
         self.loose_photos: dict = {}  # project_id -> names
         self._in_transaction = False
         self._n = 0
@@ -139,9 +142,10 @@ class InMemoryRepository:
         return self.projects.get(project_id)
 
     def get_or_create_joint(self, project_id, short_number):
-        for j in self.joints.values():
-            if j.project_id == project_id and j.short_number == short_number:
-                return j
+        # A joint taken out of the project has freed its number.
+        found = self.find_joint(project_id, short_number)
+        if found is not None:
+            return found
         j = Joint(self._id("joint"), project_id, short_number)
         self.joints[j.id] = j
         return j
@@ -198,6 +202,22 @@ class InMemoryRepository:
             e for e in self.audit if e.get("project_id") == project_id and e["event"] not in skip
         ]
         return list(reversed(entries))[:limit]
+
+    def latest_entry(self, project_id=None):
+        return max(
+            (e["id"] for e in self.audit if project_id in (None, e.get("project_id"))),
+            default=0,
+        )
+
+    def audit_after(self, project_id, after, events, joint_id=None):
+        return [
+            copy.deepcopy(e)
+            for e in self.audit
+            if e.get("project_id") == project_id
+            and e["id"] > after
+            and e["event"] in events
+            and joint_id in (None, e.get("joint_id"))
+        ]
 
     def audit_since(self, project_id, since, events=None):
         return [
@@ -315,6 +335,7 @@ class InMemoryRepository:
                     duplicate_types=tuple(sorted(t for t, n in typed.items() if n > 1)),
                     untyped=sum(1 for p in photos if not p.type and p.id in read_ids),
                     folder_missing=joint.folder_missing,
+                    folder_twins=joint.folder_twins,
                     sheets_old_number=any(
                         s.short_number not in (None, joint.short_number) for s in current.values()
                     ),
@@ -366,8 +387,14 @@ class InMemoryRepository:
     def set_joint_folder_missing(self, joint_id, missing):
         self.joints[joint_id] = replace(self.joints[joint_id], folder_missing=missing)
 
+    def set_joint_folder_twins(self, joint_id, twins):
+        self.joints[joint_id] = replace(self.joints[joint_id], folder_twins=twins)
+
     def set_joint_removed(self, joint_id, removed):
-        self.joints[joint_id] = replace(self.joints[joint_id], removed=removed)
+        joint = self.joints[joint_id]
+        if not removed and self.find_joint(joint.project_id, joint.short_number):
+            raise ValueError("duplicate key: (project_id, short_number)")  # unique
+        self.joints[joint_id] = replace(joint, removed=removed)
 
     def set_photo_aside(self, photo_id, aside):
         self.photos[photo_id] = replace(self.photos[photo_id], set_aside=aside)
@@ -572,20 +599,19 @@ class InMemoryRepository:
 
     def project_sync_status(self, project_id):
         sync = self.sync.get(project_id) or {}
-        passes = [
-            e["occurred_at"]
-            for e in self.audit
-            if e.get("project_id") == project_id and e["event"] == "project.reconciled"
-        ]
         return ProjectSync(
             sync.get("at"),
             sync.get("error"),
-            max(passes, default=None),
+            sync.get("succeeded"),
             tuple(self.loose_photos.get(project_id, ())),
         )
 
     def set_project_loose_photos(self, project_id, names):
         self.loose_photos[project_id] = list(names)
+
+    def known_drive_ids(self, drive_file_ids):
+        known = {p.drive_file_id for p in self.photos.values()}
+        return {i for i in drive_file_ids if i in known}
 
     def get_photo(self, photo_id):
         return self.photos.get(photo_id)
@@ -678,23 +704,26 @@ class InMemoryRepository:
         p = self.projects[project_id]
         self.projects[project_id] = replace(p, output_drive_folder_id=folder_id)
 
-    def claim_drive_check(self, project_id, min_age_seconds=0):
+    @contextmanager
+    def drive_check_lock(self, project_id, min_age_seconds=0):
         if project_id in self.drive_checks:
-            return False
-        last = (self.sync.get(project_id) or {}).get("at")
-        if last is not None and datetime.now(UTC) - last < timedelta(seconds=min_age_seconds):
-            return False
+            yield False
+            return
         self.drive_checks.add(project_id)
-        return True
-
-    def release_drive_check(self, project_id):
-        self.drive_checks.discard(project_id)
+        try:
+            last = (self.sync.get(project_id) or {}).get("at")
+            yield last is None or datetime.now(UTC) - last >= timedelta(seconds=min_age_seconds)
+        finally:
+            self.drive_checks.discard(project_id)
 
     def set_project_sync(self, project_id, drive_change_token, error=None):
+        now = datetime.now(UTC)
+        held = self.sync.get(project_id) or {}
         self.sync[project_id] = {
             "drive_change_token": drive_change_token,
             "error": error,
-            "at": datetime.now(UTC),
+            "at": now,
+            "succeeded": now if error is None else held.get("succeeded"),
         }
 
     def pending_extraction(self, project_id):
@@ -758,20 +787,19 @@ class InMemoryRepository:
 
     # -- what each person has seen ------------------------------------------
 
-    def mark_joint_seen(self, operator_id, joint_id, at):
-        held = self.joint_seen.get((operator_id, joint_id))
-        self.joint_seen[(operator_id, joint_id)] = max(held, at) if held else at
+    def mark_joint_seen(self, operator_id, joint_id, entry):
+        held, _ = self.joint_seen.get((operator_id, joint_id), (0, None))
+        self.joint_seen[(operator_id, joint_id)] = (max(held, entry), self._now())
 
-    def mark_all_seen(self, operator_id, at):
-        held = self.notice_cleared.get(operator_id)
-        self.notice_cleared[operator_id] = max(held, at) if held else at
+    def mark_all_seen(self, operator_id, entry):
+        self.notice_cleared[operator_id] = max(self.notice_cleared.get(operator_id, 0), entry)
 
     def joint_seen_at(self, operator_id, joint_id):
-        return self.joint_seen.get((operator_id, joint_id))
+        return self.joint_seen.get((operator_id, joint_id), (0, None))[1]
 
     def unseen_changes(self, operator_id, events, project_id=None, joint_id=None, limit=100):
         out = []
-        for order, e in enumerate(self.audit):
+        for e in self.audit:
             joint = self.joints.get(e.get("joint_id"))
             project = self.projects.get(e.get("project_id"))
             since = self.member_since.get((e.get("project_id"), operator_id))
@@ -783,27 +811,23 @@ class InMemoryRepository:
                 continue
             if joint_id is not None and joint.id != joint_id:
                 continue
-            marks = (
-                since,
-                self.joint_seen.get((operator_id, joint.id)),
-                self.notice_cleared.get(operator_id),
-            )
-            if e["occurred_at"] <= max(m for m in marks if m is not None):
+            seen, _ = self.joint_seen.get((operator_id, joint.id), (0, None))
+            if (
+                e["occurred_at"] <= since
+                or e["id"] <= seen
+                or e["id"] <= self.notice_cleared.get(operator_id, 0)
+            ):
                 continue
             out.append(
-                (
-                    e["occurred_at"],
-                    order,
-                    {
-                        **copy.deepcopy(e),
-                        "project_name": project.name,
-                        "short_number": joint.short_number,
-                        "report_timezone": project.report_timezone,
-                    },
-                )
+                {
+                    **copy.deepcopy(e),
+                    "project_name": project.name,
+                    "short_number": joint.short_number,
+                    "report_timezone": project.report_timezone,
+                }
             )
-        out.sort(key=lambda t: (t[0], t[1]), reverse=True)
-        return [entry for _, _, entry in out[:limit]]
+        out.sort(key=lambda e: e["id"], reverse=True)
+        return out[:limit]
 
     def sync_errors_for(self, operator_id):
         rows = []
@@ -820,8 +844,10 @@ class InMemoryRepository:
     def add_audit(
         self, event, actor, project_id=None, joint_id=None, operator_id=None, detail=None
     ):
+        self._entries += 1
         self.audit.append(
             {
+                "id": self._entries,
                 "event": event,
                 "actor": actor,
                 "project_id": project_id,
