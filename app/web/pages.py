@@ -19,7 +19,6 @@ structural rather than per-route:
 from __future__ import annotations
 
 import os
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
@@ -544,14 +543,6 @@ def _needs(repo, project_id, rows) -> list:
     return out
 
 
-def _last_pass(repo, project):
-    """When Drive was last checked for the project, if in the last day."""
-    passes = repo.audit_since(
-        project.id, datetime.now(UTC) - timedelta(days=1), events=("project.reconciled",)
-    )
-    return passes[-1]["occurred_at"] if passes else None
-
-
 def _known_filter(status):
     return status if status in (ATTENTION, CHANGED) or status in JOINT_STATUSES else None
 
@@ -583,7 +574,6 @@ def dashboard_page(
         request,
         "dashboard.html",
         needs=_needs(repo, project_id, every),
-        last_pass=_last_pass(repo, project),
         sync=sync,
         folder_problem=is_folder_problem(sync.error),
         can_review=role_allows(role, "reviewer"),
@@ -650,6 +640,7 @@ def notifications_seen(
 
 @router.post("/projects/{project_id}/drive-pass", response_class=HTMLResponse)
 def drive_pass(
+    request: Request,
     project_id: str,
     operator: Operator = Depends(web_operator),
     repo: Repository = Depends(get_repository),
@@ -660,14 +651,23 @@ def drive_pass(
 
     The change stream only, so one call however large the project, and
     nothing read or paid for. Skipped when a check ran in the last minute,
-    or is running. What it finds reaches the page with the table's next
-    refresh; there is nothing to say here, so the answer is empty.
+    or is running. Answers with the header note and the failed-check banner
+    as they stand afterwards, so the page stops saying a check failed the
+    moment one works; the table refreshes itself.
     """
-    require_page_role(repo, project_id, operator, "viewer")
+    role = require_page_role(repo, project_id, operator, "viewer")
     project = repo.get_project(project_id)
     if drive is not None and project is not None and not project.completed_at:
         reconcile_project(repo, drive, project_id, min_age_seconds=60)
-    return HTMLResponse("")
+    sync = repo.project_sync_status(project_id)
+    return page(
+        request,
+        "_sync_parts.html",
+        sync=sync,
+        project=project,
+        role=role,
+        folder_problem=is_folder_problem(sync.error),
+    )
 
 
 @router.post("/projects/{project_id}/process")

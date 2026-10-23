@@ -320,9 +320,28 @@ def test_showing_the_dashboard_checks_drive(client, repo, drive, rig):
 
     r = client.post(f"/projects/{p.id}/drive-pass", headers=SAME_SITE)
 
-    assert r.status_code == 200 and r.text == ""
+    assert r.status_code == 200
     assert len(repo.photos_for(_joint(repo, rig, "J18").id)) == 1
+    # The page's header note, drawn again for the script to put in place.
+    assert 'data-part="note"' in r.text and "Drive checked today " in r.text
     assert client.post(f"/projects/{p.id}/drive-pass").status_code == 403  # not our page
+
+
+def test_a_check_that_works_takes_the_failed_banner_away(client, repo, drive, rig):
+    """The page said the last check failed. Its own check, once it works,
+    answers with no banner, so the page stops saying so without a reload."""
+    p = rig["project"]
+    drive.trash_file(rig["root"])
+    reconcile_project(repo, drive, p.id)
+    assert "could not check Drive" in client.get(f"/projects/{p.id}").text
+
+    drive.trash_file(rig["root"], trashed=False)
+    repo.sync[p.id]["at"] -= timedelta(minutes=5)
+    answer = client.post(f"/projects/{p.id}/drive-pass", headers=SAME_SITE).text
+
+    assert "could not check Drive" not in answer
+    assert re.search(r"<div data-sync-banner>\s*</div>", answer)
+    assert "Drive checked today " in answer and "Drive check failed" not in answer
 
 
 def test_a_joint_page_says_what_changed_since_the_last_visit(client, repo, drive, rig):

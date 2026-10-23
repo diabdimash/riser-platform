@@ -1,0 +1,7 @@
+{#- The answer to the dashboard's Drive check: the note and the banner as
+    they stand now, for app.js to put in place of the ones on the page. -#}
+{%- from "_sync_state.html" import note, banner -%}
+<div>
+  <template data-part="note">{{ note(sync, project) }}</template>
+  <template data-part="banner">{{ banner(sync, project, folder_problem, role) }}</template>
+</div>

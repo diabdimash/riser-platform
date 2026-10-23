@@ -1,0 +1,31 @@
+{#- How the project's Drive checks stand: the header note and, when the last
+    check failed, the banner. Drawn with the dashboard, and drawn again by
+    the dashboard's own check as it finishes (app.js swaps both in). -#}
+
+{% macro note(sync, project) -%}
+<span class="small header-note{{ ' bad' if sync.error else ' muted' }}" data-sync-note
+      title="Drive is checked when this page opens (at most once a minute), and by the scheduled check once the app is deployed.">
+  {%- if sync.error -%}
+  Drive check failed{% if sync.tried_at %} {{ local_when(sync.tried_at, project.report_timezone) }}{% endif %}
+  {%- elif sync.succeeded_at -%}
+  Drive checked {{ local_when(sync.succeeded_at, project.report_timezone) }}
+  {%- else -%}
+  Drive not checked yet
+  {%- endif -%}
+</span>
+{%- endmacro %}
+
+{# The last check failed: until one works nothing new comes in from Drive,
+   and the page would otherwise look current. A completed project is not
+   checked, so an old error there says nothing. #}
+{% macro banner(sync, project, folder_problem, role) -%}
+<div data-sync-banner>
+  {%- if sync.error and not project.completed_at %}
+  <div class="alert sync-error" role="alert">
+    <p><strong>The automatic pass could not check Drive</strong>{% if sync.tried_at %} (last tried {{ local_when(sync.tried_at, project.report_timezone) }}){% endif %}. New and changed photos won't appear until this is fixed.</p>
+    <p>{{ sync.error }}{% if folder_problem and role == "admin" %} <a href="/projects/{{ project.id }}/settings#drive-folder">Point the project at a new folder in Settings.</a>{% endif %}</p>
+    <p class="small">Last successful check: {{ local_when(sync.succeeded_at, project.report_timezone) if sync.succeeded_at else "never" }}</p>
+  </div>
+  {%- endif %}
+</div>
+{%- endmacro %}

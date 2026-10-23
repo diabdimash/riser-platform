@@ -372,7 +372,10 @@
   function watch(el) {
     var url = el.getAttribute("data-refresh-url");
     var seconds = parseInt(el.getAttribute("data-refresh-seconds") || "30", 10);
-    var timer = setInterval(function () {
+    var timer = setInterval(refresh, seconds * 1000);
+    // Also on demand: the dashboard's Drive check, when it finishes.
+    el.refreshNow = refresh;
+    function refresh() {
       if (document.hidden) return;
       if (el.querySelector("[data-bulk-item]:checked")) return;
       fetch(url, { credentials: "same-origin", headers: { "X-Requested-With": "refresh" } })
@@ -396,9 +399,46 @@
           }
         })
         .catch(function () { /* offline for a moment; try next time */ });
-    }, seconds * 1000);
+    }
   }
   document.addEventListener("DOMContentLoaded", function () {
     document.querySelectorAll("[data-refresh-url]").forEach(watch);
+  });
+
+  // ---- the dashboard's Drive check ------------------------------------------
+  // Asked for once the page is shown, never while it is only being built
+  // ahead of a click. Says it is checking; when the server answers, the header
+  // note and the failed-check banner are put back as they stand now, and the
+  // joints table refreshes at once rather than at its next half minute.
+  function checkDrive(box) {
+    var note = document.querySelector("[data-sync-note]");
+    var said = note ? note.textContent : "";
+    if (note) note.textContent = "Checking Drive…";
+    fetch(box.getAttribute("data-drive-pass"), {
+      method: "POST", credentials: "same-origin", headers: { "X-Requested-With": "fetch" }
+    })
+      .then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
+      .then(function (html) {
+        var holder = document.createElement("div");
+        holder.innerHTML = html.trim();
+        ["note", "banner"].forEach(function (part) {
+          var fresh = holder.querySelector('template[data-part="' + part + '"]');
+          var here = document.querySelector("[data-sync-" + part + "]");
+          var replacement = fresh && fresh.content.firstElementChild;
+          if (here && replacement) here.replaceWith(replacement);
+        });
+        var table = document.querySelector("[data-refresh-url]");
+        if (table && table.refreshNow) table.refreshNow();
+      })
+      .catch(function () { if (note) note.textContent = said; });
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    var box = document.querySelector("[data-drive-pass]");
+    if (!box) return;
+    if (document.prerendering) {
+      document.addEventListener("prerenderingchange", function () { checkDrive(box); }, { once: true });
+    } else {
+      checkDrive(box);
+    }
   });
 })();
