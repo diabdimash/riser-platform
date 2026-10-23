@@ -214,6 +214,34 @@ def test_a_trashed_file_reads_as_removed():
     assert page.changes[0].file is None
 
 
+def test_changes_to_the_shared_drive_itself_are_passed_over():
+    """A shared drive's stream also says when the drive itself changed: its
+    name, settings or members. Such an entry names no file, and reading it
+    as one failed every pass on the missing fileId."""
+    svc = StubService(
+        {
+            "changes.list": [
+                {
+                    "changes": [
+                        {"changeType": "drive", "driveId": "drive-1", "removed": False},
+                        {
+                            "changeType": "file",
+                            "fileId": "1",
+                            "file": {"id": "1", "name": "a.jpg", "mimeType": "image/jpeg"},
+                        },
+                    ],
+                    "newStartPageToken": "T2",
+                },
+            ]
+        }
+    )
+
+    page = GoogleDrive(svc, drive_id="drive-1").list_changes("T1")
+
+    assert [c.file_id for c in page.changes] == ["1"]
+    assert "changeType" in svc.kwargs_for("changes.list")[0]["fields"]
+
+
 # ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------

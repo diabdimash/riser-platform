@@ -195,7 +195,7 @@ class GoogleDrive:
                     pageToken=page,
                     fields=(
                         "nextPageToken, newStartPageToken, "
-                        f"changes(fileId, removed, file({FILE_FIELDS}))"
+                        f"changes(changeType, fileId, removed, file({FILE_FIELDS}))"
                     ),
                     pageSize=1000,
                     includeRemoved=True,
@@ -205,6 +205,12 @@ class GoogleDrive:
             )
 
             for entry in resp.get("changes", []):
+                # On a shared drive the stream also carries changes to the
+                # drive itself (its name, settings, members), which name no
+                # file. Nothing here is about photos; reading one as a file
+                # failed every pass on its missing fileId.
+                if entry.get("changeType", "file") != "file" or not entry.get("fileId"):
+                    continue
                 payload = entry.get("file")
                 # A trashed file is gone from our point of view: it stops
                 # appearing in listings, so treating it as present would leave

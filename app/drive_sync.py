@@ -22,12 +22,15 @@ run often and cheaply without committing to spend.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field, replace
 
 from .access import checked_access
 from .drive import Drive, DriveFile
 from .inspection.joint import JointNotFound
 from .repository import Repository
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -131,8 +134,11 @@ def _reconcile(repo: Repository, drive: Drive, project) -> ReconcileResult:
         # fails here, and reporting it is the point: it stays invisible to
         # automation while remaining visible to an operator with their own
         # access, which is a confusing state to leave unexplained (ADR-0006).
-        repo.set_project_sync(project_id, token, error=str(e))
-        return ReconcileResult(error=str(e))
+        said = _said(e)
+        if not isinstance(e, ProjectFolderUnavailable):
+            logger.exception("Drive check failed for project %s", project_id)
+        repo.set_project_sync(project_id, token, error=said)
+        return ReconcileResult(error=said)
 
     repo.set_project_sync(project_id, result_token(result, drive), error=None)
     with repo.transaction():
@@ -173,6 +179,22 @@ def _joint_synced(repo, project_id: str, joint_id: str, counts: dict) -> None:
             # Each replacement and move has its own entry.
             "replacements_listed": True,
         },
+    )
+
+
+def _said(e: Exception) -> str:
+    """The reason a check failed, as the dashboard shows it.
+
+    A folder problem is already a sentence that says what to do. Anything
+    else is unexpected: it is named by its kind as well, since some errors
+    say almost nothing alone (a missing key reads as just ``'fileId'``), and
+    the whole of it is in the log.
+    """
+    if isinstance(e, ProjectFolderUnavailable):
+        return str(e)
+    return (
+        f"Something went wrong while checking Drive ({type(e).__name__}: {e}). "
+        "The full error is in the app's log."
     )
 
 

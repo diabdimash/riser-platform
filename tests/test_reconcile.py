@@ -277,6 +277,25 @@ def test_an_unreachable_project_reports_rather_than_raises(drive):
     assert repo.sync[project.id]["error"] is not None
 
 
+def test_an_unexpected_failure_is_named_by_its_kind(drive):
+    """Some errors say nearly nothing alone: a missing key is just 'fileId'.
+    The page shows what kind of error it was, and the log has the rest."""
+
+    class Broken(FakeDrive):
+        def list_changes(self, token):
+            raise KeyError("fileId")
+
+    broken = Broken()
+    repo = InMemoryRepository()
+    project = _project(repo, broken.add_folder("Rig A"))
+    reconcile_project(repo, broken, project.id)  # the first walk needs no stream
+
+    result = reconcile_project(repo, broken, project.id)
+
+    assert result.error.startswith("Something went wrong while checking Drive (KeyError: 'fileId')")
+    assert "log" in result.error
+
+
 # ---------------------------------------------------------------------------
 # A photo moved between folders, or into the trash
 # ---------------------------------------------------------------------------
