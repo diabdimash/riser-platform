@@ -127,9 +127,20 @@ class GoogleDrive:
 
     @property
     def _shared(self) -> dict:
+        """For ``files.list``."""
+        params = self._shared_changes
+        if self._drive_id:
+            params["corpora"] = "drive"
+        return params
+
+    @property
+    def _shared_changes(self) -> dict:
+        """For ``changes.list``, which takes the same flags but not ``corpora``:
+        the client refuses the request outright, so with it every pass after a
+        project's first failed before reaching Drive."""
         params: dict = {"supportsAllDrives": True, "includeItemsFromAllDrives": True}
         if self._drive_id:
-            params.update(driveId=self._drive_id, corpora="drive")
+            params["driveId"] = self._drive_id
         return params
 
     # -- Drive --------------------------------------------------------------
@@ -188,7 +199,7 @@ class GoogleDrive:
                     ),
                     pageSize=1000,
                     includeRemoved=True,
-                    **self._shared,
+                    **self._shared_changes,
                 )
                 .execute()
             )

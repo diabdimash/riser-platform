@@ -295,6 +295,50 @@ def test_a_project_folder_moved_off_the_shared_drive_is_not_found():
     assert GoogleDrive(my_drive, drive_id="drive-1").get_folder("root") is None
 
 
+def _real_client(*responses):
+    """Google's own client, from the API description it ships with, answered
+    by canned responses: nothing leaves the machine, but every call is
+    checked against the real API as it is built.
+
+    The stub above accepts any keyword. The real client refuses one the
+    method does not take, before any request is made; ``corpora`` on
+    ``changes.list`` failed every pass that way, and no stub could say so.
+    """
+    import json
+
+    from googleapiclient.discovery import build
+    from googleapiclient.http import HttpMockSequence
+
+    http = HttpMockSequence([({"status": "200"}, json.dumps(r)) for r in responses])
+    return build("drive", "v3", http=http, static_discovery=True)
+
+
+def test_every_call_is_one_the_real_drive_api_accepts():
+    folder = {**_FOLDER, "driveId": "drive-1", "parents": ["root"]}
+    drive = GoogleDrive(
+        _real_client(
+            {"startPageToken": "1"},
+            {"files": [folder]},
+            {"changes": [], "newStartPageToken": "2"},
+            folder,
+            {"files": [{"id": "root"}]},
+            {"files": []},
+            {"id": "made"},
+            {"files": []},
+            {"id": "uploaded"},
+        ),
+        drive_id="drive-1",
+    )
+
+    assert drive.get_start_token() == "1"
+    assert [f.id for f in drive.list_children("root")] == ["root"]
+    assert drive.list_changes("1").next_token == "2"
+    assert drive.get_folder("root").id == "root"
+    assert drive.find_folder("parent", "J17") == "root"
+    assert drive.create_folder("parent", "spreadsheets") == "made"
+    assert drive.upload("parent", "BOX.xlsx", b"x", "application/octet-stream") == "uploaded"
+
+
 def test_a_project_folder_drive_cannot_find_is_not_found():
     """Deleted or no longer shared: Drive answers 404."""
     import httplib2
