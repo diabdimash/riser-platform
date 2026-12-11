@@ -8,7 +8,21 @@ New development. The previous single-user desktop application keeps running on
 its own and is not migrated from; its code is in
 [riser-inspection-desktop](https://github.com/diabdimash/riser-inspection-desktop).
 
-**What is built, and what is left to finish: [STATUS.md](STATUS.md).**
+## Status (December 2026)
+
+Built, and runs locally against the test database. **Not deployed yet, and
+nothing has been uploaded to Merit for real.**
+
+Left to finish, in order:
+
+1. Deploy to Render.
+2. Switch Drive to the service account.
+3. Make the first real Merit upload, carefully.
+4. Settle the extraction warnings before any project runs Autonomous.
+5. Set up audit-trail backup and retention.
+
+Step-by-step instructions for each, and the full plan, are in
+**[STATUS.md](STATUS.md)**.
 
 ## Layout
 
