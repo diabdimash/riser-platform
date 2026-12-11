@@ -25,3 +25,4 @@ merit_payload_*.json
 .idea/
 .DS_Store
 Thumbs.db
+.scratch/

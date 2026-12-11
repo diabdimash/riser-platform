@@ -4,8 +4,11 @@ Hosted service that reads photographs of riser joints, interprets the
 inspector shorthand painted on them, produces the inspection spreadsheets, and
 uploads them to Merit.
 
-New development. The previous single-user application runs elsewhere and is not
-migrated from; see `riser_extractor_v09` for that codebase.
+New development. The previous single-user desktop application keeps running on
+its own and is not migrated from; its code is in
+[riser-inspection-desktop](https://github.com/diabdimash/riser-inspection-desktop).
+
+**What is built, and what is left to finish: [STATUS.md](STATUS.md).**
 
 ## Layout
 
@@ -42,11 +45,13 @@ app/            the hosted service, one module or package per area (ADR-0016)
   admin.py        python -m app.admin: migrate, projects, roles, checks
 db/migrations/  database schema
 docs/adr/       architectural decisions
+docs/plan/      the plans the platform was built from
 tests/          no UI, no network, no database, no API key required
   fakes/          a stand-in for every port
 scripts/        run_local.py — the service on this machine, for testing
 render.yaml     deployment: web service + hourly worker
 CONTEXT.md      domain glossary — read this first
+STATUS.md       what is done, what is left
 ```
 
 ## What carried over, and what did not
@@ -63,9 +68,10 @@ loading a project used to stall for minutes (ADR-0007).
 
 ## Start here
 
+0. `STATUS.md` — what is done and what is left.
 1. `CONTEXT.md` — the vocabulary. Terms are used precisely and the glossary
    wins over any code that disagrees with it.
-2. `docs/adr/` — why the system is shaped the way it is. `0005`–`0017` cover
+2. `docs/adr/` — why the system is shaped the way it is. `0005`–`0018` cover
    this platform; `0001`–`0004` cover the domain and predate it.
 3. `db/migrations/0001_core.sql` — the schema, which encodes most of the
    domain decisions in one readable place.
