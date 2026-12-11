@@ -24,6 +24,67 @@ Left to finish, in order:
 Step-by-step instructions for each, and the full plan, are in
 **[STATUS.md](STATUS.md)**.
 
+## How it works
+
+A project points at one folder in Drive. Inside it, each joint is a folder
+named with the joint's short number, and that joint's photos sit in it. Files
+only ever live in Drive; the database holds the state (ADR-0008).
+
+From there the system works on its own — a full pass every hour, a Drive check
+every five minutes — and an operator can run a pass for one project with
+*Process now*:
+
+1. **Notice.** Drive's change stream reports new photos, replaced or moved
+   ones, trashed ones, and renamed or deleted joint folders. A check with
+   nothing new costs one or two Drive calls (ADR-0007).
+2. **Read.** Each photo not yet read goes to the vision model, which returns
+   an extraction: the short number, the photo type (BOX, PIN, RH BOX or
+   RH PIN), whether an RFID tag is present, the inspector's signature, and the
+   findings. The type is read off the paint, never from the filename. Reads
+   per project per pass are capped (ADR-0010).
+3. **Correct.** Operators review the findings in the browser and fix whatever
+   the vision model misread. Opening a joint claims it, so two people don't
+   work the same one. Anything that needs a human eye — a missing photo, two
+   photos read as the same type, a folder gone — is raised as a flag.
+4. **Build.** Once both photos of a side are read, that side's sheet is built
+   and filed in Drive (ADR-0018). A joint yields up to three sheets: box, pin,
+   and main tube.
+5. **Approve.** This is the gate (ADR-0009). An approval names the sheets by
+   content hash, so a sheet rebuilt while someone was looking at it is never
+   approved by accident. In an **Assisted** project — the default — an
+   operator approves. In an **Autonomous** one the system approves the joints
+   carrying no warnings and queues the rest for a person.
+6. **Upload.** Approved joints go to Merit. Every attempt is written to the
+   database before the request leaves, so a crash can never leave an
+   inspection in Merit that the system has no record of (ADR-0012).
+
+Alongside that: findings at condition 4 or 5 are raised as alerts, the daily
+report is filed in the project's Drive folder at 18:00 project time, and the
+audit trail — append-only, never edited — records what the vision model first
+read, every correction and who made it, and exactly which sheet went to Merit.
+
+**Single test mode** reads up to four photos just to see what the system makes
+of them: nothing is saved against a project and nothing can reach Merit.
+
+## Who uses it
+
+An **operator** is a person using the system. An **inspector** is whoever
+assessed the joint offshore and painted their initials on it. Both are
+recorded, because "who assessed it" and "who approved the record" are
+different questions.
+
+Roles are held per project, so the same person can review on one rig and only
+edit on another. Each role includes the ones above it:
+
+| Role | May |
+|---|---|
+| Viewer | see everything, change nothing |
+| Editor | claim joints, correct findings |
+| Reviewer | approve, and upload to Merit |
+| Project admin | set the project up, decide who holds which role |
+
+**System admin** is company-wide rather than per project, and creates projects.
+
 ## Layout
 
 ```
